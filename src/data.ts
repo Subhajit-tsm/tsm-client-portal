@@ -243,6 +243,15 @@ async function resolveClientId(accountId: string): Promise<string> {
   return cid
 }
 
+// Daily rows carry both client_id and meta_ad_account_id (migration 0007; a foreign key keeps the pair
+// consistent with clients). Every daily read filters on BOTH, so a row can only ever show under the
+// client whose Meta ad account it came from. A client with no account id can have no daily rows.
+const NO_ACCOUNT = '__none__'
+async function accountOf(cid: string): Promise<string> {
+  const acct = ((await clientIndex()).byId.get(cid)?.meta_ad_account_id || '').trim()
+  return acct || NO_ACCOUNT
+}
+
 // The latest snapshot row for a client (last_28d preferred) plus its sync run.
 async function fetchSnapshot(clientId: string): Promise<{ row: SnapshotRow; run: RunRow | null } | null> {
   const sb = db()
@@ -280,10 +289,12 @@ async function clientHasDaily(cid: string): Promise<boolean> {
   const running = dailyFlagInflight.get(cid)
   if (running) return running
   const p = (async () => {
+    const acct = await accountOf(cid)
     const { count, error } = await db()
       .from('meta_daily_insights')
       .select('client_id', { count: 'exact', head: true })
       .eq('client_id', cid)
+      .eq('meta_ad_account_id', acct)
     if (error) throw new Error(`Could not check daily data: ${error.message}`)
     const has = (count ?? 0) > 0
     dailyFlag.set(cid, { at: Date.now(), has })
@@ -310,8 +321,10 @@ export async function hasDailyData(accountId: string): Promise<DailyState> {
 export async function getDataBounds(accountId: string): Promise<{ first: string | null; last: string | null }> {
   if (isDemo()) return { first: null, last: null }
   const cid = await resolveClientId(accountId)
+  const acct = await accountOf(cid)
   const edge = (ascending: boolean) =>
-    db().from('meta_daily_insights').select('date').eq('client_id', cid).order('date', { ascending }).limit(1).maybeSingle()
+    db().from('meta_daily_insights').select('date').eq('client_id', cid).eq('meta_ad_account_id', acct)
+      .order('date', { ascending }).limit(1).maybeSingle()
   const [lo, hi] = await Promise.all([edge(true), edge(false)])
   if (lo.error) fail('Could not read the first data date', lo.error)
   if (hi.error) fail('Could not read the last data date', hi.error)
@@ -325,6 +338,7 @@ export async function getDataBounds(accountId: string): Promise<{ first: string 
 // which is the table's primary key, so pages never overlap or skip rows.
 async function fetchDailyRows(cid: string, from: string, to: string): Promise<DailyRow[]> {
   const out: DailyRow[] = []
+  const acct = await accountOf(cid)
   // Advance by the rows actually returned, not the requested page size: if the API caps a page below
   // DAILY_PAGE, a fixed step would skip rows. Stops on the first empty page.
   for (let offset = 0; ; ) {
@@ -332,6 +346,7 @@ async function fetchDailyRows(cid: string, from: string, to: string): Promise<Da
       .from('meta_daily_insights')
       .select('date,campaign_id,campaign_name,spend,leads,clicks,impressions,result_action')
       .eq('client_id', cid)
+      .eq('meta_ad_account_id', acct)
       .gte('date', from)
       .lte('date', to)
       .order('date', { ascending: true })
@@ -519,10 +534,12 @@ function resultTypeOf(action: string): ResultType {
 const RESULT_TYPE_WINDOW_DAYS = 28
 async function clientResultType(cid: string): Promise<ResultType> {
   const sb = db()
+  const acct = await accountOf(cid)
   const { data: last, error: lastErr } = await sb
     .from('meta_daily_insights')
     .select('date')
     .eq('client_id', cid)
+    .eq('meta_ad_account_id', acct)
     .not('result_action', 'is', null)
     .order('date', { ascending: false })
     .limit(1)
@@ -535,6 +552,7 @@ async function clientResultType(cid: string): Promise<ResultType> {
     .from('meta_daily_insights')
     .select('result_action')
     .eq('client_id', cid)
+    .eq('meta_ad_account_id', acct)
     .not('result_action', 'is', null)
     .gte('date', from)
     .lte('date', lastDate)
