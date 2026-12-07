@@ -1,0 +1,1003 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>TSM Client Portal — Mockup v2</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/regular/style.css">
+<style>
+:root{
+  --ease-out:cubic-bezier(0.23,1,0.32,1);
+  --ease-drawer:cubic-bezier(0.32,0.72,0,1);
+  /* TSM brand: lime on near-black */
+  --lime:#73f700; --lime-ink:#2f6b00; --lime-soft:#f0fbe2;
+  --shell:#161516; --shell-2:#1f1e20; --shell-3:#2a292b; --shell-line:rgba(255,255,255,.09);
+  --shell-ink:#f4f4f1; --shell-ink-2:rgba(244,244,241,.72); --shell-ink-3:rgba(244,244,241,.52);
+  --panel:#f6f6f2; --card:#fff; --sunk:#f1f1ec;
+  --ink:#161516; --ink-2:rgba(22,21,22,.74); --ink-3:rgba(22,21,22,.62); --line:rgba(22,21,22,.09);
+  /* calm semantics: no alarm red anywhere */
+  --good:#2f7a12; --good-soft:#ecf6e4; --care:#8a5009; --care-soft:#fcf3e2;
+  --r-card:20px; --r-panel:28px; --r-ctl:12px;
+  --font:'Geist',system-ui,-apple-system,'Segoe UI',sans-serif; --mono:'Geist Mono',ui-monospace,Consolas,monospace;
+  --safe-b:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--shell);font-family:var(--font);color:var(--ink);-webkit-font-smoothing:antialiased;font-size:14px;line-height:1.5}
+body.no-scroll{overflow:hidden}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
+input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--lime-ink);outline-offset:2px}
+.side :focus-visible,.topbar :focus-visible,.mock :focus-visible,.login-art :focus-visible,.kpi.hero :focus-visible{outline-color:var(--lime)}
+.num{font-variant-numeric:tabular-nums}
+.ph{font-size:18px;line-height:1;flex:none}
+img.i3d{display:block;flex:none;object-fit:contain}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+[hidden]{display:none!important}
+
+.press{transition:transform 160ms var(--ease-out),background-color 150ms ease,color 150ms ease,border-color 150ms ease}
+.press:active{transform:scale(.97)}
+
+/* ================= shell ================= */
+.app{display:grid;grid-template-columns:272px minmax(0,1fr);min-height:100vh}
+.app.collapsed{grid-template-columns:84px minmax(0,1fr)}
+.side{position:sticky;top:0;height:100vh;padding:20px 16px;display:flex;flex-direction:column;gap:20px;color:var(--shell-ink);overflow-y:auto;overflow-x:hidden}
+.side-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding-left:8px}
+.logo-full{height:26px;width:auto;display:block}
+.logo-mark{width:40px;height:40px;border-radius:12px;display:none}
+.collapse-btn,.side-close{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;color:var(--shell-ink-2);border:1px solid var(--shell-line);flex:none}
+.side-close{display:none}
+.nav{display:flex;flex-direction:column;gap:4px}
+.nav-label{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--shell-ink-3);padding:12px 12px 4px;white-space:nowrap}
+.nav-item{position:relative;display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:8px 12px;border-radius:12px;color:var(--shell-ink-2);text-align:left;white-space:nowrap}
+.nav-item .lbl{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.nav-item .count{margin-left:auto;font-size:12px;color:var(--shell-ink-3);font-family:var(--mono)}
+.nav-item.active,.nav-item[aria-current="true"]{background:var(--shell-3);color:var(--shell-ink)}
+.nav-item.active::before{content:"";position:absolute;left:-16px;top:12px;bottom:12px;width:4px;border-radius:0 4px 4px 0;background:var(--lime)}
+.nav-item .caret{margin-left:auto;transition:transform 200ms var(--ease-out)}
+.nav-item[aria-expanded="true"] .caret{transform:rotate(180deg)}
+.nav-item[aria-disabled="true"]{cursor:default;opacity:.6}
+.brand-ic{width:24px;height:24px;flex:none;display:grid;place-items:center;overflow:hidden}
+.brand-ic img{width:24px;height:24px;object-fit:contain}
+.brand-ic.crop{justify-items:start}
+.brand-ic.crop img{width:auto;height:24px;max-width:none}
+.subnav{display:flex;flex-direction:column;gap:2px;margin:2px 0 4px 24px;padding-left:12px;border-left:1px solid var(--shell-line)}
+.soon{margin-left:auto;font-size:12px;color:var(--shell-ink-3);border:1px solid var(--shell-line);border-radius:999px;padding:0 8px}
+.sync-card{margin-top:auto;background:var(--shell-2);border:1px solid var(--shell-line);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.sync-card h4{margin:0;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px;white-space:nowrap}
+.sync-card h4 span{font-weight:400;color:var(--shell-ink-3);font-size:12px;margin-left:auto}
+.sync-row{display:flex;align-items:center;gap:12px;font-size:14px;white-space:nowrap}
+.sync-row b{font-weight:500}
+.sync-row .st{margin-left:auto;font-size:12px;color:var(--shell-ink-3)}
+.sync-row .st.done{color:var(--lime)}
+.sync-row .st.missed{color:#f5c77a}
+.sync-card p{margin:0;font-size:12px;color:var(--shell-ink-3)}
+/* icon rail (instant: used many times a day → no animation) */
+.app.collapsed .side{padding:20px 12px;align-items:center}
+.app.collapsed .side-top{flex-direction:column;padding:0}
+.app.collapsed :is(.logo-full,.lbl,.count,.soon,.caret,.nav-label,.sync-card h4,.sync-card p,.sync-row b,.sync-row .st){display:none}
+.app.collapsed .logo-mark{display:block}
+.app.collapsed .nav-item{justify-content:center;width:52px;padding:8px}
+.app.collapsed .nav-item.active::before{left:-12px}
+.app.collapsed .subnav{margin:0;padding:0;border:0}
+.app.collapsed .sync-card{padding:12px 8px;align-items:center;gap:8px}
+.nav-sep{display:none}
+.app.collapsed .nav-sep{display:block;height:1px;width:32px;background:var(--shell-line);margin:8px auto}
+
+.main{display:flex;flex-direction:column;gap:12px;padding:12px 12px calc(84px + var(--safe-b)) 0;min-width:0}
+.topbar{display:flex;align-items:center;gap:12px;padding:4px 4px 0;color:var(--shell-ink);min-width:0}
+.tb-search{flex:0 1 420px;min-width:0;display:flex;align-items:center;gap:8px;height:44px;padding:0 16px;border-radius:var(--r-ctl);background:var(--shell-2);border:1px solid var(--shell-line);color:var(--shell-ink-3)}
+.tb-search:focus-within{border-color:var(--lime);box-shadow:0 0 0 3px rgba(115,247,0,.25)}
+.tb-search input{flex:1;background:none;border:0;outline:0;color:var(--shell-ink);min-width:0}
+.tb-search input::placeholder{color:var(--shell-ink-3)}
+.tb-search kbd{font-family:var(--mono);font-size:12px;color:var(--shell-ink-3);border:1px solid var(--shell-line);border-radius:4px;padding:0 4px}
+.spacer{flex:1}
+.tb-btn{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 16px;border-radius:var(--r-ctl);background:var(--shell-2);border:1px solid var(--shell-line);color:var(--shell-ink);white-space:nowrap;flex:none}
+.tb-icon{width:44px;padding:0;justify-content:center}
+.user{display:flex;align-items:center;gap:12px;padding-left:4px;flex:none}
+.avatar{width:40px;height:40px;border-radius:50%;background:var(--lime);color:var(--shell);display:grid;place-items:center;font-weight:600;font-size:14px;flex:none}
+.user b{display:block;font-weight:500;font-size:14px;line-height:1.2;white-space:nowrap}
+.user span{font-size:12px;color:var(--shell-ink-3);white-space:nowrap}
+.menu-btn,.mob-logo,.scrim-side{display:none}
+
+/* date popover → dialog with a radiogroup */
+.pop-anchor{position:relative}
+.pop{position:absolute;top:calc(100% + 8px);right:0;z-index:30;width:280px;background:var(--card);color:var(--ink);border-radius:16px;padding:8px;box-shadow:0 16px 48px rgba(0,0,0,.22),0 0 0 1px var(--line);
+  transform-origin:top right;opacity:0;transform:scale(.96);visibility:hidden;pointer-events:none;
+  transition:opacity 150ms var(--ease-out),transform 150ms var(--ease-out),visibility 0s linear 150ms}
+.pop.open{opacity:1;transform:none;visibility:visible;pointer-events:auto;transition:opacity 180ms var(--ease-out),transform 180ms var(--ease-out),visibility 0s}
+.pop-title{font-size:12px;color:var(--ink-3);padding:8px 12px 4px}
+.pop .opt{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:44px;padding:8px 12px;border-radius:12px;text-align:left}
+.pop .opt[aria-checked="true"]{background:var(--lime-soft);font-weight:500}
+.pop hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.pop .custom{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:4px 4px 8px}
+.pop .custom label{font-size:12px;color:var(--ink-3);display:flex;flex-direction:column;gap:4px}
+.pop .custom input{height:44px;border:1px solid var(--line);border-radius:12px;padding:0 8px;font-size:14px;width:100%;background:var(--card)}
+.pop .apply{width:100%;height:44px;border-radius:12px;background:var(--ink);color:#fff;font-weight:500}
+
+/* ================= panel ================= */
+.panel{flex:1;background:var(--panel);border-radius:var(--r-panel);padding:40px;display:flex;flex-direction:column;gap:32px;min-width:0}
+.view{display:flex;flex-direction:column;gap:32px;min-width:0}
+.sample{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-3);border:1px dashed rgba(22,21,22,.24);border-radius:999px;padding:4px 12px}
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.head > div:first-child{min-width:0}
+.crumbs{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-3);margin-bottom:8px}
+.crumbs button{color:var(--ink-2);min-height:24px} .crumbs .ph{font-size:12px}
+h1{margin:0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-weight:600}
+h2{margin:0;font-size:18px;line-height:1.3;letter-spacing:-.01em;font-weight:600}
+.sub{margin:8px 0 0;color:var(--ink-2);font-size:14px}
+.status-line{display:flex;align-items:center;gap:12px;margin-top:16px;padding:12px 16px;border-radius:16px;background:var(--card);border:1px solid var(--line);font-size:14px;color:var(--ink-2);max-width:640px}
+.status-line b{color:var(--ink);font-weight:500}
+.head-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 20px;border-radius:var(--r-ctl);font-weight:500;white-space:nowrap}
+.btn-dark{background:var(--ink);color:#fff}
+.btn-ghost{background:var(--card);border:1px solid var(--line)}
+.btn-quiet{color:var(--care);background:transparent;border:1px solid transparent}
+.btn-sm{height:36px;padding:0 16px;font-size:12px;border-radius:12px}
+.btn[disabled]{opacity:.5;cursor:default}
+.spin{animation:spin 700ms linear infinite;display:inline-block}
+@keyframes spin{to{transform:rotate(360deg)}}
+.acct-select{position:relative;display:inline-flex;align-items:center}
+.acct-select select{appearance:none;height:44px;max-width:260px;padding:0 40px 0 16px;border-radius:var(--r-ctl);border:1px solid var(--line);background:var(--card);font-weight:500;cursor:pointer;text-overflow:ellipsis}
+.acct-select .ph{position:absolute;right:16px;pointer-events:none;color:var(--ink-3)}
+
+/* cards */
+.card{background:var(--card);border-radius:var(--r-card);padding:24px;border:1px solid var(--line);min-width:0}
+.card-h{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:20px;flex-wrap:wrap}
+.card-h .ttl{display:flex;align-items:center;gap:12px;min-width:0}
+.card-h p{margin:4px 0 0;font-size:12px;color:var(--ink-3)}
+.card-tools{display:flex;align-items:center;gap:8px}
+.icon-btn{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);display:grid;place-items:center;background:var(--card);color:var(--ink-2);flex:none}
+.link{display:inline-flex;align-items:center;gap:4px;font-size:14px;font-weight:500;color:var(--ink);min-height:44px}
+
+/* KPI cards — no graphs, calm */
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--r-card);padding:24px;display:flex;flex-direction:column;gap:16px;min-width:0}
+.kpi-top{display:flex;align-items:center;gap:12px}
+.kpi-label{font-size:14px;color:var(--ink-2);line-height:1.4;min-width:0}
+.kpi-label > span{display:block;font-weight:500;color:var(--ink)}
+.kpi-label small{display:block;font-size:12px;color:var(--ink-3)}
+.kpi-val{font-size:36px;font-weight:600;letter-spacing:-.02em;line-height:1.1;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.delta{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-3);flex-wrap:wrap}
+.delta .tone{display:inline-flex;align-items:center;gap:4px;font-weight:500;border-radius:999px;padding:2px 8px}
+.delta .tone.good{color:var(--good);background:var(--good-soft)}
+.delta .tone.care{color:var(--care);background:var(--care-soft)}
+.delta .tone.n{color:var(--ink-2);background:var(--sunk)}
+.delta .tone .ph{font-size:12px}
+.kpi.hero{background:var(--shell);border-color:var(--shell);color:#fff}
+.kpi.hero .kpi-label{color:rgba(255,255,255,.72)} .kpi.hero .kpi-label > span{color:#fff} .kpi.hero .kpi-label small{color:rgba(255,255,255,.6)}
+.kpi.hero .kpi-val{color:var(--lime)}
+.kpi.hero .delta{color:rgba(255,255,255,.6)}
+.kpi.hero .delta .tone.good{background:rgba(115,247,0,.14);color:var(--lime)}
+.kpi.hero .delta .tone.care{background:rgba(252,243,226,.14);color:#f5c77a}
+.kpi.hero .delta .tone.n{background:rgba(255,255,255,.1);color:rgba(255,255,255,.82)}
+.kpi.hero .kpi-top img.i3d{background:rgba(255,255,255,.88);border-radius:12px;padding:4px}
+.mix{display:flex;flex-direction:column;gap:8px}
+.mix-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.mix-row b{font-size:24px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.mix-row span{font-size:14px;color:var(--ink-2)}
+
+/* layout grids */
+.grid-main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:16px;align-items:start}
+.stack{display:flex;flex-direction:column;gap:16px;min-width:0}
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+
+/* segmented */
+.seg{display:inline-flex;padding:4px;background:var(--sunk);border-radius:999px;gap:4px;flex-wrap:wrap}
+.seg button{min-height:36px;padding:0 16px;border-radius:999px;font-size:12px;font-weight:500;color:var(--ink-2);white-space:nowrap}
+.seg button[aria-pressed="true"]{background:var(--ink);color:#fff}
+
+/* trend */
+.trend{position:relative}
+.trend svg{width:100%;height:auto;display:block;touch-action:pan-y}
+.trend .axis{font-family:var(--mono);font-size:13px;fill:var(--ink-3)}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:#fff;border-radius:12px;padding:8px 12px;font-size:12px;white-space:nowrap;transform:translate(-50%,-100%);opacity:0;transition:opacity 120ms ease}
+.tip b{display:block;font-size:14px;font-weight:600}
+.tip.show{opacity:1}
+
+/* funds — facts only */
+.funds-val{font-size:36px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin-top:4px}
+.funds-line{margin:8px 0 0;font-size:14px;color:var(--ink-2)}
+.funds-line b{color:var(--ink);font-weight:500}
+.note{font-size:12px;color:var(--ink-3)}
+
+/* spend by campaign — readable bars, length = share */
+.split{display:flex;flex-direction:column;gap:16px}
+.split-row .top{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.split-row .nm{flex:1;min-width:0;font-size:14px;font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.split-row .vl{font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink-2)}
+.split-row .vl b{color:var(--ink);font-weight:600}
+.track{height:8px;border-radius:999px;background:var(--sunk);margin-top:8px;overflow:hidden}
+.track i{display:block;height:100%;border-radius:999px;background:var(--ink)}
+.split-row:first-child .track i{background:var(--lime-ink)}
+
+/* tables (desktop) ↔ cards (≤1024) */
+.tbl-wrap{position:relative;overflow-x:auto;margin:0 -24px;padding:0 24px;-webkit-overflow-scrolling:touch}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{font-size:12px;font-weight:500;color:var(--ink-3);text-align:right;padding:12px;background:var(--sunk);white-space:nowrap}
+th:first-child{text-align:left;border-radius:12px 0 0 12px} th:last-child{border-radius:0 12px 12px 0}
+td{padding:16px 12px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
+td:first-child{text-align:left}
+th.l,td.l{text-align:left}
+tbody tr:last-child td{border-bottom:0}
+.row-link{cursor:pointer}
+.row-main{all:unset;cursor:pointer;display:block}
+.row-link:has(.row-main:focus-visible) td{background:var(--lime-soft)}
+.client-cell{display:flex;align-items:center;gap:12px;min-width:0}
+.mono-av{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-weight:600;font-size:12px;background:var(--sunk);color:var(--ink-2);flex:none}
+.client-cell b{display:block;font-weight:500}
+.client-cell span{font-size:12px;color:var(--ink-3)}
+.badge{display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
+.badge.good{background:var(--good-soft);color:var(--good)} .badge.care{background:var(--care-soft);color:var(--care)} .badge.n{background:var(--sunk);color:var(--ink-2)} .badge.lime{background:var(--lime-soft);color:var(--lime-ink)}
+.badge .ph{font-size:14px}
+.muted{color:var(--ink-3)}
+.mcards{display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.mcard{border:1px solid var(--line);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:12px;background:var(--card);text-align:left;width:100%;min-width:0}
+.mcard .mh{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.mcard .mh b{font-weight:500;font-size:14px}
+.mgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.mgrid div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.mgrid span{font-size:12px;color:var(--ink-3)}
+.mgrid b{font-weight:600;font-size:16px;font-variant-numeric:tabular-nums}
+.mrow{display:flex;gap:8px;flex-wrap:wrap}
+
+/* needs-a-look */
+.look{display:flex;flex-direction:column;gap:8px}
+.look-item{display:flex;align-items:center;gap:16px;padding:16px;border-radius:16px;background:var(--panel);text-align:left;width:100%}
+.look-item .t{flex:1;min-width:0}
+.look-item .t b{display:block;font-weight:500}
+.look-item .t span{font-size:12px;color:var(--ink-2)}
+.look-item .go{color:var(--ink-3)}
+.calm-empty{display:flex;align-items:center;gap:12px;padding:16px;border-radius:16px;background:var(--good-soft);color:var(--good)}
+details.how{margin-top:12px;font-size:12px;color:var(--ink-3)}
+details.how summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:8px;min-height:44px}
+details.how summary::-webkit-details-marker{display:none}
+details.how ul{margin:4px 0 0;padding-left:20px;line-height:1.7}
+
+/* sync today */
+.sync-today{display:flex;flex-direction:column;gap:8px}
+.st-row{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:16px;background:var(--panel)}
+.st-row .t{flex:1;min-width:0} .st-row .t b{display:block;font-weight:500} .st-row .t span{font-size:12px;color:var(--ink-3)}
+.rows{display:flex;flex-direction:column}
+.r{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);width:100%;text-align:left;min-height:44px}
+.r:last-child{border-bottom:0}
+.r .t{flex:1;min-width:0} .r .t b{display:block;font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .r .t span{font-size:12px;color:var(--ink-3)}
+
+/* search page */
+.searchbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.big-search{flex:1 1 320px;display:flex;align-items:center;gap:12px;height:52px;padding:0 16px;background:var(--card);border:1px solid var(--line);border-radius:16px;color:var(--ink-3)}
+.big-search input{flex:1;border:0;outline:0;background:none;color:var(--ink);font-size:16px;min-width:0}
+.big-search:focus-within{border-color:var(--lime-ink);box-shadow:0 0 0 4px rgba(115,247,0,.18)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chips button{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-size:12px;font-weight:500;color:var(--ink-2)}
+.chips button[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.empty{padding:48px 16px;text-align:center;color:var(--ink-3)}
+
+/* forms / settings */
+.form{display:flex;flex-direction:column;gap:16px}
+.field{display:flex;flex-direction:column;gap:8px}
+.field label,.field .lab{font-size:12px;font-weight:500;color:var(--ink-2)}
+.field input,.field select{height:48px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--card);outline:0;width:100%;font-size:14px}
+.field input:focus,.field select:focus{border-color:var(--lime-ink);box-shadow:0 0 0 4px rgba(115,247,0,.18)}
+.field input:disabled,.field select:disabled{background:var(--sunk);color:var(--ink-2)}
+.field .hint{font-size:12px;color:var(--ink-3)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.setting{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 0;border-bottom:1px solid var(--line)}
+.setting:last-child{border-bottom:0;padding-bottom:0}
+.setting:first-child{padding-top:0}
+.setting .t b{display:block;font-weight:500} .setting .t span{font-size:12px;color:var(--ink-3)}
+.switch{position:relative;width:44px;height:28px;border-radius:999px;background:rgba(22,21,22,.2);flex:none;transition:background-color 160ms ease}
+.switch::after{content:"";position:absolute;top:4px;left:4px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform 200ms var(--ease-out)}
+.switch[aria-checked="true"]{background:var(--lime-ink)}
+.switch[aria-checked="true"]::after{transform:translateX(16px)}
+.method{display:flex;align-items:center;gap:12px;padding:16px;border:1px solid var(--line);border-radius:16px}
+.method .t{flex:1;min-width:0} .method .t b{display:block;font-weight:500} .method .t span{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:12px 16px;font-size:14px}
+.kv span{color:var(--ink-3)} .kv b{font-weight:500;text-align:right;font-variant-numeric:tabular-nums}
+.checks{display:flex;flex-direction:column;gap:8px}
+.check{display:flex;align-items:center;gap:12px;min-height:52px;padding:0 16px;border:1px solid var(--line);border-radius:12px;cursor:pointer}
+.check input{width:20px;height:20px;accent-color:#2f6b00;flex:none}
+.check .t{flex:1;min-width:0} .check .t span{display:block;font-size:12px;color:var(--ink-3)}
+.access-chips{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.acct-rows{display:flex;flex-direction:column;gap:12px}
+.acct-row{display:grid;grid-template-columns:1.1fr 1.3fr .9fr;gap:8px;padding:12px;border:1px solid var(--line);border-radius:16px}
+.acct-row .field label{font-size:12px}
+
+/* modal */
+.scrim{position:fixed;inset:0;z-index:70;background:rgba(22,21,22,.42);display:grid;place-items:center;padding:16px;opacity:0;visibility:hidden;pointer-events:none;transition:opacity 180ms var(--ease-out),visibility 0s linear 180ms}
+.scrim.open{opacity:1;visibility:visible;pointer-events:auto;transition:opacity 220ms var(--ease-out),visibility 0s}
+.modal{width:100%;max-width:560px;max-height:calc(100vh - 32px);overflow:auto;background:var(--card);border-radius:24px;padding:24px;box-shadow:0 24px 64px rgba(0,0,0,.3);transform:scale(.96);opacity:0;transition:transform 220ms var(--ease-out),opacity 220ms var(--ease-out)}
+.scrim.open .modal{transform:none;opacity:1}
+.modal-h{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:20px}
+.modal-f{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:24px}
+.btn-remove{margin-right:auto}
+.confirm-note{font-size:12px;color:var(--care);margin:8px 0 0}
+
+/* toast */
+.toast{position:fixed;left:50%;bottom:calc(92px + var(--safe-b));z-index:80;background:var(--ink);color:#fff;border-radius:16px;padding:12px 16px;font-size:14px;display:flex;align-items:center;gap:12px;box-shadow:0 12px 32px rgba(0,0,0,.3);max-width:calc(100vw - 32px);
+  transform:translate(-50%,16px);opacity:0;pointer-events:none;transition:opacity 200ms var(--ease-out),transform 200ms var(--ease-out)}
+.toast.show{transform:translate(-50%,0);opacity:1;pointer-events:auto}
+.toast button{color:var(--lime);font-weight:600;min-height:32px;padding:0 4px}
+
+/* mockup switcher (not part of the product) */
+.mock{position:fixed;left:50%;bottom:calc(20px + var(--safe-b));transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:4px;padding:4px;background:rgba(22,21,22,.94);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.14);border-radius:999px;color:#fff;box-shadow:0 12px 32px rgba(0,0,0,.35)}
+.mock span{font-size:12px;color:rgba(255,255,255,.6);padding:0 8px 0 12px;white-space:nowrap}
+.mock button{min-height:40px;padding:0 16px;border-radius:999px;font-size:12px;font-weight:500;color:rgba(255,255,255,.78);white-space:nowrap}
+.mock button[aria-pressed="true"]{background:var(--lime);color:var(--ink)}
+body.drawer-open .mock,body.sheet-open .mock{display:none}
+
+/* ================= login ================= */
+.login{min-height:100vh;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);padding:12px;gap:12px}
+.login-art{position:relative;border-radius:var(--r-panel);overflow:hidden;color:var(--shell-ink);isolation:isolate;
+  background:
+    radial-gradient(120% 90% at 85% 110%, rgba(115,247,0,.55) 0%, rgba(115,247,0,.12) 38%, transparent 62%),
+    radial-gradient(80% 60% at 0% 0%, rgba(47,107,0,.45) 0%, transparent 60%),
+    linear-gradient(160deg,#1f1e20 0%,#161516 55%,#0f160a 100%)}
+.layer{position:absolute;inset:-40px;pointer-events:none;will-change:transform}
+.l-grid{background-image:radial-gradient(rgba(255,255,255,.10) 1px,transparent 1px);background-size:28px 28px;mask-image:radial-gradient(70% 70% at 50% 60%,#000 30%,transparent 80%)}
+.l-orb{inset:auto;width:420px;height:420px;right:-80px;bottom:-120px;border-radius:50%;background:radial-gradient(circle,rgba(115,247,0,.55),rgba(115,247,0,0) 70%);filter:blur(8px)}
+.l-ring{inset:auto;width:560px;height:560px;right:-180px;bottom:-220px;border-radius:50%;border:1px solid rgba(115,247,0,.25)}
+.l-ring.r2{width:760px;height:760px;right:-280px;bottom:-320px;border-color:rgba(255,255,255,.07)}
+.l-cards{inset:0}
+.glass{position:absolute;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(10px);border-radius:16px;padding:16px 20px;box-shadow:0 20px 40px rgba(0,0,0,.25)}
+.glass span{display:block;font-size:12px;color:rgba(244,244,241,.66)}
+.glass b{display:block;font-size:24px;letter-spacing:-.02em;margin-top:4px}
+.glass b.lime{color:var(--lime)}
+.login-copy{position:relative;z-index:2;height:100%;display:flex;flex-direction:column;justify-content:space-between;padding:48px}
+.login-copy h2{font-size:36px;line-height:1.15;letter-spacing:-.02em;max-width:440px}
+.login-copy p{color:var(--shell-ink-2);max-width:400px;margin:12px 0 0;font-size:16px}
+.login-form{background:var(--panel);border-radius:var(--r-panel);display:grid;place-items:center;padding:32px}
+.lf{width:100%;max-width:380px;display:flex;flex-direction:column;gap:16px}
+.lf h1{font-size:30px}
+.row-between{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--ink-2);gap:12px}
+.row-between a{color:var(--ink);min-height:44px;display:inline-flex;align-items:center}
+.or{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--ink-3)} .or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
+.btn-google{background:var(--card);border:1px solid var(--line)}
+.btn-full{width:100%;height:48px}
+.fine{font-size:12px;color:var(--ink-3);text-align:center;margin:0}
+
+/* hover — fine pointers only */
+@media (hover:hover) and (pointer:fine){
+  .row-link:hover td{background:#fafaf7}
+  .nav-item:not(.active):not([aria-disabled="true"]):hover{background:var(--shell-2);color:var(--shell-ink)}
+  .btn-ghost:hover,.icon-btn:hover{background:#fafaf7}
+  .pop .opt:hover{background:var(--sunk)}
+  .look-item:hover{background:var(--sunk)}
+  .btn-dark:hover{background:#2a292b}
+  .btn-quiet:hover{background:var(--care-soft)}
+}
+/* touch: 44px hit areas without changing the look */
+@media (pointer:coarse){
+  .btn-sm{min-height:44px}
+  .crumbs button,.seg button,.switch{position:relative}
+  .crumbs button::before,.seg button::before{content:'';position:absolute;left:0;right:0;top:50%;height:44px;transform:translateY(-50%)}
+  .switch::before{content:'';position:absolute;inset:-8px -4px}
+}
+
+/* ================= responsive ================= */
+@media (max-width:1180px){
+  .grid-main{grid-template-columns:1fr}
+  .panel{padding:32px}
+  .collapse-btn{display:none}
+}
+@media (max-width:1024px){
+  .desk-only{display:none!important}
+  .mcards{display:grid}
+}
+@media (max-width:900px){
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid-2{grid-template-columns:1fr}
+  .user > div,.tb-btn .lbl{display:none}
+}
+/* phone */
+@media (max-width:720px){
+  body{font-size:16px}
+  .app,.app.collapsed{grid-template-columns:1fr}
+  .side{position:fixed;inset:0 auto 0 0;width:min(300px,86vw);height:100%;z-index:55;background:var(--shell);transform:translateX(-100%);transition:transform 280ms var(--ease-drawer);padding:20px 16px calc(20px + var(--safe-b))}
+  .side.open{transform:none;box-shadow:24px 0 48px rgba(0,0,0,.4)}
+  .side-close{display:grid}
+  .scrim-side{display:block;position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.44);opacity:0;visibility:hidden;transition:opacity 200ms var(--ease-out),visibility 0s linear 200ms}
+  .scrim-side.open{opacity:1;visibility:visible;transition:opacity 240ms var(--ease-out),visibility 0s}
+  .main{padding:8px 8px calc(96px + var(--safe-b))}
+  .topbar{gap:8px;padding:4px 0 0}
+  .menu-btn{display:inline-flex}
+  .mob-logo{display:block;height:20px;width:auto;margin-left:4px}
+  .tb-search{display:none}
+  .avatar{width:36px;height:36px}
+  .panel{padding:20px 16px;border-radius:20px;gap:24px}
+  .view{gap:24px}
+  h1{font-size:24px}
+  .kpis{gap:12px}
+  .kpi{padding:16px;gap:12px}
+  .kpi-val,.funds-val{font-size:24px}
+  .kpi-top img.i3d{width:32px;height:32px}
+  .kpi-label small{display:none}
+  .card{padding:20px 16px}
+  .tbl-wrap{margin:0 -16px;padding:0 16px}
+  .mcards{grid-template-columns:1fr}
+  .head-actions{width:100%}
+  .head-actions > *{flex:1 1 auto}
+  .head-actions .acct-select{flex-basis:100%}
+  .head-actions .acct-select select{max-width:none;width:100%}
+  .two,.acct-row{grid-template-columns:1fr}
+  .field input,.field select,.pop .custom input,.acct-select select,.big-search input{font-size:16px}
+  .login{grid-template-columns:1fr;padding:8px}
+  .login-art{min-height:200px}
+  .login-copy{padding:24px} .login-copy h2{font-size:24px} .login-copy p,.glass{display:none}
+  .mock span{display:none}
+  .modal{padding:20px 16px;border-radius:20px}
+  .modal-f{flex-wrap:wrap}
+  .modal-f .btn{flex:1 1 0}
+  .modal-f .btn-remove{flex-basis:100%;order:3;margin-right:0}
+  .pop{position:fixed;left:8px;right:8px;top:auto;bottom:calc(8px + var(--safe-b));width:auto;z-index:65;max-height:80vh;overflow:auto;transform:translateY(100%);
+    transition:transform 200ms var(--ease-out),opacity 200ms var(--ease-out),visibility 0s linear 200ms}
+  .pop.open{transform:none;transition:transform 260ms var(--ease-drawer),opacity 200ms var(--ease-out),visibility 0s}
+  .pop-anchor:has(.pop.open)::before{content:'';position:fixed;inset:0;z-index:64;background:rgba(22,21,22,.32)}
+}
+@media (prefers-reduced-motion:reduce){
+  .pop,.toast,.side,.modal,.scrim,.scrim-side{transition-property:opacity,visibility}
+  .pop,.modal{transform:none!important}
+  .side:not(.open){visibility:hidden}
+  .press:active{transform:none}
+  .switch::after,.nav-item .caret{transition:none}
+  .spin{animation-duration:1.6s}
+}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="scrim" id="scrim" aria-hidden="true"></div>
+<div class="mock" role="group" aria-label="Mockup preview switcher (not part of the product)">
+  <span>Preview as</span>
+  <button class="press" data-mock="admin" aria-pressed="true">TSM admin</button>
+  <button class="press" data-mock="client" aria-pressed="false">Client</button>
+  <button class="press" data-mock="login" aria-pressed="false">Login</button>
+</div>
+
+<script>
+/* ===== Assets — verified 4 Dec 2026. Brand marks: Wikimedia Commons (public domain, trademarked). 3D icons: Microsoft Fluent Emoji 3D (MIT), pinned commit. UI glyphs: Phosphor 2.1.2 (MIT). ===== */
+const ASSET={
+  tsmFull:'assets/tsm-logo-on-dark.png', tsmMark:'assets/tsm-mark-square.png',
+  meta:'https://upload.wikimedia.org/wikipedia/commons/0/05/Meta_Platforms_Inc._logo_%28cropped%29.svg',
+  googleAds:'https://upload.wikimedia.org/wikipedia/commons/c/c7/Google_Ads_logo.svg',
+  googleG:'https://upload.wikimedia.org/wikipedia/commons/c/c1/Google_%22G%22_logo.svg',
+  seo:'https://upload.wikimedia.org/wikipedia/commons/5/5c/Google_Search_Console_Logo_2025.svg',
+};
+const FE='https://cdn.jsdelivr.net/gh/microsoft/fluentui-emoji@1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/';
+const I3D=Object.fromEntries(Object.entries({
+  house:'House/3D/house_3d.png',folder:'File%20folder/3D/file_folder_3d.png',people:'Busts%20in%20silhouette/3D/busts_in_silhouette_3d.png',gear:'Gear/3D/gear_3d.png',
+  lead:'Bust%20in%20silhouette/3D/bust_in_silhouette_3d.png',call:'Telephone%20receiver/3D/telephone_receiver_3d.png',message:'Speech%20balloon/3D/speech_balloon_3d.png',
+  cpl:'Label/3D/label_3d.png',spend:'Money%20with%20wings/3D/money_with_wings_3d.png',ctr:'Computer%20mouse/3D/computer_mouse_3d.png',cpc:'Coin/3D/coin_3d.png',c2l:'Bullseye/3D/bullseye_3d.png',
+  funds:'Purse/3D/purse_3d.png',done:'Check%20mark%20button/3D/check_mark_button_3d.png',pending:'Hourglass%20not%20done/3D/hourglass_not_done_3d.png',
+  sync:'Counterclockwise%20arrows%20button/3D/counterclockwise_arrows_button_3d.png',calendar:'Spiral%20calendar/3D/spiral_calendar_3d.png',
+  chart:'Chart%20increasing/3D/chart_increasing_3d.png',bars:'Bar%20chart/3D/bar_chart_3d.png',bell:'Bell/3D/bell_3d.png',lock:'Locked/3D/locked_3d.png',key:'Key/3D/key_3d.png',
+  sparkles:'Sparkles/3D/sparkles_3d.png',calm:'Herb/3D/herb_3d.png',door:'Door/3D/door_3d.png',building:'Office%20building/3D/office_building_3d.png',invite:'Envelope%20with%20arrow/3D/envelope_with_arrow_3d.png',
+}).map(([k,v])=>[k,FE+v]));
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const i3d=(k,s=28,alt='')=>I3D[k]?`<img class="i3d" src="${I3D[k]}" width="${s}" height="${s}" alt="${alt}" loading="lazy" decoding="async">`:'';
+const ph=(n,cls='')=>`<i class="ph ph-${n} ${cls}" aria-hidden="true"></i>`;
+const brand=(k,crop)=>`<span class="brand-ic ${crop?'crop':''}"><img src="${ASSET[k]}" alt="" height="24"></span>`;
+
+/* ============ SAMPLE DATA ONLY — every client, person and number below is invented ============ */
+const TODAY=new Date(2026,11,4);
+const CLIENTS=[
+  {id:'c1',name:'Acme Realty',industry:'Real estate',sync:'ok',accounts:[
+    {id:'act_1048',name:'Acme Realty · Main',result:'Leads',base:5200,cpc:9,ctl:.11,ctr:.018,balance:48500},
+    {id:'act_2291',name:'Acme Realty · New launch',result:'Leads',base:3100,cpc:11,ctl:.09,ctr:.015,balance:9200}]},
+  {id:'c2',name:'Northwind Clinics',industry:'Healthcare',sync:'ok',accounts:[
+    {id:'act_3310',name:'Northwind · Appointments',result:'Calls',base:2400,cpc:7,ctl:.06,ctr:.021,balance:31000}]},
+  {id:'c3',name:'Bluepeak Interiors',industry:'Interiors',sync:'ok',accounts:[
+    {id:'act_4402',name:'Bluepeak · WhatsApp',result:'Messages',base:1800,cpc:5,ctl:.14,ctr:.024,balance:3800}]},
+  {id:'c4',name:'Orbit Coaching',industry:'Education',sync:'failed',accounts:[
+    {id:'act_5127',name:'Orbit · Webinar funnel',result:'Leads',base:4200,cpc:8,ctl:.12,ctr:.02,balance:62000}]},
+  {id:'c5',name:'Sunline Solar',industry:'Energy',sync:'ok',accounts:[
+    {id:'act_6034',name:'Sunline · Residential',result:'Leads',base:3600,cpc:12,ctl:.07,ctr:.014,balance:21000},
+    {id:'act_6035',name:'Sunline · Commercial',result:'Calls',base:1400,cpc:15,ctl:.05,ctr:.011,balance:17500}]},
+  {id:'c6',name:'Kite Logistics',industry:'B2B services',sync:'ok',accounts:[
+    {id:'act_7210',name:'Kite · Enquiries',result:'Leads',base:1500,cpc:14,ctl:.05,ctr:.012,balance:14000}]},
+  {id:'c7',name:'Maple Dental',industry:'Healthcare',sync:'ok',accounts:[
+    {id:'act_8851',name:'Maple · Calls',result:'Calls',base:1200,cpc:6,ctl:.08,ctr:.022,balance:2500}]},
+  {id:'c8',name:'Vista Plywood',industry:'Manufacturing',sync:'ok',accounts:[
+    {id:'act_9066',name:'Vista · Dealers',result:'Messages',base:2800,cpc:7,ctl:.1,ctr:.019,balance:40000}]},
+];
+const PEOPLE=[
+  {id:'p1',name:'Sam',email:'sam@tsm.example',role:'Admin',client:null,accounts:'all',method:'Google',status:'Active',last:'Today, 10:31 AM'},
+  {id:'p2',name:'Riya Sen',email:'riya@tsm.example',role:'Admin',client:null,accounts:'all',method:'Google',status:'Active',last:'Yesterday'},
+  {id:'p3',name:'Neha Kapoor',email:'neha@acme.example',role:'Client',client:'c1',accounts:['act_1048','act_2291'],method:'Google',status:'Active',last:'Today, 9:02 AM'},
+  {id:'p4',name:'Rahul Verma',email:'rahul@acme.example',role:'Client',client:'c1',accounts:['act_2291'],method:'Email',status:'Invited',last:'—'},
+  {id:'p5',name:'Dr. Meera Iyer',email:'meera@northwind.example',role:'Client',client:'c2',accounts:['act_3310'],method:'Email',status:'Active',last:'2 Dec'},
+  {id:'p6',name:'Kabir Shah',email:'kabir@bluepeak.example',role:'Client',client:'c3',accounts:['act_4402'],method:'Google',status:'Active',last:'30 Nov'},
+  {id:'p7',name:'Ananya Rao',email:'ananya@sunline.example',role:'Client',client:'c5',accounts:['act_6034'],method:'Email',status:'Invited',last:'—'},
+];
+const CAMPAIGNS={
+  Leads:['Lead form · Broad audience','Lead form · Lookalike 2%','Retargeting · Website visitors','Advantage+ · Lead generation','Brand awareness'],
+  Calls:['Call ads · 10 km radius','Call ads · Interests','Retargeting · Engagers','Advantage+ · Calls','Video views'],
+  Messages:['Click-to-WhatsApp · Broad','Click-to-WhatsApp · Lookalike','Retargeting · Instagram engagers','Advantage+ · Messages','Reels boost'],
+};
+const PRESETS={'7d':{label:'Last 7 days',days:7,end:0},'14d':{label:'Last 14 days',days:14,end:0},'30d':{label:'Last 30 days',days:30,end:0},'tm':{label:'This month',days:4,end:0},'lm':{label:'Last month',days:30,end:4}};
+
+/* ---------- helpers ---------- */
+function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const hash=s=>[...s].reduce((a,c)=>(a*31+c.charCodeAt(0))|0,7);
+const inr=n=>'₹'+Math.round(n).toLocaleString('en-IN');
+const inr2=n=>'₹'+n.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const num=n=>Math.round(n).toLocaleString('en-IN');
+const pct=n=>(n*100).toFixed(2)+'%';
+const compact=n=>n>=1e7?(n/1e7).toFixed(2)+' Cr':n>=1e5?(n/1e5).toFixed(2)+' L':n>=1e3?(n/1e3).toFixed(1)+'K':String(Math.round(n));
+const fmtD=d=>d.toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+const isoD=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const initials=s=>s.replace(/^Dr\.\s*/,'').split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase();
+const noun={Leads:['lead','leads','Lead','Leads'],Calls:['call','calls','Call','Calls'],Messages:['message','messages','Message','Messages']};
+const resultIcon={Leads:'lead',Calls:'call',Messages:'message'};
+const shortName=a=>a.name.split('· ')[1]||a.name;
+const runway=dl=>dl<1.5?'about a day':dl<14?`about ${Math.round(dl)} days`:dl<60?`about ${Math.round(dl/7)} weeks`:'2 months or more';
+
+/* ---------- state ---------- */
+const S={role:'admin',view:'home',clientId:'c1',accountId:'act_1048',preset:'30d',custom:null,metric:'leads',q:'',filter:'all',projOpen:true,dateOpen:null,sideOpen:false,collapsed:false,refreshing:false,accessTab:'people',modal:null,draft:null,notif:{fail:true,funds:true,weekly:false}};
+try{S.collapsed=localStorage.getItem('tsm.side')==='1'}catch(e){}
+const mqPhone=matchMedia('(max-width:720px)'), mqTablet=matchMedia('(min-width:721px) and (max-width:1180px)');
+const isPhone=()=>mqPhone.matches, rail=()=>!isPhone()&&(S.collapsed||mqTablet.matches);
+const client=()=>CLIENTS.find(c=>c.id===S.clientId);
+const account=()=>client().accounts.find(a=>a.id===S.accountId)||client().accounts[0];
+const allAccounts=()=>CLIENTS.flatMap(c=>c.accounts.map(a=>({...a,client:c})));
+const acctById=id=>allAccounts().find(a=>a.id===id);
+const syncStat=()=>{const total=allAccounts().length;const failed=CLIENTS.filter(c=>c.sync==='failed').reduce((n,c)=>n+c.accounts.length,0);return {ok:total-failed,total,failed};};
+
+function period(preset=S.preset){
+  if(preset==='custom'&&S.custom){const f=new Date(S.custom.from),t=new Date(S.custom.to);const end=Math.max(0,Math.round((TODAY-t)/864e5));const days=Math.max(2,Math.round((t-f)/864e5)+1);return {label:'Custom range',days,end};}
+  return PRESETS[preset]||PRESETS['30d'];}
+function rangeDates(){const p=period();const e=new Date(TODAY);e.setDate(e.getDate()-p.end);const s=new Date(e);s.setDate(s.getDate()-p.days+1);return [s,e];}
+function rangeLabel(){const [s,e]=rangeDates();return `${fmtD(s)} – ${fmtD(e)}`;}
+const vsWord=()=>({'7d':'previous 7 days','14d':'previous 14 days','30d':'previous 30 days','tm':'same days last month','lm':'the month before'})[S.preset]||'previous period';
+
+/* ---------- data ---------- */
+function series(acc,preset=S.preset,prev=false){const p=period(preset);const r=rng(hash(acc.id)+hash(preset+(S.custom?S.custom.from+S.custom.to:''))+(prev?99:0));const out=[];const endOff=p.end+(prev?p.days:0);
+  for(let i=p.days-1;i>=0;i--){const d=new Date(TODAY);d.setDate(d.getDate()-endOff-i);const s=acc.base*(.75+.5*r())*(1+.12*Math.sin(i/3));
+    const clicks=s/(acc.cpc*(.85+.3*r()));const leads=Math.max(1,Math.round(clicks*acc.ctl*(.7+.6*r())));const impr=clicks/(acc.ctr*(.85+.3*r()));
+    out.push({d,spend:s,clicks:Math.round(clicks),leads,impr:Math.round(impr)});}return out;}
+function agg(arr){const t=arr.reduce((a,x)=>({spend:a.spend+x.spend,clicks:a.clicks+x.clicks,leads:a.leads+x.leads,impr:a.impr+x.impr}),{spend:0,clicks:0,leads:0,impr:0});
+  return {...t,cpl:t.spend/t.leads,ctr:t.clicks/t.impr,cpc:t.spend/t.clicks,c2l:t.leads/t.clicks};}
+function campaigns(acc,tot){const r=rng(hash(acc.id)+hash(S.preset)+7);const w=[.34,.24,.18,.15,.09].map(x=>x*(.8+.4*r()));const sw=w.reduce((a,b)=>a+b);
+  return CAMPAIGNS[acc.result].map((name,i)=>{const f=w[i]/sw;const lf=f*(i===4?.35:(.85+.3*r()));
+    return {name,spend:tot.spend*f,leads:Math.max(0,Math.round(tot.leads*lf)),clicks:Math.round(tot.clicks*f*(.9+.2*r())),impr:Math.round(tot.impr*f*(.9+.2*r()))}}).sort((a,b)=>b.spend-a.spend);}
+function avgDaily(acc){return agg(series(acc,'7d')).spend/7}
+function daysLeft(acc){return acc.balance/avgDaily(acc)}
+const dlt=(a,b)=>(a-b)/b;
+
+/* ---------- charts ---------- */
+function smooth(p){let d=`M${p[0][0]},${p[0][1]}`;for(let i=0;i<p.length-1;i++){const a=p[i-1]||p[i],b=p[i],c=p[i+1],e=p[i+2]||c;
+  d+=` C${(b[0]+(c[0]-a[0])/6).toFixed(1)},${(b[1]+(c[1]-a[1])/6).toFixed(1)} ${(c[0]-(e[0]-b[0])/6).toFixed(1)},${(c[1]-(e[1]-b[1])/6).toFixed(1)} ${c[0].toFixed(1)},${c[1].toFixed(1)}`;}return d;}
+const tg=()=>isPhone()?{W:360,H:240,L:48,R:8,T:12,B:28,labels:4}:{W:720,H:260,L:60,R:16,T:16,B:32,labels:6};
+const trendVals=(data,m)=>data.map(x=>m==='cpl'?x.spend/x.leads:x[m]);
+function trendSVG(data,metric){const {W,H,L,R,T,B,labels}=tg();const vals=trendVals(data,metric);const mx=Math.max(...vals)*1.12;const step=(W-L-R)/(vals.length-1);
+  const pts=vals.map((v,i)=>[L+i*step,T+(H-T-B)*(1-v/mx)]);const line=smooth(pts);let grid='';
+  for(let k=0;k<=4;k++){const y=T+(H-T-B)*k/4;const v=mx*(1-k/4);grid+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="rgba(22,21,22,.08)" ${k===4?'':'stroke-dasharray="3 4"'}/><text class="axis" x="${L-8}" y="${y+4}" text-anchor="end">${metric==='leads'?num(v):'₹'+compact(v)}</text>`;}
+  const every=Math.ceil(vals.length/labels);let xl='';data.forEach((x,i)=>{if(i%every===0&&i<data.length-every/2||i===data.length-1)xl+=`<text class="axis" x="${L+i*step}" y="${H-6}" text-anchor="${i===data.length-1?'end':i===0?'start':'middle'}">${fmtD(x.d)}</text>`});
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily ${metric==='cpl'?'cost per result':metric} for ${rangeLabel()}"><defs><linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#73f700" stop-opacity=".28"/><stop offset="1" stop-color="#73f700" stop-opacity="0"/></linearGradient></defs>
+   ${grid}${xl}<path d="${line} L${pts.at(-1)[0]},${H-B} L${L},${H-B} Z" fill="url(#tg)"/><path d="${line}" fill="none" stroke="#2f6b00" stroke-width="2.5" stroke-linecap="round"/>
+   <line id="guide" x1="0" x2="0" y1="${T}" y2="${H-B}" stroke="#161516" stroke-opacity=".25" stroke-dasharray="3 3" opacity="0"/><circle id="gdot" r="5" fill="#2f6b00" stroke="#fff" stroke-width="2" opacity="0"/>
+   <rect x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="transparent" id="hit"/></svg>`;}
+function bindTrend(data,metric,acc){const wrap=document.querySelector('.trend');if(!wrap)return;const svg=wrap.querySelector('svg'),tip=wrap.querySelector('.tip'),hit=svg.querySelector('#hit'),g=svg.querySelector('#guide'),dot=svg.querySelector('#gdot');
+  const {W,H,L,R,T,B}=tg();const vals=trendVals(data,metric);const mx=Math.max(...vals)*1.12;const step=(W-L-R)/(vals.length-1);
+  const show=e=>{const b=svg.getBoundingClientRect();const x=(e.clientX-b.left)*W/b.width;const i=Math.max(0,Math.min(vals.length-1,Math.round((x-L)/step)));
+    const px=L+i*step,py=T+(H-T-B)*(1-vals[i]/mx);g.setAttribute('x1',px);g.setAttribute('x2',px);g.setAttribute('opacity',1);dot.setAttribute('cx',px);dot.setAttribute('cy',py);dot.setAttribute('opacity',1);
+    const v=metric==='leads'?num(vals[i])+' '+noun[acc.result][1]:metric==='cpl'?inr2(vals[i]):inr(vals[i]);
+    tip.innerHTML=`<b>${v}</b>${fmtD(data[i].d)}`;tip.style.left=Math.max(56,Math.min(b.width-56,px*b.width/W))+'px';tip.style.top=(py*b.height/H-12)+'px';tip.classList.add('show');};
+  const hide=()=>{tip.classList.remove('show');g.setAttribute('opacity',0);dot.setAttribute('opacity',0)};
+  hit.addEventListener('pointermove',show);hit.addEventListener('pointerdown',show);hit.addEventListener('pointerleave',hide);}
+
+/* ---------- small components ---------- */
+/* mode: 'up' = higher is better, 'down' = lower is better, 'neutral' = no judgement (spend). Changes under 5% read as "about the same". */
+function deltaHTML(d,mode='up'){const flat=Math.abs(d)<.05;const up=d>=0;
+  if(flat)return `<span class="delta"><span class="tone n">About the same</span>as ${vsWord()}</span>`;
+  const tone=mode==='neutral'?'n':((mode==='up'?up:!up)?'good':'care');
+  return `<span class="delta"><span class="tone ${tone}">${ph(up?'arrow-up-right':'arrow-down-right')} ${Math.abs(d*100).toFixed(1)}%<span class="sr"> ${up?'higher':'lower'}</span></span>vs ${vsWord()}</span>`;}
+function kpi({label,hint,formula,icon,value,delta,mode='up',hero}){
+  return `<article class="kpi ${hero?'hero':''}"><div class="kpi-top">${i3d(icon,40)}<div class="kpi-label"><span>${label}</span>${hint?`<small ${formula?`title="${esc(formula)}"`:''}>${hint}</small>`:''}</div></div>
+   <div class="kpi-val">${value}</div>${delta===undefined?'':deltaHTML(delta,mode)}</article>`;}
+function datePop(where){const open=S.dateOpen===where;const [s,e]=S.custom?[new Date(S.custom.from),new Date(S.custom.to)]:rangeDates();
+  return `<div class="pop ${open?'open':''}" role="dialog" aria-label="Date range for the whole dashboard" id="pop-${where}">
+   <div class="pop-title">Date range · applies to the whole dashboard</div>
+   <div role="radiogroup" aria-label="Preset ranges">${Object.entries(PRESETS).map(([k,p])=>`<button class="opt" role="radio" aria-checked="${S.preset===k}" data-preset="${k}" data-where="${where}">${p.label}${S.preset===k?ph('check'):''}</button>`).join('')}</div>
+   <hr><div class="custom"><label>From<input type="date" data-cfrom value="${isoD(s)}" max="${isoD(TODAY)}"></label><label>To<input type="date" data-cto value="${isoD(e)}" max="${isoD(TODAY)}"></label></div>
+   <button class="apply press" data-apply-custom data-where="${where}">Apply custom range</button></div>`;}
+
+/* ---------- sidebar ---------- */
+function syncCard(){
+  let first,label;
+  if(S.role==='client'||S.view==='client'){const c=client();first=c.sync==='failed'?{ic:'sync',st:'Missed',cls:'missed'}:{ic:'done',st:'Done',cls:'done'};label=`Auto sync today for ${c.name}: 12:00 AM ${first.st.toLowerCase()}, 12:00 PM pending`;}
+  else{first={ic:'done',st:'Done',cls:'done'};label='Auto sync today: 12:00 AM done, 12:00 PM pending';}
+  const s=syncStat();
+  return `<div class="sync-card" role="group" aria-label="${label}" title="${label}">
+  <h4>Auto sync <span>Today · IST</span></h4>
+  <div class="sync-row">${i3d(first.ic,24)}<b>12:00 AM</b><span class="st ${first.cls}">${first.st}</span></div>
+  <div class="sync-row">${i3d('pending',24)}<b>12:00 PM</b><span class="st">Pending</span></div>
+  ${S.role==='admin'&&S.view!=='client'?`<p>${s.ok} of ${s.total} accounts updated at 12:00 AM</p>`:''}</div>`;}
+function sidebar(){
+  const phone=isPhone();const r=rail();
+  const top=`<div class="side-top"><img class="logo-full" src="${ASSET.tsmFull}" alt="tsm."><img class="logo-mark" src="${ASSET.tsmMark}" alt="tsm.">
+    <button class="collapse-btn press" data-collapse aria-label="${S.collapsed?'Expand':'Collapse'} sidebar" title="${S.collapsed?'Expand':'Collapse'} sidebar">${ph(S.collapsed?'caret-double-right':'caret-double-left')}</button>
+    <button class="side-close press" data-side="close" aria-label="Close menu">${ph('x')}</button></div>`;
+  const attrs=`id="side" class="side ${S.sideOpen?'open':''}" aria-label="Sidebar" ${phone&&!S.sideOpen?'inert':''}`;
+  if(S.role==='admin'){const projOpen=S.projOpen||r;return `<aside ${attrs}>${top}
+    <nav class="nav" aria-label="Main">
+      <button class="nav-item press ${S.view==='home'?'active':''}" data-go="home" title="Home">${i3d('house',24)}<span class="lbl">Home</span></button>
+      <button class="nav-item press" data-toggle="proj" aria-expanded="${projOpen}" aria-controls="subnav-proj" title="Projects">${i3d('folder',24)}<span class="lbl">Projects</span>${ph('caret-down','caret')}</button>
+      <div class="subnav" id="subnav-proj" ${projOpen?'':'hidden'}>
+        <button class="nav-item press ${['meta','client'].includes(S.view)?'active':''}" data-go="meta" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${CLIENTS.length}</span></button>
+        <button class="nav-item" aria-disabled="true" title="Google Ads (coming soon)">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon">Soon</span></button>
+        <button class="nav-item" aria-disabled="true" title="SEO (coming soon)">${brand('seo',1)}<span class="lbl">SEO</span><span class="soon">Soon</span></button>
+      </div>
+      <div class="nav-label">Admin</div><div class="nav-sep"></div>
+      <button class="nav-item press ${S.view==='access'?'active':''}" data-go="access" title="Clients & access">${i3d('people',24)}<span class="lbl">Clients &amp; access</span></button>
+      <button class="nav-item press ${S.view==='settings'?'active':''}" data-go="settings" title="Settings">${i3d('gear',24)}<span class="lbl">Settings</span></button>
+    </nav>${syncCard()}</aside>`;}
+  const c=client();
+  return `<aside ${attrs}>${top}
+    <nav class="nav" aria-label="Main">
+      <button class="nav-item press ${S.view==='client'?'active':''}" data-go="client" title="Dashboard">${i3d('chart',24)}<span class="lbl">Dashboard</span></button>
+      <div class="nav-label">Your ad accounts</div><div class="nav-sep"></div>
+      ${c.accounts.map(a=>`<button class="nav-item press" data-acct="${a.id}" title="${esc(a.name)}" aria-current="${a.id===account().id&&S.view==='client'}">${brand('meta')}<span class="lbl">${shortName(a)}</span></button>`).join('')}
+      <div class="nav-label">Account</div><div class="nav-sep"></div>
+      <button class="nav-item press ${S.view==='settings'?'active':''}" data-go="settings" title="Settings">${i3d('gear',24)}<span class="lbl">Settings</span></button>
+      <button class="nav-item press" data-mock="login" title="Sign out">${i3d('door',24)}<span class="lbl">Sign out</span></button>
+    </nav>${syncCard()}</aside>`;}
+function topbar(){const c=client();const showDate=['home','meta','client'].includes(S.view);
+  return `<header class="topbar">
+    <button class="tb-btn tb-icon menu-btn press" data-side="open" aria-label="Open menu" aria-expanded="${S.sideOpen}" aria-controls="side">${ph('list')}</button>
+    <img class="mob-logo" src="${ASSET.tsmFull}" alt="tsm.">
+    ${S.role==='admin'?`<label class="tb-search">${ph('magnifying-glass')}<input placeholder="Search clients or ad accounts…" data-gsearch value="${esc(S.q)}" aria-label="Search clients"><kbd>/</kbd></label>`:''}
+    <div class="spacer"></div>
+    ${showDate?`<div class="pop-anchor"><button class="tb-btn press" data-date="top" aria-haspopup="dialog" aria-expanded="${S.dateOpen==='top'}" aria-controls="pop-top" aria-label="Date range: ${rangeLabel()}">${ph('calendar-blank')}<span class="lbl">${rangeLabel()}, 2026</span>${ph('caret-down')}</button>${datePop('top')}</div>`:''}
+    <div class="user"><span class="avatar" aria-hidden="true">${S.role==='admin'?'S':'NK'}</span><div><b>${S.role==='admin'?'Sam':'Neha Kapoor'}</b><span>${S.role==='admin'?'Admin · TSM':c.name}</span></div></div>
+  </header>`;}
+
+/* ================= views ================= */
+function viewHome(){
+  const accs=allAccounts();const rows=accs.map(a=>({a,t:agg(series(a)),p:agg(series(a,S.preset,true)),dl:daysLeft(a)}));
+  const sum=(k,f=()=>1)=>rows.filter(f).reduce((s,r)=>s+r.t[k],0),psum=(k,f=()=>1)=>rows.filter(f).reduce((s,r)=>s+r.p[k],0);
+  const sp=sum('spend'),ld=sum('leads'),psp=psum('spend'),pld=psum('leads');
+  const types=['Leads','Calls','Messages'].filter(ty=>rows.some(r=>r.a.result===ty));
+  const byType=types.map(ty=>{const f=r=>r.a.result===ty;return {ty,n:sum('leads',f),cpl:sum('spend',f)/sum('leads',f),pcpl:psum('spend',f)/psum('leads',f)}});
+  const look=[
+    ...rows.filter(r=>r.dl<5).map(r=>({ic:'funds',t:`${r.a.client.name} — funds running low`,s:`${shortName(r.a)} · ${inr(r.a.balance)} left, lasts ${runway(r.dl)}`,id:r.a.client.id,acc:r.a.id,b:'Top-up'})),
+    ...CLIENTS.filter(c=>c.sync==='failed').map(c=>({ic:'sync',t:`${c.name} — couldn't update`,s:"The 12:00 AM sync couldn't read this ad account. Showing data from 3 Dec, 12:00 PM.",id:c.id,acc:c.accounts[0].id,b:'Sync'})),
+  ];
+  const s=syncStat();const top=[...rows].sort((a,b)=>b.t.spend-a.t.spend).slice(0,5);
+  const statusTxt=look.length?`<b>${look.length} ${look.length===1?'thing needs':'things need'} a look.</b> Everything else is running normally across ${accs.length} ad accounts.`:`<b>Everything is running normally</b> across ${accs.length} ad accounts.`;
+  return `<div class="view">
+  <span class="sample">${ph('flask')} Sample data · layout preview</span>
+  <div class="head"><div><h1>Good morning, Sam</h1>
+    <div class="status-line">${i3d('calm',28)}<span>${statusTxt}</span></div></div>
+    <div class="head-actions"><button class="btn btn-dark press" data-refresh ${S.refreshing?'disabled':''}>${S.refreshing?`<span class="spin">${ph('arrows-clockwise')}</span> Fetching…`:`${ph('arrows-clockwise')} Refresh all`}</button></div></div>
+
+  <section class="kpis" aria-label="Totals across all clients">
+    ${kpi({hero:1,label:'Total results',hint:byType.map(x=>`${num(x.n)} ${noun[x.ty][1]}`).join(' · '),icon:'chart',value:num(ld),delta:dlt(ld,pld)})}
+    ${kpi({label:'Total spend',hint:'All Meta ad accounts',icon:'spend',value:inr(sp),delta:dlt(sp,psp),mode:'neutral'})}
+    <article class="kpi"><div class="kpi-top">${i3d('cpl',40)}<div class="kpi-label"><span>Cost per result</span><small>By type, so different results aren't mixed</small></div></div>
+      <div class="mix">${byType.map(x=>`<div class="mix-row"><b>${inr2(x.cpl)}</b><span>per ${noun[x.ty][0]}</span></div>`).join('')}</div></article>
+  </section>
+
+  <section class="grid-main">
+    <div class="card"><div class="card-h"><div class="ttl">${i3d(look.length?'bell':'done',32)}<div><h2>Needs a look</h2><p>${look.length?'Only what needs action. Everything else is fine.':'All clear.'}</p></div></div></div>
+      <div class="look">${look.length?look.map(x=>`<button class="look-item press" data-open="${x.id}" data-acc="${x.acc}">${i3d(x.ic,32)}<div class="t"><b>${x.t}</b><span>${x.s}</span></div><span class="badge care">${x.b}</span>${ph('caret-right','go')}</button>`).join('')
+        :`<div class="calm-empty">${i3d('done',28)} Nothing needs attention right now.</div>`}</div>
+      <details class="how"><summary class="press">${ph('info')} How is this list decided?</summary><ul>
+        <li><b>Funds running low</b>: prepaid balance covers less than 5 days at the last 7 days' average spend.</li>
+        <li><b>Couldn't update</b>: the latest scheduled or manual sync failed for that ad account.</li>
+        <li>Items clear on their own once the next sync succeeds or funds are topped up.</li></ul></details>
+    </div>
+    <div class="stack">
+      <div class="card"><div class="card-h"><div class="ttl">${i3d('calendar',32)}<div><h2>Today's syncs</h2><p>Scheduled agent runs, IST</p></div></div></div>
+        <div class="sync-today">
+          <div class="st-row">${i3d('done',28)}<div class="t"><b>12:00 AM</b><span>${s.ok} of ${s.total} ad accounts updated</span></div><span class="badge good">Done</span></div>
+          <div class="st-row">${i3d('pending',28)}<div class="t"><b>12:00 PM</b><span>Runs automatically</span></div><span class="badge n">Pending</span></div>
+        </div></div>
+      <div class="card"><div class="card-h"><div class="ttl">${i3d('bars',32)}<div><h2>Top spenders</h2><p>${period().label}</p></div></div><button class="link press" data-go="meta">All clients ${ph('caret-right')}</button></div>
+        <div class="rows">${top.map(r=>`<button class="r row-link press" data-open="${r.a.client.id}" data-acc="${r.a.id}"><div class="t"><b>${r.a.name}</b><span>${num(r.t.leads)} ${noun[r.a.result][1]} · ${inr2(r.t.cpl)} each</span></div><b class="num" style="font-weight:500">${inr(r.t.spend)}</b></button>`).join('')}</div></div>
+    </div>
+  </section></div>`;}
+
+function metaList(){
+  const q=S.q.trim().toLowerCase();
+  let list=CLIENTS.map(c=>{const per=c.accounts.map(a=>({a,t:agg(series(a)),dl:daysLeft(a)}));const t=agg(per.flatMap(x=>series(x.a)));const low=per.filter(x=>x.dl<5);const bal=c.accounts.reduce((s,a)=>s+a.balance,0);
+    const types=[...new Set(c.accounts.map(a=>a.result))];const res=types.map(ty=>{const n=per.filter(x=>x.a.result===ty).reduce((s,x)=>s+x.t.leads,0);const sp=per.filter(x=>x.a.result===ty).reduce((s,x)=>s+x.t.spend,0);return {ty,n,cpl:sp/n}});
+    return {c,t,low,bal,types,res}});
+  if(q)list=list.filter(r=>r.c.name.toLowerCase().includes(q)||r.c.industry.toLowerCase().includes(q)||r.c.accounts.some(a=>a.id.includes(q)||a.name.toLowerCase().includes(q)));
+  if(S.filter==='low')list=list.filter(r=>r.low.length);if(S.filter==='failed')list=list.filter(r=>r.c.sync==='failed');
+  const resCell=r=>r.res.map(x=>`${num(x.n)} ${noun[x.ty][1]}`).join('<br>');
+  const cplCell=r=>r.res.map(x=>`${inr2(x.cpl)} / ${noun[x.ty][0]}`).join('<br>');
+  const fundsCell=r=>r.low.length?`${inr(r.bal)} <span class="badge care" title="${esc(r.low.map(x=>`${x.a.name}: ${inr(x.a.balance)}`).join(', '))}">${r.low.length===r.c.accounts.length?'Low':`${r.low.length} of ${r.c.accounts.length} low`}</span>`:inr(r.bal);
+  const syncCell=r=>r.c.sync==='failed'?`<span class="badge care">${ph('clock-counter-clockwise')} Couldn't update</span>`:`<span class="muted">Today, 12:00 AM</span>`;
+  const empty=`<div class="empty">No clients match “${esc(S.q)}”.</div>`;
+  return `<div class="tbl-wrap desk-only"><table><thead><tr><th>Client</th><th>Ad accounts</th><th>Spend</th><th>Results</th><th>Cost per result</th><th>Funds</th><th>Last update</th><th><span class="sr">Open</span></th></tr></thead>
+    <tbody>${list.length?list.map(r=>`<tr class="row-link" data-open="${r.c.id}"><td><div class="client-cell"><span class="mono-av" aria-hidden="true">${initials(r.c.name)}</span><div><button class="row-main" data-open="${r.c.id}" aria-label="Open ${esc(r.c.name)} dashboard"><b>${r.c.name}</b></button><span>${r.c.industry} · ${r.types.join(' · ')}</span></div></div></td>
+      <td>${r.c.accounts.length}</td><td>${inr(r.t.spend)}</td><td>${resCell(r)}</td><td>${cplCell(r)}</td><td>${fundsCell(r)}</td><td>${syncCell(r)}</td><td class="muted">${ph('caret-right')}</td></tr>`).join('')
+      :`<tr><td colspan="8">${empty}</td></tr>`}</tbody></table></div>
+    <div class="mcards">${list.length?list.map(r=>`<button class="mcard row-link press" data-open="${r.c.id}"><div class="mh"><div class="client-cell"><span class="mono-av" aria-hidden="true">${initials(r.c.name)}</span><div><b>${r.c.name}</b><span>${r.c.industry} · ${r.c.accounts.length} account${r.c.accounts.length>1?'s':''}</span></div></div>${ph('caret-right')}</div>
+      <div class="mgrid"><div><span>Spend</span><b>${inr(r.t.spend)}</b></div><div><span>Results</span><b>${resCell(r)}</b></div><div><span>Cost per result</span><b>${cplCell(r)}</b></div><div><span>Funds</span><b>${inr(r.bal)}</b></div></div>
+      ${r.low.length||r.c.sync==='failed'?`<div class="mrow">${r.low.length?'<span class="badge care">Low funds</span>':''}${r.c.sync==='failed'?'<span class="badge care">Couldn\'t update</span>':''}</div>`:''}</button>`).join('')
+      :empty}</div>`;}
+function viewMeta(){
+  return `<div class="view">
+  <span class="sample">${ph('flask')} Sample data · layout preview</span>
+  <div class="head"><div><div class="crumbs"><button class="press" data-go="home">Home</button>${ph('caret-right')}<span>Projects</span>${ph('caret-right')}<span>Meta Ads</span></div>
+    <h1 style="display:flex;align-items:center;gap:12px"><img src="${ASSET.meta}" alt="" height="28"> Meta Ads clients</h1><p class="sub">${CLIENTS.length} active clients · ${allAccounts().length} ad accounts · ${period().label.toLowerCase()}</p></div>
+    <div class="head-actions"><button class="btn btn-dark press" data-modal="client">${ph('plus')} Add client</button></div></div>
+  <div class="searchbar"><label class="big-search">${ph('magnifying-glass')}<input data-msearch placeholder="Search client, industry or ad account ID" value="${esc(S.q)}" aria-label="Search Meta clients"></label>
+    <div class="chips" role="group" aria-label="Filter">${[['all','All'],['low','Low funds'],['failed','Couldn\'t update']].map(([k,l])=>`<button class="press" data-filter="${k}" aria-pressed="${S.filter===k}">${l}</button>`).join('')}</div></div>
+  <section class="card" id="metaResults" aria-live="polite">${metaList()}</section></div>`;}
+
+function viewClient(){
+  const c=client(),a=account(),data=series(a),prev=series(a,S.preset,true),t=agg(data),pv=agg(prev),n=noun[a.result];
+  const camps=campaigns(a,t);const dl=daysLeft(a);const low=dl<5;const avg=avgDaily(a);
+  const status=c.sync==='failed'
+    ?`<b>Showing data from 3 Dec, 12:00 PM.</b> The latest update didn't come through. The next one runs at 12:00 PM.`
+    :low?`<b>Your ads are running.</b> A top-up in the next couple of days keeps them going without a break.`
+    :`<b>Your ads are running normally.</b> Last updated today at 12:00 AM.`;
+  const per1000=Math.round(t.ctr*1000), per100=Math.round(t.c2l*100);
+  return `<div class="view">
+  <span class="sample">${ph('flask')} Sample data · layout preview</span>
+  <div class="head"><div>
+    ${S.role==='admin'?`<div class="crumbs"><button class="press" data-go="meta">Projects</button>${ph('caret-right')}<button class="press" data-go="meta">Meta Ads</button>${ph('caret-right')}<span>${c.name}</span></div>`:''}
+    <h1>${S.role==='admin'?c.name:'Hi Neha'}</h1>
+    <p class="sub">${a.name} · ${a.result.toLowerCase()} campaigns · ${rangeLabel()}</p>
+    <div class="status-line">${i3d(low?'funds':c.sync==='failed'?'sync':'calm',28)}<span>${status}</span></div></div>
+  <div class="head-actions">
+    ${c.accounts.length>1?`<label class="acct-select"><span class="sr">Ad account</span><select data-acctsel>${c.accounts.map(x=>`<option value="${x.id}" ${x.id===a.id?'selected':''}>${shortName(x)} account</option>`).join('')}</select>${ph('caret-down')}</label>`:''}
+    ${S.role==='admin'?`<button class="btn btn-dark press" data-refresh ${S.refreshing?'disabled':''}>${S.refreshing?`<span class="spin">${ph('arrows-clockwise')}</span> Fetching…`:`${ph('arrows-clockwise')} Refresh now`}</button>`:''}
+  </div></div>
+
+  <section class="kpis" aria-label="Key metrics">
+    ${kpi({hero:1,label:'Total '+n[1],hint:'Results recorded by Meta',icon:resultIcon[a.result],value:num(t.leads),delta:dlt(t.leads,pv.leads)})}
+    ${kpi({label:'Cost per '+n[0],hint:`What you paid, on average, for each ${n[0]}`,formula:'Spend ÷ '+n[1],icon:'cpl',value:inr2(t.cpl),delta:dlt(t.cpl,pv.cpl),mode:'down'})}
+    ${kpi({label:'Amount spent',hint:'Total ad spend in this period',icon:'spend',value:inr(t.spend),delta:dlt(t.spend,pv.spend),mode:'neutral'})}
+    ${kpi({label:'Click-through rate',hint:`About ${per1000} in every 1,000 people who saw your ad clicked it`,formula:'Clicks ÷ impressions',icon:'ctr',value:pct(t.ctr),delta:dlt(t.ctr,pv.ctr)})}
+    ${kpi({label:'Cost per click',hint:'What you paid, on average, for each click',formula:'Spend ÷ clicks',icon:'cpc',value:inr2(t.cpc),delta:dlt(t.cpc,pv.cpc),mode:'down'})}
+    ${kpi({label:'Click to '+n[0],hint:`${per100||'Under 1'} in every 100 clicks became a ${n[0]}`,formula:n[3]+' ÷ clicks',icon:'c2l',value:pct(t.c2l),delta:dlt(t.c2l,pv.c2l)})}
+  </section>
+
+  <section class="grid-main">
+    <div class="card"><div class="card-h"><div class="ttl">${i3d('chart',32)}<div><h2>Performance trend</h2><p>Daily · ${rangeLabel()}</p></div></div>
+      <div class="card-tools"><div class="seg" role="group" aria-label="Metric">${[['leads',n[3]],['spend','Spend'],['cpl','Cost / '+n[0]]].map(([k,l])=>`<button class="press" data-metric="${k}" aria-pressed="${S.metric===k}">${l}</button>`).join('')}</div>
+        <div class="pop-anchor"><button class="icon-btn press" data-date="chart" aria-haspopup="dialog" aria-expanded="${S.dateOpen==='chart'}" aria-controls="pop-chart" aria-label="Change date range" title="Change date range">${ph('calendar-blank')}</button>${datePop('chart')}</div></div></div>
+      <div class="trend">${trendSVG(data,S.metric)}<div class="tip" aria-hidden="true"></div></div></div>
+    <div class="stack">
+      <div class="card"><div class="card-h" style="margin-bottom:8px"><div class="ttl">${i3d('funds',32)}<div><h2>Available funds</h2><p>Meta ad account balance</p></div></div></div>
+        <div class="funds-val">${inr(a.balance)}</div>
+        <p class="funds-line">Lasts <b>${runway(dl)}</b> at your recent spend.</p>
+        <p class="note" style="margin:4px 0 0">Based on ${inr(avg)} a day, the average over the last 7 days.</p>
+      </div>
+      <div class="card"><div class="card-h"><div class="ttl">${i3d('bars',32)}<div><h2>Spend by campaign</h2><p>Share of ${inr(t.spend)}</p></div></div></div>
+        <div class="split">${camps.map(x=>{const sh=x.spend/t.spend*100;return `<div class="split-row"><div class="top"><span class="nm" title="${esc(x.name)}">${x.name}</span><span class="vl"><b>${Math.round(sh)}%</b> · ${inr(x.spend)}</span></div><div class="track" role="img" aria-label="${Math.round(sh)} percent of spend"><i style="width:${sh}%"></i></div></div>`}).join('')}</div></div>
+    </div>
+  </section>
+
+  <section class="card"><div class="card-h"><div class="ttl">${i3d('folder',32)}<div><h2>Campaign breakdown</h2><p>${camps.length} campaigns · ${period().label.toLowerCase()}</p></div></div></div>
+    <div class="tbl-wrap desk-only"><table><thead><tr><th>Campaign name</th><th>Spend</th><th>${n[3]}</th><th>Cost per ${n[0]}</th><th>Clicks</th><th><abbr title="Times your ads were shown on screen">Impressions</abbr></th><th><abbr title="Click-through rate: clicks ÷ impressions">CTR</abbr></th></tr></thead>
+    <tbody>${camps.map(x=>`<tr><td><b style="font-weight:500">${x.name}</b></td><td>${inr(x.spend)}</td><td>${num(x.leads)}</td><td>${x.leads?inr2(x.spend/x.leads):'—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(x.clicks/x.impr)}</td></tr>`).join('')}</tbody></table></div>
+    <div class="mcards">${camps.map(x=>`<div class="mcard"><div class="mh"><b>${x.name}</b></div><div class="mgrid">
+      <div><span>Spend</span><b>${inr(x.spend)}</b></div><div><span>${n[3]}</span><b>${num(x.leads)}</b></div>
+      <div><span>Cost per ${n[0]}</span><b>${x.leads?inr2(x.spend/x.leads):'—'}</b></div><div><span>Clicks</span><b>${num(x.clicks)}</b></div>
+      <div><span>Impressions</span><b>${num(x.impr)}</b></div><div><span>CTR</span><b>${pct(x.clicks/x.impr)}</b></div></div></div>`).join('')}</div>
+    <p class="note" style="margin:16px 0 0">Cost per ${n[0]} and CTR are worked out by the portal from Meta's spend, ${n[1]}, clicks and impressions.</p>
+  </section></div>`;}
+
+function viewAccess(){
+  const accChips=p=>p.accounts==='all'?'<span class="badge lime">All accounts</span>':p.accounts.map(id=>`<span class="badge n">${shortName(acctById(id))}</span>`).join('');
+  const clientName=p=>p.client?CLIENTS.find(c=>c.id===p.client).name:'TSM';
+  const statusB=p=>p.status==='Active'?'<span class="badge good">Active</span>':'<span class="badge n">Invite sent</span>';
+  const methodI=p=>p.method==='Google'?`<img src="${ASSET.googleG}" alt="" width="16" height="16"> Google`:`${ph('envelope-simple')} Email`;
+  const actions=p=>`${p.status==='Invited'?`<button class="btn btn-ghost btn-sm press" data-toast="Invite re-sent to ${esc(p.email)} (mock)">Resend</button> `:''}<button class="btn btn-ghost btn-sm press" data-modal="edit:${p.id}">Edit</button>`;
+  const peopleTab=`<section class="card">
+    <div class="tbl-wrap desk-only"><table><thead><tr><th>Person</th><th class="l">Role</th><th class="l">Client</th><th>Can see</th><th class="l">Sign-in</th><th class="l">Status</th><th>Last seen</th><th><span class="sr">Actions</span></th></tr></thead>
+    <tbody>${PEOPLE.map(p=>`<tr><td><div class="client-cell"><span class="mono-av" aria-hidden="true">${initials(p.name)}</span><div><b>${p.name}</b><span>${p.email}</span></div></div></td>
+      <td class="l">${p.role==='Admin'?'TSM admin':'Client'}</td><td class="l">${clientName(p)}</td><td><div class="access-chips">${accChips(p)}</div></td>
+      <td class="l"><span style="display:inline-flex;align-items:center;gap:8px">${methodI(p)}</span></td><td class="l">${statusB(p)}</td><td class="muted">${p.last}</td><td>${actions(p)}</td></tr>`).join('')}</tbody></table></div>
+    <div class="mcards">${PEOPLE.map(p=>`<div class="mcard"><div class="mh"><div class="client-cell"><span class="mono-av" aria-hidden="true">${initials(p.name)}</span><div><b>${p.name}</b><span>${p.role==='Admin'?'TSM admin':'Client'} · ${clientName(p)}</span></div></div>${statusB(p)}</div>
+      <div class="access-chips" style="justify-content:flex-start">${accChips(p)}</div><div class="mrow">${actions(p)}</div></div>`).join('')}</div></section>`;
+  const clientsTab=`<section class="card"><div class="rows">${CLIENTS.map(c=>{const ppl=PEOPLE.filter(p=>p.client===c.id);return `<div class="r" style="flex-wrap:wrap">
+    <div class="client-cell" style="flex:1;min-width:220px"><span class="mono-av" aria-hidden="true">${initials(c.name)}</span><div><b>${c.name}</b><span>${c.accounts.length} Meta ad account${c.accounts.length>1?'s':''} · ${c.accounts.map(a=>a.id).join(', ')}</span></div></div>
+    <span class="badge n">${ppl.length} ${ppl.length===1?'person':'people'}</span><button class="btn btn-ghost btn-sm press" data-modal="client:${c.id}">Edit client</button><button class="btn btn-ghost btn-sm press" data-modal="invite:${c.id}">${ph('plus')} Invite</button></div>`}).join('')}</div></section>`;
+  return `<div class="view">
+  <span class="sample">${ph('flask')} Sample data · layout preview</span>
+  <div class="head"><div><h1>Clients &amp; access</h1><p class="sub">Who can sign in, and which ad accounts each person can see. Clients only ever see the accounts you tick for them.</p></div>
+    <div class="head-actions"><button class="btn btn-ghost press" data-modal="client">${ph('plus')} Add client</button><button class="btn btn-dark press" data-modal="invite">${ph('user-plus')} Invite person</button></div></div>
+  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${S.accessTab==='people'}">People (${PEOPLE.length})</button><button class="press" data-tab="clients" aria-pressed="${S.accessTab==='clients'}">Clients (${CLIENTS.length})</button></div>
+  ${S.accessTab==='people'?peopleTab:clientsTab}</div>`;}
+
+function viewSettings(){
+  const admin=S.role==='admin';
+  const sw=(k,title,desc)=>`<div class="setting"><div class="t"><b id="n-${k}">${title}</b><span id="d-${k}">${desc}</span></div><button class="switch" role="switch" aria-checked="${S.notif[k]}" data-switch="${k}" aria-labelledby="n-${k}" aria-describedby="d-${k}"></button></div>`;
+  return `<div class="view">
+  <span class="sample">${ph('flask')} Sample data · layout preview</span>
+  <div class="head"><div><h1>Settings</h1><p class="sub">${admin?'Your profile, sign-in, data sync and notifications.':'Your profile, sign-in and notifications.'}</p></div></div>
+  <div class="grid-2">
+    <section class="card"><div class="card-h"><div class="ttl">${i3d('people',32)}<div><h2>Profile</h2><p>How you appear in the portal</p></div></div></div>
+      <form class="form" data-toast="Profile saved (mock)">
+        <div class="two"><div class="field"><label for="fn">Full name</label><input id="fn" value="${admin?'Sam':'Neha Kapoor'}" autocomplete="name"></div>
+        <div class="field"><label for="phn">Phone (optional)</label><input id="phn" placeholder="+91" inputmode="tel" autocomplete="tel"></div></div>
+        <div class="field"><label for="em2">Email</label><input id="em2" value="${admin?'sam@tsm.example':'neha@acme.example'}" disabled><span class="hint">${admin?'Your sign-in ID. Change it in the Supabase dashboard if needed.':'Your sign-in ID. Ask your TSM account manager to change it.'}</span></div>
+        <div><button class="btn btn-dark press" type="submit">Save changes</button></div></form></section>
+
+    <section class="card"><div class="card-h"><div class="ttl">${i3d('lock',32)}<div><h2>Sign-in &amp; security</h2><p>Ways you can log in</p></div></div></div>
+      <div class="checks">
+        <div class="method"><img src="${ASSET.googleG}" alt="" width="24" height="24"><div class="t"><b>Google</b><span>Connected · ${admin?'sam@tsm.example':'neha@acme.example'}</span></div><span class="badge good">On</span></div>
+        <div class="method">${i3d('key',24)}<div class="t"><b>Email &amp; password</b><span>Last changed 12 Nov 2026</span></div><button class="btn btn-ghost btn-sm press" data-modal="password">Change</button></div>
+      </div>
+      <div class="setting" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line)"><div class="t"><b>Signed-in devices</b><span>2 active sessions</span></div><button class="btn btn-ghost btn-sm press" data-toast="Signed out of other devices (mock)">Sign out others</button></div></section>
+
+    ${admin?`<section class="card"><div class="card-h"><div class="ttl">${i3d('sync',32)}<div><h2>Data sync</h2><p>Claude agent that pulls Meta data into the portal</p></div></div><span class="badge good">Running</span></div>
+      <div class="kv"><span>Schedule</span><b>Daily, 12:00 AM &amp; 12:00 PM IST</b><span>Agent deployment</span><b style="font-family:var(--mono);font-size:12px">depl_01Kr…m7Z</b>
+        <span>Last run</span><b>Today, 12:00 AM · ${syncStat().ok} of ${syncStat().total} updated</b><span>Next run</span><b>Today, 12:00 PM</b></div>
+      <div class="setting" style="margin-top:16px"><div class="t"><b id="cd-l">Manual refresh cooldown</b><span>Stops repeated runs. Each run costs agent time.</span></div>
+        <div class="field" style="width:144px"><select aria-labelledby="cd-l"><option>10 minutes</option><option>30 minutes</option><option>1 hour</option></select></div></div>
+      <div class="setting"><div class="t"><b>Who can refresh</b><span>Only TSM admins. Clients never see this button.</span></div><span class="badge lime">Admins only</span></div></section>`:''}
+
+    <section class="card"><div class="card-h"><div class="ttl">${i3d('bell',32)}<div><h2>Notifications</h2><p>Email only, at most once a day</p></div></div></div>
+      ${admin?sw('fail',"A sync couldn't update",'Tell me which ad account and why'):''}
+      ${sw('funds','Funds running low','When the balance covers less than 5 days')}
+      ${sw('weekly','Weekly summary',"Monday morning, last week's key numbers")}</section>
+
+    <section class="card"><div class="card-h"><div class="ttl">${i3d('sparkles',32)}<div><h2>Display</h2><p>Defaults for your dashboard</p></div></div></div>
+      <div class="two"><div class="field"><label for="dr">Default date range</label><select id="dr">${Object.entries(PRESETS).map(([k,p])=>`<option ${k==='30d'?'selected':''}>${p.label}</option>`).join('')}</select></div>
+      <div class="field"><label for="tz">Time zone</label><select id="tz"><option>India (IST, UTC+5:30)</option></select></div></div>
+      <div class="field" style="margin-top:12px"><label for="cur">Currency</label><select id="cur" disabled><option>Indian rupee (₹), from the ad account</option></select><span class="hint">Currency follows each Meta ad account.</span></div></section>
+  </div></div>`;}
+
+/* ---------- modals ---------- */
+function acctChecks(cid,p){const c=CLIENTS.find(x=>x.id===cid);const own=p&&p.client===cid;
+  return c.accounts.map(a=>`<label class="check"><input type="checkbox" ${!p||(own&&(p.accounts==='all'||p.accounts.includes(a.id)))?'checked':''}><img src="${ASSET.meta}" alt="" width="20" height="20"><div class="t">${a.name}<span>${a.id} · ${a.result}</span></div></label>`).join('');}
+function acctRow(a={},i=0){return `<div class="acct-row"><div class="field"><label for="aid${i}">Meta ad account ID</label><input id="aid${i}" value="${a.id||''}" placeholder="act_1234567890" spellcheck="false"></div>
+  <div class="field"><label for="anm${i}">Display name</label><input id="anm${i}" value="${a.name?esc(a.name):''}" placeholder="e.g. Main"></div>
+  <div class="field"><label for="art${i}">Result type</label><select id="art${i}">${['Leads','Calls','Messages'].map(x=>`<option ${a.result===x?'selected':''}>${x}</option>`).join('')}</select></div></div>`;}
+function modalHTML(){
+  if(!S.modal)return'';const [kind,arg]=S.modal.split(':');const close=`<button type="button" class="icon-btn press" data-close aria-label="Close">${ph('x')}</button>`;
+  if(kind==='password')return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">Change password</h2><p class="sub">At least 10 characters.</p></div>${close}</div>
+    <form class="form" data-toast="Password updated (mock)" data-closeafter><div class="field"><label for="op">Current password</label><input id="op" type="password" autocomplete="current-password"></div>
+    <div class="field"><label for="np">New password</label><input id="np" type="password" autocomplete="new-password"></div>
+    <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press">Update password</button></div></form></div>`;
+  if(kind==='client'){const c=arg?CLIENTS.find(x=>x.id===arg):null;const accs=c?c.accounts:[{}];
+    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${c?'Edit client':'Add a client'}</h2><p class="sub">Link the Meta ad accounts the agent should sync.</p></div>${close}</div>
+    <form class="form" data-toast="${c?'Client updated':'Client added'} (mock)" data-closeafter>
+      <div class="two"><div class="field"><label for="cn">Client name</label><input id="cn" value="${c?esc(c.name):''}" placeholder="Business name"></div><div class="field"><label for="ci">Industry</label><input id="ci" value="${c?esc(c.industry):''}" placeholder="e.g. Real estate"></div></div>
+      <div class="field"><span class="lab">Meta ad accounts</span><div class="acct-rows" id="acctRows">${accs.map((a,i)=>acctRow(a,i)).join('')}</div>
+        <button type="button" class="btn btn-ghost btn-sm press" data-addacct style="align-self:flex-start">${ph('plus')} Add ad account</button>
+        <span class="hint">TSM's Meta Business Manager needs access to each account before the next sync can read it.</span></div>
+      <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press">${c?'Save client':'Add client'}</button></div></form></div>`;}
+  const p=kind==='edit'?PEOPLE.find(x=>x.id===arg):null;const d=S.draft;const invited=p&&p.status==='Invited';
+  return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${p?'Edit access':'Invite a person'}</h2><p class="sub">${p?esc(p.email):'They get an email to sign in with Google or set a password.'}</p></div>${close}</div>
+    <form class="form" data-toast="${p?'Access updated':'Invite ready to send'} (mock)" data-closeafter>
+      ${p?'':`<div class="two"><div class="field"><label for="iname">Full name</label><input id="iname" placeholder="Their name" autocomplete="off"></div><div class="field"><label for="iemail">Email</label><input id="iemail" type="email" placeholder="name@company.com" autocomplete="off"></div></div>`}
+      <div class="field"><span class="lab" id="role-l">Role</span><div class="seg" role="group" aria-labelledby="role-l"><button type="button" class="press" data-mrole="Client" aria-pressed="${d.role==='Client'}">Client</button><button type="button" class="press" data-mrole="Admin" aria-pressed="${d.role==='Admin'}">TSM admin</button></div></div>
+      <p class="hint note" id="adminNote" ${d.role==='Admin'?'':'hidden'}>TSM admins see every client and can refresh data.</p>
+      <div class="field" id="clientField" ${d.role==='Admin'?'hidden':''}><label for="icl">Client</label><select id="icl" data-modalclient>${CLIENTS.map(x=>`<option value="${x.id}" ${x.id===d.clientId?'selected':''}>${x.name}</option>`).join('')}</select></div>
+      <div class="field" id="acctField" ${d.role==='Admin'?'hidden':''}><span class="lab">Ad accounts they can see</span><div class="checks" id="modalChecks">${acctChecks(d.clientId,p)}</div></div>
+      <div class="modal-f">${p?`<button type="button" class="btn btn-quiet btn-remove press" data-remove>${invited?'Cancel invite':'Remove access'}</button>`:''}<button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press">${p?'Save':'Send invite'}</button></div>
+      <p class="confirm-note" id="removeNote" hidden>They lose access right away. You can invite them again later.</p>
+    </form></div>`;}
+
+function viewLogin(){return `<div class="login">
+  <div class="login-art" id="art">
+    <div class="layer l-grid" data-depth="8"></div>
+    <div class="layer l-ring r2" data-depth="14"></div>
+    <div class="layer l-ring" data-depth="22"></div>
+    <div class="layer l-orb" data-depth="32"></div>
+    <div class="layer l-cards" data-depth="44" aria-hidden="true">
+      <div class="glass" style="right:14%;top:16%"><span>Leads this month</span><b class="lime">1,284</b></div>
+      <div class="glass" style="right:6%;top:38%"><span>Cost per lead</span><b>₹142.60</b></div>
+      <div class="glass" style="right:18%;top:62%"><span>Funds available</span><b>₹48,500</b></div>
+    </div>
+    <div class="login-copy"><img src="${ASSET.tsmFull}" alt="tsm." style="height:30px;width:auto;align-self:flex-start">
+      <div><h2>Your ad results, calm and clear.</h2><p>Leads, spend and cost per lead for every Meta account we run for you. Updated twice a day.</p></div><span></span></div>
+  </div>
+  <div class="login-form"><form class="lf" data-login="admin">
+    <div><h1>Sign in</h1><p class="sub">Use the email TSM invited you with.</p></div>
+    <button type="button" class="btn btn-google btn-full press" data-mock="client"><img src="${ASSET.googleG}" alt="" width="18" height="18"> Continue with Google</button>
+    <div class="or">or with email</div>
+    <div class="field"><label for="em">Email</label><input id="em" type="email" placeholder="you@company.com" autocomplete="email"></div>
+    <div class="field"><label for="pw">Password</label><input id="pw" type="password" placeholder="••••••••" autocomplete="current-password"></div>
+    <div class="row-between"><label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox"> Keep me signed in</label><a href="#">Forgot password?</a></div>
+    <button class="btn btn-dark btn-full press" type="submit">Sign in</button>
+    <p class="fine">Access is invite-only. No invite? Ask your TSM account manager.</p>
+  </form></div></div>`;}
+
+/* login parallax: pointer-driven only (no idle animation), lerped, off for touch / reduced motion */
+function bindParallax(){const art=document.getElementById('art');if(!art)return;
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches||!matchMedia('(hover:hover) and (pointer:fine)').matches)return;
+  const layers=[...art.querySelectorAll('.layer')];let tx=0,ty=0,cx=0,cy=0,raf=0;
+  const tick=()=>{cx+=(tx-cx)*.08;cy+=(ty-cy)*.08;layers.forEach(l=>{const d=+l.dataset.depth;l.style.transform=`translate3d(${(cx*d).toFixed(2)}px,${(cy*d).toFixed(2)}px,0)`});
+    if(Math.abs(tx-cx)>.001||Math.abs(ty-cy)>.001)raf=requestAnimationFrame(tick);else raf=0;};
+  art.addEventListener('pointermove',e=>{const b=art.getBoundingClientRect();tx=((e.clientX-b.left)/b.width-.5)*-1;ty=((e.clientY-b.top)/b.height-.5)*-1;if(!raf)raf=requestAnimationFrame(tick)});
+  art.addEventListener('pointerleave',()=>{tx=0;ty=0;if(!raf)raf=requestAnimationFrame(tick)});}
+
+/* ---------- render ---------- */
+let mockMode='admin';
+const root=document.getElementById('root'),scrim=document.getElementById('scrim'),mockBar=document.querySelector('.mock');
+function render(keepFocus){
+  if(mockMode==='login'){root.innerHTML=viewLogin();bindParallax();return;}
+  const v={home:viewHome,meta:viewMeta,access:viewAccess,settings:viewSettings}[S.view]||viewClient;
+  root.innerHTML=`<div class="app ${rail()?'collapsed':''}">${sidebar()}<div class="scrim-side ${S.sideOpen?'open':''}" data-side="close"></div><div class="main">${topbar()}<main class="panel" id="panel">${v()}</main></div></div>`;
+  if(S.view==='client')bindTrend(series(account()),S.metric,account());
+  if(keepFocus){const el=document.querySelector(keepFocus);if(el){el.focus();if(el.setSelectionRange)el.setSelectionRange(el.value.length,el.value.length);}}}
+function setSide(open){S.sideOpen=open;const side=document.getElementById('side');if(!side)return;
+  side.classList.toggle('open',open);side.inert=isPhone()&&!open;document.querySelector('.scrim-side')?.classList.toggle('open',open);
+  document.querySelector('.menu-btn')?.setAttribute('aria-expanded',open);document.body.classList.toggle('drawer-open',open);document.body.classList.toggle('no-scroll',open&&isPhone());
+  if(open)requestAnimationFrame(()=>side.querySelector('.nav-item')?.focus());else document.querySelector('.menu-btn')?.focus();}
+let lastFocus=null;
+function openModal(m){lastFocus=document.activeElement;S.modal=m;const [kind,arg]=m.split(':');
+  if(kind==='invite'||kind==='edit'){const p=kind==='edit'?PEOPLE.find(x=>x.id===arg):null;S.draft={role:p?p.role:'Client',clientId:p?.client||arg||S.clientId||'c1'};}
+  scrim.innerHTML=modalHTML();root.inert=true;mockBar.inert=true;scrim.setAttribute('aria-hidden','false');
+  requestAnimationFrame(()=>{scrim.classList.add('open');(scrim.querySelector('.modal input:not([type=checkbox]):not(:disabled),.modal select')||scrim.querySelector('[data-close]'))?.focus();});}
+function closeModal(){if(!S.modal)return;S.modal=null;S.draft=null;scrim.classList.remove('open');scrim.setAttribute('aria-hidden','true');root.inert=false;mockBar.inert=false;
+  if(lastFocus&&lastFocus.isConnected)lastFocus.focus();else document.querySelector('[data-modal]')?.focus();}
+function go(m){mockMode=m;document.querySelectorAll('.mock [data-mock]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mock===m));
+  if(m==='admin'){S.role='admin';S.view='home';} if(m==='client'){S.role='client';S.view='client';S.clientId='c1';S.accountId='act_1048';}
+  S.dateOpen=null;S.sideOpen=false;closeModal();document.body.classList.remove('drawer-open','sheet-open','no-scroll');render();window.scrollTo(0,0);}
+let toastT,undoFn=null;
+function toast(text,undo){const t=document.getElementById('toast');undoFn=undo||null;t.innerHTML=`${ph('check')}<span>${esc(text)}</span>${undo?'<button data-undo>Undo</button>':''}`;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>{t.classList.remove('show');undoFn=null},undo?6000:3200);}
+
+/* date dialog */
+function openDate(where,btn){closeDate(false);S.dateOpen=where;const pop=document.getElementById('pop-'+where);pop.classList.add('open');btn.setAttribute('aria-expanded','true');
+  document.body.classList.toggle('sheet-open',isPhone());requestAnimationFrame(()=>(pop.querySelector('[aria-checked="true"]')||pop.querySelector('.opt'))?.focus());}
+function closeDate(returnFocus=true){if(!S.dateOpen)return;const w=S.dateOpen;S.dateOpen=null;document.querySelectorAll('.pop.open').forEach(p=>p.classList.remove('open'));
+  document.querySelectorAll('[data-date]').forEach(b=>b.setAttribute('aria-expanded','false'));document.body.classList.remove('sheet-open');if(returnFocus)document.querySelector(`[data-date="${w}"]`)?.focus();}
+function applyRange(where){S.dateOpen=null;document.body.classList.remove('sheet-open');render();document.querySelector(`[data-date="${where}"]`)?.focus();}
+
+/* remove-access two-step */
+let armT;
+function armRemove(btn,p){if(btn.dataset.armed){closeModal();const name=p.name;toast(`${p.status==='Invited'?'Invite cancelled':'Access removed'} for ${name} (mock)`,()=>toast(`Access restored for ${name} (mock)`));return;}
+  btn.dataset.armed='1';btn.textContent=p.status==='Invited'?`Yes, cancel invite`:`Yes, remove ${p.name.split(' ')[0]}`;document.getElementById('removeNote').hidden=false;
+  clearTimeout(armT);armT=setTimeout(()=>{if(!btn.isConnected)return;delete btn.dataset.armed;btn.textContent=p.status==='Invited'?'Cancel invite':'Remove access';document.getElementById('removeNote').hidden=true;},4000);}
+
+document.addEventListener('click',e=>{
+  if(e.target===scrim){closeModal();return;}
+  const b=e.target.closest('button,[data-open],[data-side]');
+  if(S.dateOpen&&!e.target.closest('.pop-anchor .pop,[data-date]'))closeDate(false);
+  if(!b)return;const d=b.dataset;
+  if(d.undo!==undefined){undoFn&&undoFn();return;}
+  if(d.mock){go(d.mock);return;}
+  if(d.date){const was=S.dateOpen===d.date;if(was)closeDate();else openDate(d.date,b);return;}
+  if(d.preset){S.preset=d.preset;S.custom=null;applyRange(d.where);return;}
+  if(d.applyCustom!==undefined){const pop=b.closest('.pop');const f=pop.querySelector('[data-cfrom]').value,t=pop.querySelector('[data-cto]').value;if(f&&t&&f<=t){S.custom={from:f,to:t};S.preset='custom';}applyRange(d.where);return;}
+  if(d.close!==undefined){closeModal();return;}
+  if(d.modal){openModal(d.modal);return;}
+  if(d.toast&&b.tagName==='BUTTON'){toast(d.toast);return;}
+  if(d.mrole){S.draft.role=d.mrole;scrim.querySelectorAll('[data-mrole]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.mrole===d.mrole));const adm=d.mrole==='Admin';
+    document.getElementById('clientField').hidden=adm;document.getElementById('acctField').hidden=adm;document.getElementById('adminNote').hidden=!adm;return;}
+  if(d.remove!==undefined){armRemove(b,PEOPLE.find(x=>x.id===S.modal.split(':')[1]));return;}
+  if(d.addacct!==undefined){const rows=document.getElementById('acctRows');rows.insertAdjacentHTML('beforeend',acctRow({},rows.children.length));rows.lastElementChild.querySelector('input').focus();return;}
+  if(d.collapse!==undefined){S.collapsed=!S.collapsed;try{localStorage.setItem('tsm.side',S.collapsed?'1':'0')}catch(err){}render('[data-collapse]');return;}
+  if(d.side){setSide(d.side==='open');return;}
+  if(d.go){S.view=d.go;const wasOpen=S.sideOpen;S.sideOpen=false;document.body.classList.remove('drawer-open','no-scroll');render(wasOpen?'.menu-btn':null);window.scrollTo(0,0);return;}
+  if(d.toggle==='proj'){if(rail()){S.view='meta';render();return;}S.projOpen=!S.projOpen;render('[data-toggle="proj"]');return;}
+  if(d.open){S.clientId=d.open;S.accountId=d.acc||client().accounts[0].id;S.view='client';S.sideOpen=false;render();window.scrollTo(0,0);return;}
+  if(d.acct){S.accountId=d.acct;S.view='client';S.sideOpen=false;document.body.classList.remove('drawer-open','no-scroll');render();return;}
+  if(d.metric){S.metric=d.metric;render(`[data-metric="${d.metric}"]`);return;}
+  if(d.filter){S.filter=d.filter;document.querySelectorAll('[data-filter]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.filter===d.filter));document.getElementById('metaResults').innerHTML=metaList();return;}
+  if(d.tab){S.accessTab=d.tab;render(`[data-tab="${d.tab}"]`);return;}
+  if(d.switch){S.notif[d.switch]=!S.notif[d.switch];b.setAttribute('aria-checked',S.notif[d.switch]);return;}
+  if(d.refresh!==undefined){S.refreshing=true;render();setTimeout(()=>{S.refreshing=false;render();toast('Fetch started. New numbers in a few minutes (mock)')},1400);return;}
+});
+document.addEventListener('submit',e=>{e.preventDefault();const f=e.target;
+  if(f.dataset.login){go(f.dataset.login);return;}
+  if('closeafter' in f.dataset)closeModal();if(f.dataset.toast)toast(f.dataset.toast);});
+document.addEventListener('change',e=>{
+  if(e.target.matches('[data-acctsel]')){S.accountId=e.target.value;render('[data-acctsel]');}
+  if(e.target.matches('[data-modalclient]')){S.draft.clientId=e.target.value;const p=S.modal.startsWith('edit')?PEOPLE.find(x=>x.id===S.modal.split(':')[1]):null;document.getElementById('modalChecks').innerHTML=acctChecks(S.draft.clientId,p);}});
+document.addEventListener('input',e=>{
+  if(e.target.matches('[data-msearch]')){S.q=e.target.value;document.getElementById('metaResults').innerHTML=metaList();const g=document.querySelector('[data-gsearch]');if(g)g.value=S.q;}
+  if(e.target.matches('[data-gsearch]')){S.q=e.target.value;if(S.view!=='meta'){S.view='meta';render('[data-gsearch]');}else{document.getElementById('metaResults').innerHTML=metaList();const m=document.querySelector('[data-msearch]');if(m)m.value=S.q;}}});
+document.addEventListener('keydown',e=>{
+  if(e.key==='/'&&!S.modal&&!e.target.matches('input,select,textarea')&&S.role==='admin'&&mockMode!=='login'){e.preventDefault();document.querySelector('[data-gsearch]')?.focus();}
+  if(e.key==='Escape'){if(S.modal){closeModal();return;}if(S.dateOpen){closeDate();return;}if(S.sideOpen){setSide(false);}}
+  if(S.dateOpen&&(e.key==='ArrowDown'||e.key==='ArrowUp')&&e.target.matches('.opt')){e.preventDefault();const opts=[...e.target.parentElement.querySelectorAll('.opt')];const i=opts.indexOf(e.target);opts[(i+(e.key==='ArrowDown'?1:opts.length-1))%opts.length].focus();}});
+[mqPhone,mqTablet].forEach(m=>m.addEventListener('change',()=>{if(!isPhone()){S.sideOpen=false;document.body.classList.remove('drawer-open','no-scroll');}render();}));
+render();
+</script>
+</body>
+</html>

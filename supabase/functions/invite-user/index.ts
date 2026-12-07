@@ -1,0 +1,130 @@
+// invite-user: admin-only. Invites a client person by email and links them to one client.
+// Body: { email, full_name, client_id }
+// Writes: auth invite, profiles (upsert, role 'client'), client_users(user_id, client_id).
+// Secrets: PORTAL_URL (redirect target after the invite link is used).
+
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import { corsHeaders, json } from '../_shared/cors.ts';
+
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
+const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
+const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const PORTAL_URL = Deno.env.get('PORTAL_URL') ?? '';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type InviteBody = {
+  email?: unknown;
+  full_name?: unknown;
+  client_id?: unknown;
+};
+
+async function handle(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  if (req.method !== 'POST') return json({ ok: false, message: 'Method not allowed' }, 405);
+
+  // 1. Verify the caller's JWT.
+  const authHeader = req.headers.get('Authorization') ?? '';
+  if (!authHeader.startsWith('Bearer ')) return json({ ok: false, message: 'Sign in required' }, 401);
+
+  const userClient = createClient(SUPABASE_URL, ANON_KEY, {
+    global: { headers: { Authorization: authHeader } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: userData, error: userErr } = await userClient.auth.getUser();
+  if (userErr || !userData.user) return json({ ok: false, message: 'Sign in required' }, 401);
+
+  const admin = createClient(SUPABASE_URL, SERVICE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  // 2. Admin check against profiles.
+  const { data: profile, error: profileErr } = await admin
+    .from('profiles')
+    .select('role')
+    .eq('id', userData.user.id)
+    .maybeSingle();
+  if (profileErr) return json({ ok: false, message: 'Could not verify role' }, 500);
+  if (profile?.role !== 'tsm_admin') return json({ ok: false, message: 'Admins only' }, 403);
+
+  // 3. Validate input.
+  let body: InviteBody;
+  try {
+    body = await req.json();
+  } catch {
+    return json({ ok: false, message: 'Body must be JSON' }, 400);
+  }
+
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const fullName = typeof body.full_name === 'string' ? body.full_name.trim() : '';
+  const clientId = typeof body.client_id === 'string' ? body.client_id.trim() : '';
+
+  if (!EMAIL_RE.test(email)) return json({ ok: false, message: 'Valid email required' }, 400);
+  if (!fullName) return json({ ok: false, message: 'Full name required' }, 400);
+  if (!UUID_RE.test(clientId)) return json({ ok: false, message: 'client_id must be a UUID' }, 400);
+
+  // 4. The client must exist.
+  const { data: client, error: clientErr } = await admin
+    .from('clients')
+    .select('id')
+    .eq('id', clientId)
+    .maybeSingle();
+  if (clientErr) return json({ ok: false, message: 'Could not check client' }, 500);
+  if (!client) return json({ ok: false, message: 'Unknown client_id' }, 400);
+
+  // 5. Send the invite. Fails if the email already has an account.
+  const { data: invited, error: inviteErr } = await admin.auth.admin.inviteUserByEmail(email, {
+    data: { full_name: fullName },
+    redirectTo: PORTAL_URL || undefined,
+  });
+  if (inviteErr || !invited?.user) {
+    return json({ ok: false, message: inviteErr?.message ?? 'Invite failed' }, 409);
+  }
+  const userId = invited.user.id;
+
+  // 6. Profile. The auth trigger may already have created it; upsert is idempotent.
+  const { error: profileUpsertErr } = await admin.from('profiles').upsert(
+    { id: userId, email, full_name: fullName, role: 'client' },
+    { onConflict: 'id' },
+  );
+  if (profileUpsertErr) {
+    return json(
+      { ok: false, message: 'Invite sent but profile failed. Contact the admin to finish setup.', user_id: userId },
+      500,
+    );
+  }
+
+  // 7. Link the user to the client. A brand-new invite has no rows yet, so check, then insert.
+  const { data: existing, error: existingErr } = await admin
+    .from('client_users')
+    .select('user_id')
+    .eq('user_id', userId)
+    .eq('client_id', clientId)
+    .maybeSingle();
+  if (existingErr) {
+    return json({ ok: false, message: 'Invite sent but access check failed.', user_id: userId }, 500);
+  }
+  if (!existing) {
+    const { error: linkErr } = await admin
+      .from('client_users')
+      .insert({ user_id: userId, client_id: clientId });
+    if (linkErr) {
+      return json(
+        { ok: false, message: 'Invite sent but client link failed. Contact the admin to finish setup.', user_id: userId },
+        500,
+      );
+    }
+  }
+
+  return json({ ok: true, message: `Invite sent to ${email}`, user_id: userId });
+}
+
+Deno.serve(async (req) => {
+  try {
+    return await handle(req);
+  } catch (err) {
+    console.error('invite-user unexpected error', err);
+    return json({ ok: false, message: 'Unexpected error' }, 500);
+  }
+});

@@ -1,0 +1,34 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+
+// Vite exposes VITE_* variables on import.meta.env. Typed loosely so this file
+// compiles without a vite-env.d.ts.
+const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {}
+
+const url = (env.VITE_SUPABASE_URL ?? '').trim()
+const anonKey = (env.VITE_SUPABASE_ANON_KEY ?? '').trim()
+
+// Only the public anon key may reach the browser. A service_role key bypasses RLS,
+// so refuse to start if one was pasted into the frontend env.
+function isServiceRoleKey(key: string): boolean {
+  const parts = key.split('.')
+  if (parts.length !== 3) return false
+  try {
+    const payload = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    const json = atob(payload.padEnd(payload.length + ((4 - (payload.length % 4)) % 4), '='))
+    return (JSON.parse(json) as { role?: unknown }).role === 'service_role'
+  } catch {
+    return false
+  }
+}
+
+if (anonKey && isServiceRoleKey(anonKey)) {
+  throw new Error('VITE_SUPABASE_ANON_KEY is a service_role key. Refusing to run: it must never reach the browser.')
+}
+
+export const supabaseConfigured = url !== '' && anonKey !== ''
+
+export const supabase: SupabaseClient | null = supabaseConfigured
+  ? createClient(url, anonKey, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+    })
+  : null
