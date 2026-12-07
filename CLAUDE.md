@@ -27,7 +27,9 @@ client. Phase 1 covers Meta Ads only. See `README.md`, `PLAN.md` and `DEPLOY.md`
 2. The agent writes to Supabase:
    - `sync_runs`: one row per run per client (status success / partial / failed, flags, notes).
    - `meta_daily_insights`: one row per client, day and campaign. Primary key
-     `(client_id, date, campaign_id)`. Writes go only through `select public.sync_write_window(...)`;
+     `(client_id, date, campaign_id)`. Every row also carries `meta_ad_account_id` (migration 0007),
+     with a foreign key on `(client_id, meta_ad_account_id)` to `clients`, so a row can't sit under the
+     wrong client. The portal reads daily rows filtered by both IDs. Writes go only through `select public.sync_write_window(...)`;
      direct writes are blocked by a trigger. Every update or delete is copied to
      `meta_daily_insights_history`.
    - `account_metrics` and `campaign_metrics`: period-total snapshots (mostly `last_28d`) per run.
@@ -70,7 +72,7 @@ How the dashboard picks numbers (`src/data.ts`):
 - Owner-only SQL override (SQL editor only): `begin; set local tsm.client_admin = 'on'; ... ; commit;`
 
 - **Database changes:** write them as a new numbered file in `supabase/migrations/`
-  (the next one is `0006_...sql`). Show the SQL and get a yes before applying it to the live project.
+  (the next one is `0008_...sql`). Show the SQL and get a yes before applying it to the live project.
   Never write to `meta_daily_insights` directly; the guard trigger rejects it anyway.
 - **Read-only checks:** SELECT queries through the Supabase MCP are fine without asking.
 - **Secrets:** only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` go in `.env.local`.
@@ -84,12 +86,11 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Open work
 
-1. **Merge and deploy the date fix** (branch `fix/dates-ist-and-empty-ranges`), then check whether
-   client pages still show merged numbers on the live site. The original merge came from the
-   agent's old delete-and-retype writes, fixed by migration 0004. If a client page still shows
-   numbers far above that client's spend, get the client, range and both figures, and trace them
-   through `dataFor()`, `loadRows()` and `getDaily()`. The admin Home page adds all clients
-   together by design.
+1. **Paste agent prompt v16 into Claude Console** (`supabase/AGENT-SYSTEM-PROMPT-v16.md`). It passes
+   `p_meta_ad_account_id` so the database rejects rows written under the wrong client. v15 keeps
+   working until then. Also confirm in Console that the live agent is v15/v16 and the deployment
+   budget is $10: the exported `meta-ads-dashboard-updater.zip` holds agent version 6 (generic prompt,
+   Opus, $500, all accounts). Never run `ant apply` on that export.
 2. **Set the Edge Function secrets** in Supabase (Edge Functions > Secrets): `ANTHROPIC_API_KEY`
    (for the Refresh button) and `PORTAL_URL` = `https://tsm-client-portal.subhajit-ghosh.workers.dev`.
    Both functions are deployed; Refresh fails until the key is set.
@@ -105,6 +106,15 @@ How the dashboard picks numbers (`src/data.ts`):
    OAuth client; available funds stay blank because Meta's connection gives no balances.
 
 ## Done
+
+- 7 Dec 2026: migration `0007_daily_meta_account_id.sql` applied (dry run on live data first, rolled
+  back). All 19,085 rows backfilled; per-client rows, spend and results identical before and after.
+  `sync_write_window` takes an optional `p_meta_ad_account_id` and rejects a mismatch.
+- 7 Dec 2026: portal UI audit (branch `fix/ui-audit-and-account-id`, deployed): no false "Postpaid"
+  label, error states with Retry, IST everywhere, per-type totals, Spend by campaign shows top 3 plus
+  a folded "Other" list, trend line can't dip below 0, phone layout fixed. Checked against SQL sums on
+  live data (Home, Meta Ads, Manikaran 7 Nov - 6 Dec).
+- 7 Dec 2026: the date fix (PR 1) is merged and live.
 
 - 7 Dec 2026: dates. "Today" is the IST date whatever the browser timezone. "Last N days" ends
   yesterday, like Meta. An empty range on a client page now names the latest data date and offers a

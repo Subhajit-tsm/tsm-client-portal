@@ -2,8 +2,8 @@
 -- The table, its primary key and its RLS policies already exist on the live project (created by hand
 -- before migrations covered it). This file is idempotent: on the live project it changes nothing.
 -- On a fresh project, run it after 0001 and before 0003/0004.
--- Not captured here: the guard trigger and sync_write_window() (0003, 0004) and the foreign key
--- on client_id, if any. Check the live definition before relying on a rebuild.
+-- Not captured here: the guard triggers and sync_write_window() (0003, 0004). The foreign key and the
+-- (client_id, date) index below match the live project (checked 7 Dec 2026).
 
 create table if not exists public.meta_daily_insights (
   client_id       uuid        not null,
@@ -21,6 +21,17 @@ create table if not exists public.meta_daily_insights (
   result_action   text,
   primary key (client_id, date, campaign_id)
 );
+
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'meta_daily_insights_client_id_fkey') then
+    alter table public.meta_daily_insights
+      add constraint meta_daily_insights_client_id_fkey
+      foreign key (client_id) references public.clients(id) on delete cascade;
+  end if;
+end $$;
+
+create index if not exists meta_daily_insights_client_date_idx
+  on public.meta_daily_insights (client_id, date);
 
 alter table public.meta_daily_insights enable row level security;
 
