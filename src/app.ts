@@ -83,7 +83,9 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const isoOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const parseISO = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-const todayDate = () => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate()); };
+// Today's date in IST (the ad accounts' timezone), so ranges match Meta whatever timezone the browser is in.
+const IST_OFFSET_MS = 330 * 60_000;
+const todayDate = () => { const t = new Date(Date.now() + IST_OFFSET_MS); return new Date(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()); };
 const daysBetween = (a: Date, b: Date) => Math.round((b.getTime() - a.getTime()) / DAY_MS);
 const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 const fmtD = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
@@ -193,7 +195,7 @@ function rangeInfo() {
   else if (p === 'life') { from = span ? parseISO(span.first) : t; to = span ? parseISO(span.last) : t; }
   else if (p === 'tm') { from = new Date(t.getFullYear(), t.getMonth(), 1); to = t; }
   else if (p === 'lm') { from = new Date(t.getFullYear(), t.getMonth() - 1, 1); to = new Date(t.getFullYear(), t.getMonth(), 0); }
-  else { const n = PRESETS[p]?.days ?? 30; to = t; from = addDays(t, -(n - 1)); }
+  else { const n = PRESETS[p]?.days ?? 30; to = addDays(t, -1); from = addDays(to, -(n - 1)); } // ends yesterday, as in Meta Ads Manager
   const days = daysBetween(from, to) + 1;
   let pFrom: Date, pTo: Date;
   if (p === 'tm') {
@@ -778,7 +780,7 @@ function viewClient() {
     ${kpi({ label: 'Click to ' + n.s, hint: per100 != null ? `${per100 || 'Under 1'} in every 100 clicks became a ${n.s}` : 'No clicks in this range', formula: n.P + ' ÷ clicks', icon: 'c2l', value: V(() => pct(t.c2r)), delta: empty ? undefined : dlt(t.c2r, pv.c2r) })}
   </section>
 
-  ${empty ? `<section class="card"><p class="empty-note">No data synced for this range yet.</p></section>` : ''}
+  ${empty ? emptyRangeCard(a.id) : ''}
 
   <section class="grid-main">
     <div class="card"><div class="card-h"><div class="ttl">${i3d('chart', 32)}<div><h2>Performance trend</h2><p>Daily · ${R.label}</p></div></div>
@@ -1157,6 +1159,18 @@ function applyRange(where: string) {
   ensureData();
 }
 
+
+// Shown when the chosen range has no rows for this account: names the last day with data and
+// offers to show the 30 days up to it, so an idle account does not look broken.
+function emptyRangeCard(accId: string) {
+  const b = state.bounds[accId];
+  if (!b || !b.last) return `<section class="card"><p class="empty-note">No data has been synced for this account yet.</p></section>`;
+  const last = parseISO(b.last);
+  const from = b.first && b.first > isoOf(addDays(last, -29)) ? b.first : isoOf(addDays(last, -29));
+  return `<section class="card"><p class="empty-note">No spend in this range. The latest data for this account is from <b>${fmtD(last)} ${last.getFullYear()}</b>.</p>
+    <p style="margin:8px 0 0"><button class="btn press" data-jump="${from}|${b.last}" data-where="chart">Show ${esc(fmtRange(parseISO(from), last))}</button></p></section>`;
+}
+
 /* ---------- actions ---------- */
 function navigate(view: string) {
   state.view = view;
@@ -1359,6 +1373,7 @@ document.addEventListener('click', (e) => {
   if (d.forgot !== undefined) { handleForgot(); return; }
   if (d.date) { if (state.dateOpen === d.date) closeDate(); else openDate(d.date, b); return; }
   if (d.preset) { state.preset = d.preset; state.custom = null; applyRange(d.where); return; }
+  if (d.jump) { const [jf, jt] = d.jump.split('|'); state.custom = { from: jf, to: jt }; state.preset = 'custom'; applyRange(d.where || 'chart'); return; }
   if (d.applyCustom !== undefined) {
     const pop = b.closest('.pop') as HTMLElement;
     const f = (pop.querySelector('[data-cfrom]') as HTMLInputElement).value;

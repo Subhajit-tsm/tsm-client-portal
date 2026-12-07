@@ -1,0 +1,117 @@
+# TSM Client Portal: notes for Claude
+
+Read this file first in every session. Keep it current: when a task in "Open work" is finished,
+move it to "Done" with the date, and add anything you learn about the data or the setup.
+
+## What this is
+
+A portal where Thinksurf Media (TSM) clients see their Meta Ads results, and TSM admins see every
+client. Phase 1 covers Meta Ads only. See `README.md`, `PLAN.md` and `DEPLOY.md`.
+
+- **Front end:** Vite 6 + vanilla TypeScript (no framework). All screens are in `src/app.ts`.
+  All data access is in `src/data.ts`. Demo data is in `src/demo.ts`.
+- **Back end:** Supabase project `cxxjvmazwbuiyluchqte` (Postgres with RLS, Auth, Edge Functions).
+- **Hosting:** Cloudflare Workers, https://tsm-client-portal.subhajit-ghosh.workers.dev
+  (`wrangler.jsonc`). Deploy with `npm run deploy`; it needs a `wrangler login` on the machine.
+- **Sync agent:** Claude Managed Agent "Meta Ads Dashboard Updater" (`agent_01GmWPReAFkjo4KwRwCwGtQG`),
+  agent version v15, deployment `depl_01KrEMenWk7UQPycoAuvLm7Z`, 12 am and 12 pm IST, $10 cap per run
+  (Claude Console, platform.claude.com).
+- **Local code copy:** `D:\Claude Code\tsm-client-portal`. Full history of the earlier session: `HANDOFF.md`.
+
+## Where the data comes from
+
+1. A Claude Managed Agent (deployment `depl_01KrEMenWk7UQPycoAuvLm7Z`) reads each ad account
+   through the Meta Ads MCP on a schedule (about 12:00 AM and 12:00 PM IST). Admins can also start
+   a run with the Refresh button, which calls the `trigger-sync` Edge Function.
+   Its instructions are `supabase/AGENT-SYSTEM-PROMPT-v15.md` (latest) and `supabase/AGENT-WRITE-CONTRACT.md`.
+2. The agent writes to Supabase:
+   - `sync_runs`: one row per run per client (status success / partial / failed, flags, notes).
+   - `meta_daily_insights`: one row per client, day and campaign. Primary key
+     `(client_id, date, campaign_id)`. Writes go only through `select public.sync_write_window(...)`;
+     direct writes are blocked by a trigger. Every update or delete is copied to
+     `meta_daily_insights_history`.
+   - `account_metrics` and `campaign_metrics`: period-total snapshots (mostly `last_28d`) per run.
+3. Views `v_latest_account` and `v_latest_campaigns` give the newest snapshot per client and preset.
+4. The portal reads with the anon key. RLS lets `tsm_admin` profiles read everything. A client user
+   reads only clients linked to them in `client_users`.
+
+`clients` is the master list: one client = one Meta ad account (`meta_ad_account_id`, unique).
+Only clients with `portal_enabled = true` appear in the portal.
+
+How the dashboard picks numbers (`src/data.ts`):
+- If a client has rows in `meta_daily_insights`, every date range is a real sum of those rows,
+  read 1,000 rows at a time (PostgREST caps responses at 1,000 rows).
+- Otherwise it falls back to the `last_28d` snapshot, and only offers that range.
+- The `leads` column holds Meta "Results". What it counts depends on `result_action`
+  (lead, messaging, call, reach, profile visit and so on). `resultKind()` keeps non-outcome kinds,
+  such as reach and link clicks, out of the headline total.
+
+## State of the data (checked 7 Dec 2026)
+
+| Client | Daily rows | Last day with data | Notes |
+|---|---|---|---|
+| Manikaran Group | ~17,000 | 7 Dec 2026 | Biggest account. About ₹2.0 L in the last 30 days, ₹46.7 L lifetime. Runs are often `partial` (results_mismatch). |
+| Overbooked Academy | 180 | 15 Oct 2026 | ₹40.6 L, mostly Jul–Aug 2026. Campaigns are named "SOS", which is a programme run from this account, not Sales On Steroid's account. |
+| Think Surf Media (Ads) | 560 | 30 Jun 2026 | |
+| Priya Agarwal Ad account | 1,108 | 6 Dec 2026 | No spend in the last 28 days. |
+| Pawan Jaiswal Ads account | 115 | 28 Nov 2026 | Meta reports the account as UNSETTLED (likely billing), so recent syncs fail. |
+| Leadgridd | 4 | 13 Oct 2026 | |
+| Sales On Steroid | 0 | none | Meta disabled the account (flagged for unusual activity). The Ads MCP is not enabled for it. Every sync fails with `no_access`. |
+
+- `client_users` is empty and the only profile is one `tsm_admin`. Client logins therefore see
+  nothing until they are invited and linked.
+- No campaign ID appears under two clients. The data is stored per client correctly.
+
+## Rules for working here
+
+- Never type or store passwords. Never put the Supabase service key or the Anthropic key in the front end.
+- Never approve a very large write call in Claude Console (shown as "Too large to display"). Deny it.
+- Spend must match Meta Ads Manager exactly. Never estimate or fill in numbers.
+- Owner-only SQL override (SQL editor only): `begin; set local tsm.client_admin = 'on'; ... ; commit;`
+
+- **Database changes:** write them as a new numbered file in `supabase/migrations/`
+  (the next one is `0006_...sql`). Show the SQL and get a yes before applying it to the live project.
+  Never write to `meta_daily_insights` directly; the guard trigger rejects it anyway.
+- **Read-only checks:** SELECT queries through the Supabase MCP are fine without asking.
+- **Secrets:** only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` go in `.env.local`.
+  Never put the service-role key or the Anthropic API key in the front end or in git.
+- **Git:** work on a branch, never directly on `main`. Open a pull request for review.
+- **Before calling something done:** run `npm run build` (it type-checks), then open
+  `http://localhost:5173/?demo=1` to check nothing broke. For real-data checks, compare the
+  dashboard's numbers with a SQL sum over `meta_daily_insights` for the same client and dates.
+- **Dates:** all dates are IST (the ad accounts' timezone). "Last N days" ends yesterday, the same
+  as Meta Ads Manager.
+
+## Open work
+
+1. **Merge and deploy the date fix** (branch `fix/dates-ist-and-empty-ranges`), then check whether
+   client pages still show merged numbers on the live site. The original merge came from the
+   agent's old delete-and-retype writes, fixed by migration 0004. If a client page still shows
+   numbers far above that client's spend, get the client, range and both figures, and trace them
+   through `dataFor()`, `loadRows()` and `getDaily()`. The admin Home page adds all clients
+   together by design.
+2. **Set the Edge Function secrets** in Supabase (Edge Functions > Secrets): `ANTHROPIC_API_KEY`
+   (for the Refresh button) and `PORTAL_URL` = `https://tsm-client-portal.subhajit-ghosh.workers.dev`.
+   Both functions are deployed; Refresh fails until the key is set.
+3. **Invite the first real client** from the portal's Access page and confirm they see only their
+   own account (`supabase/tests/rls_test.sql`, DEPLOY.md step 9).
+4. **Restricted database login for the agent.** It still has full access through the Supabase MCP,
+   so it could remove the write guards. Give it a role that can only call `sync_write_window` and
+   write `sync_runs`, `account_metrics`, `campaign_metrics`.
+5. **Clearer states for accounts that can't sync** (Sales On Steroid disabled by Meta, Pawan
+   UNSETTLED). Use `sync_runs.flags` (for example `no_access`) and notes to say why.
+6. **Owner decisions:** delete or keep the six hidden accounts' data; change the weak admin password;
+   turn on leaked-password protection (Supabase Auth settings); Google sign-in needs an External
+   OAuth client; available funds stay blank because Meta's connection gives no balances.
+
+## Done
+
+- 7 Dec 2026: dates. "Today" is the IST date whatever the browser timezone. "Last N days" ends
+  yesterday, like Meta. An empty range on a client page now names the latest data date and offers a
+  button to show it. Branch `fix/dates-ist-and-empty-ranges`. It still needs merging and deploying.
+- 7 Dec 2026: Think Surf Media's "missing" ₹3,799.72 checked. It is 8 rows from 1–6 Nov 2023, before the
+  agent's 37-month window, so the agent's lifetime check leaves them out. The data is correct.
+- 7 Dec 2026: Edge Functions `invite-user` and `trigger-sync` deployed (version 1, JWT required,
+  admin check inside).
+- 7 Dec 2026: migration `0005_revoke_internal_function_execute.sql` applied. The public API can no
+  longer call the trigger functions `enforce_portal_enabled`, `handle_new_user` and `rls_auto_enable`.
