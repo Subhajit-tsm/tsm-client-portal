@@ -12,7 +12,7 @@ export interface Me {
 }
 
 export interface AdAccount {
-  id: string // Meta act_ id
+  id: string // portal account id: Meta act_ id, or the client id when none is set
   name: string
   client_id: string
   client_name: string
