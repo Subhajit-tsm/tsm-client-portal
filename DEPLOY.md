@@ -101,13 +101,13 @@ Notes:
    npm run deploy
    ```
 
-4. Vite bakes `VITE_*` values in at build time. Set the **same two variables** in the Cloudflare Pages project
-   (Pages > project > Settings > Environment variables) so any build made from Pages has them. Then rebuild
-   and redeploy if you changed them.
+4. Vite bakes `VITE_*` values in at build time, from `.env.local` on the machine that runs `npm run deploy`.
+   If you later connect Cloudflare to GitHub for automatic builds, set the same two variables in the Worker's
+   build settings (Workers > tsm-client-portal > Settings > Build). Then rebuild and redeploy if you changed them.
 
 ## 7. Custom domain
 
-1. Cloudflare Pages > project > **Custom domains** > add the domain (PLAN.md Q6).
+1. Cloudflare Workers > tsm-client-portal > Settings > **Domains & Routes** > add the domain (PLAN.md Q6).
 2. Wait for the certificate to show Active.
 3. Update Supabase **Site URL** and **Redirect URLs** (step 2.3) to the same domain.
 

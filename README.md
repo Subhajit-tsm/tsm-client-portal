@@ -10,7 +10,7 @@ accounts and data refreshes. Phase 1 covers Meta Ads only.
 - **Clients** see only the ad accounts TSM has granted them.
 
 Stack: Vite 6 + vanilla TypeScript, `@supabase/supabase-js` v2 (Auth, Postgres with RLS, Edge Functions),
-deployed to Cloudflare Pages. Data is written by the Claude Managed Agent (deployment
+deployed to Cloudflare Workers (static assets, `npm run deploy`). Data is written by the Claude Managed Agent (deployment
 `depl_01KrEMenWk7UQPycoAuvLm7Z`); the portal only reads it, and refreshes run through the
 `trigger-sync` Edge Function.
 
@@ -23,7 +23,7 @@ npm install
 npm run dev
 ```
 
-Open the URL Vite prints (usually `http://localhost:5173`).
+Open the URL Vite prints (`http://localhost:5173`; the Claude launch config `tsm-client-portal` uses 5188).
 
 Demo mode uses synthetic sample data. Every name and number in it is invented and labelled DEMO in the UI.
 
@@ -43,7 +43,7 @@ src/                 Frontend (Vite + TypeScript)
   types.ts            Shared data shapes (Me, AdAccount, DailyRow, SyncRun, Person, Client)
   data.ts             Single data layer: auth, reads, refresh, invites; demo mode lives here
 supabase/
-  migrations/         Schema, RLS policies, views (0001_portal.sql)
+  migrations/         Schema, RLS, views, write guards (0001 to 0006)
   functions/          Edge Functions: trigger-sync, invite-user
   tests/              RLS tests (rls_test.sql)
 seed/                 first_admin.sql (run once to make the first admin)
