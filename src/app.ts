@@ -362,7 +362,9 @@ function kindsOf(rows: DailyRow[] = [], keep: (r: DailyRow) => boolean = () => t
     x.spend += Number(r.spend) || 0;
     x.rows++;
   }
-  return [...m.values()].sort((a, b) => (Number(b.isOutcome) - Number(a.isOutcome)) || b.results - a.results);
+  // A type with no results and no spend in the range (idle campaigns) is noise, not a "0 conversations" line.
+  return [...m.values()].filter((k) => k.results > 0 || k.spend > 0)
+    .sort((a, b) => (Number(b.isOutcome) - Number(a.isOutcome)) || b.results - a.results);
 }
 // The headline for a range: only the headline kinds, added together.
 function headlineOf(rows: DailyRow[] = []) {
@@ -792,10 +794,10 @@ function metaList() {
   const loading = pending && state.dataError ? '<p class="empty-note" style="padding:0 0 12px" role="status">Couldn\'t load the latest numbers. Retry above.</p>'
     : pending ? '<p class="note" style="margin:0 0 12px">Loading numbers…</p>' : '';
   return `${loading}<div class="tbl-wrap desk-only"><table class="clients-tbl"><thead><tr><th>Client</th><th class="col-acc">Ad accounts</th><th>Spend</th><th>Results</th><th>Cost per result</th>${showFunds ? '<th>Funds</th>' : ''}<th>Last update</th><th><span class="sr">Open</span></th></tr></thead>
-    <tbody>${list.length ? list.map((r) => `<tr class="row-link" data-open="${esc(r.c.id)}"><td><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(r.c.name))}</span><div><button class="row-main" data-open="${esc(r.c.id)}" aria-label="Open ${esc(r.c.name)} dashboard"><b>${esc(r.c.name)}</b></button><span>${esc(r.c.industry || '—')} · ${r.types.map((t: string) => NOUN[t]?.P || t).join(' · ')}</span></div></div></td>
+    <tbody>${list.length ? list.map((r) => `<tr class="row-link" data-open="${esc(r.c.id)}"><td><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(r.c.name))}</span><div><button class="row-main" data-open="${esc(r.c.id)}" aria-label="Open ${esc(r.c.name)} dashboard"><b>${esc(r.c.name)}</b></button><span>${r.c.industry ? esc(r.c.industry) + ' · ' : ''}${r.types.map((t: string) => NOUN[t]?.P || t).join(' · ')}</span></div></div></td>
       <td class="col-acc">${r.accs.length}</td><td>${r.spendTxt}</td><td>${resCell(r)}</td><td>${cplCell(r)}</td>${showFunds ? `<td>${fundsCell(r)}</td>` : ''}<td>${syncCell(r)}</td><td class="muted">${ph('caret-right')}</td></tr>`).join('')
       : `<tr><td colspan="${showFunds ? 8 : 7}">${empty}</td></tr>`}</tbody></table></div>
-    <div class="mcards">${list.length ? list.map((r) => `<button class="mcard row-link press" data-open="${esc(r.c.id)}"><span class="mh"><span class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(r.c.name))}</span><span class="cc-text"><b>${esc(r.c.name)}</b><span>${esc(r.c.industry || '—')} · ${r.accs.length} ${pl(r.accs.length, 'account', 'accounts')}</span></span></span>${ph('caret-right')}</span>
+    <div class="mcards">${list.length ? list.map((r) => `<button class="mcard row-link press" data-open="${esc(r.c.id)}"><span class="mh"><span class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(r.c.name))}</span><span class="cc-text"><b>${esc(r.c.name)}</b><span>${r.c.industry ? esc(r.c.industry) + ' · ' : ''}${r.accs.length} ${pl(r.accs.length, 'account', 'accounts')}</span></span></span>${ph('caret-right')}</span>
       <span class="mgrid"><span><span>Spend</span><b>${r.spendTxt}</b></span><span><span>Results</span><b>${resCell(r)}</b></span><span><span>Cost per result</span><b>${cplCell(r)}</b></span>${showFunds ? `<span><span>Funds</span><b>${r.balTxt == null ? 'Balance not available' : r.balTxt}</b></span>` : ''}</span>
       ${r.low.length || r.failed ? `<span class="mrow">${r.low.length && showFunds ? '<span class="badge care">Low funds</span>' : ''}${r.failed ? '<span class="badge care">Couldn\'t update</span>' : ''}</span>` : ''}</button>`).join('') : empty}</div>`;
 }
@@ -921,12 +923,12 @@ function viewClient() {
         <div class="pop-anchor"><button class="icon-btn press" data-date="chart" aria-haspopup="dialog" aria-expanded="${state.dateOpen === 'chart'}" aria-controls="pop-chart" aria-label="Change date range" title="Change date range">${ph('calendar-blank')}</button>${datePop('chart')}</div></div></div>
       ${empty ? '' : !isDemo() && !dailyMode() && data.length <= 1 ? '<p class="empty-note">Trend appears once daily data is synced</p>' : trendData.length ? `<div class="trend">${trendSVG(trendData, cur, n)}<div class="tip" aria-hidden="true"></div></div>` : '<p class="empty-note">No results on these days yet, so there is no cost per result to chart.</p>'}</div>
     <div class="stack">
-      <div class="card"><div class="card-h" style="margin-bottom:8px"><div class="ttl">${i3d('funds', 32)}<div><h2>Available funds</h2><p>Meta ad account balance</p></div></div></div>
+      ${a.balance == null ? '' : `<div class="card"><div class="card-h" style="margin-bottom:8px"><div class="ttl">${i3d('funds', 32)}<div><h2>Available funds</h2><p>Meta ad account balance</p></div></div></div>
         ${fundsBlock}
-      </div>
+      </div>`}
       <div class="card"><div class="card-h"><div class="ttl">${i3d('bars', 32)}<div><h2>Spend by campaign</h2><p>Share of ${inr(t.spend, cur)}</p></div></div></div>
         ${spendSplit(camps, t.spend, cur)}</div>
-      ${typeCard}
+      ${kindRows.length > 1 ? typeCard : ''}
     </div>
   </section>
 
