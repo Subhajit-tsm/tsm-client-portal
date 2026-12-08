@@ -86,6 +86,13 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Open work
 
+0. **Client groups, multi-client people, admin roles, Projects checkboxes** (branch `feat/groups-admin-filter`,
+   not merged, nothing applied to live). To switch on: (a) review and apply `supabase/migrations/0009_client_groups_admin_guard.sql`
+   (groups table, `clients.group_id`, last-admin guard); (b) deploy the updated `invite-user` Edge Function (adds
+   `generate_password`: creates the login with a generated password shown once to the admin); (c) merge and
+   `npm run deploy`. Until (a) the portal runs as before and the Clients tab says groups are not switched on;
+   until (b) invites still email a link. Then in Clients & access: make a group, put the person's clients in it, and tick
+   the group when inviting. Still to do: extend `supabase/tests/rls_test.sql` for `client_groups` and the role guard.
 1. **Paste agent prompt v17 into Claude Console** (`supabase/AGENT-SYSTEM-PROMPT-v17.md`; it includes everything in v16). v17 adds step 3b: each run sends every campaign's current status to `sync_campaign_status()`, so the portal's Active/Paused/Closed labels are current for idle campaigns too. Until it runs, the portal falls back to the status stored on daily rows and shows "No recent spend" for idle campaigns stored as active. Prompt v16 (`supabase/AGENT-SYSTEM-PROMPT-v16.md`) It passes
    `p_meta_ad_account_id` so the database rejects rows written under the wrong client. v15 keeps
    working until then. Also confirm in Console that the live agent is v15/v16 and the deployment
