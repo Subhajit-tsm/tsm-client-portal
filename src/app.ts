@@ -4,7 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, listAccounts, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser,
-  getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, resultKind,
+  getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person } from './types';
 
@@ -136,6 +136,7 @@ const state: any = {
   daily: {} as Record<string, boolean>, // account id -> has daily campaign rows (live)
   bounds: {} as Record<string, { first: string | null; last: string | null }>, // account id -> first/last data date
   boundsAt: {} as Record<string, number>,
+  recent: {} as Record<string, Map<string, string>>, // account id -> campaign id -> status, for campaigns with spend in the last 7 data days
   boundsErr: {} as Record<string, string>,
   metric: 'leads',
   q: '',
@@ -293,6 +294,8 @@ async function loadDailyFlags(force = false): Promise<boolean> {
       try {
         state.bounds[a.id] = await getDataBounds(a.id);
         state.boundsAt[a.id] = now;
+        const lastDay = state.bounds[a.id]?.last;
+        state.recent[a.id] = lastDay ? await getRecentCampaignStatus(a.id, lastDay) : new Map();
         delete state.boundsErr[a.id];
       } catch (e) {
         console.warn('Could not read the data span:', e);
@@ -424,14 +427,33 @@ function dayAgg(rows: DailyRow[] = []) {
     .sort((a, b) => (a.date < b.date ? -1 : 1))
     .map((x) => ({ ...x, cpr: x.results > 0 ? x.spendR / x.results : null }));
 }
+// Campaign state shown next to each campaign. Meta's status is stored on each daily row when it is written,
+// so it is only current for campaigns with spend in the last 7 data days (state.recent). A campaign that
+// is stored as ACTIVE but has had no recent spend is shown as "No recent spend", never as Active.
+function campaignState(accId: string, c: any): { label: string; cls: string; tip: string } | null {
+  if (isDemo() || !c.status) return null;
+  const fresh = state.recent[accId]?.get(c.id);
+  const st = (fresh || c.status || '').toUpperCase();
+  if (['ARCHIVED', 'DELETED'].includes(st)) return { label: 'Closed', cls: 'n', tip: 'Archived or deleted in Meta' };
+  if (st.includes('PAUSED')) return { label: 'Paused', cls: 'care', tip: 'Paused in Meta' };
+  if (st === 'ACTIVE') {
+    return fresh
+      ? { label: 'Active', cls: 'good', tip: 'Running in Meta, with spend in the last 7 days of data' }
+      : { label: 'No recent spend', cls: 'n', tip: 'Last stored as active, but no spend in the last 7 days of data. Meta status is only refreshed for campaigns that spend.' };
+  }
+  return null;
+}
+const stateBadge = (accId: string, c: any) => { const s = campaignState(accId, c); return s ? ` <span class="badge ${s.cls}" title="${esc(s.tip)}">${s.label}</span>` : ''; };
+
 // One row per campaign. Its kind is its outcome kind with the most results, else its largest kind,
 // so every campaign count is labelled with what Meta counted.
 function campaignsOf(rows: DailyRow[] = []) {
   const m = new Map<string, any>();
   for (const r of rows) {
     let x = m.get(r.campaign_id);
-    if (!x) { x = { id: r.campaign_id, name: r.campaign_name, spend: 0, clicks: 0, impr: 0, kinds: new Map<string, any>() }; m.set(r.campaign_id, x); }
+    if (!x) { x = { id: r.campaign_id, name: r.campaign_name, status: '', spend: 0, clicks: 0, impr: 0, kinds: new Map<string, any>() }; m.set(r.campaign_id, x); }
     x.name = r.campaign_name || x.name;
+    if (r.campaign_status) x.status = String(r.campaign_status).toUpperCase();
     const s = Number(r.spend) || 0;
     x.spend += s;
     x.clicks += Number(r.clicks) || 0;
@@ -446,7 +468,7 @@ function campaignsOf(rows: DailyRow[] = []) {
     .map((x) => {
       const kinds = [...x.kinds.values()].sort((a: any, b: any) => b.results - a.results);
       const main: any = kinds.find((k: any) => k.isOutcome) || kinds[0];
-      return { id: x.id, name: x.name, spend: x.spend, clicks: x.clicks, impr: x.impr, main, results: main.results, cost: main.results > 0 ? main.spend / main.results : null };
+      return { id: x.id, name: x.name, status: x.status, spend: x.spend, clicks: x.clicks, impr: x.impr, main, results: main.results, cost: main.results > 0 ? main.spend / main.results : null };
     })
     .sort((a, b) => b.spend - a.spend);
 }
@@ -933,9 +955,9 @@ function viewClient() {
   </section>
 
   <section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Campaign breakdown</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')} · ${esc(R.label)}</p></div></div></div>
-    ${camps.length ? `<div class="tbl-wrap desk-only"><table><thead><tr><th>Campaign name</th><th>Spend</th><th>Results</th><th>Cost per result</th><th>Clicks</th><th><abbr title="Times your ads were shown on screen">Impressions</abbr></th><th><abbr title="Click-through rate: clicks ÷ impressions">CTR</abbr></th></tr></thead>
-    <tbody>${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b></td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
-    <div class="mcards">${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<div class="mcard"><div class="mh"><b>${esc(x.name)}</b></div><div class="mgrid">
+    ${camps.length ? `<div class="tbl-wrap desk-only"><table><thead><tr><th>Campaign name</th><th>Status</th><th>Spend</th><th>Results</th><th>Cost per result</th><th>Clicks</th><th><abbr title="Times your ads were shown on screen">Impressions</abbr></th><th><abbr title="Click-through rate: clicks ÷ impressions">CTR</abbr></th></tr></thead>
+    <tbody>${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b></td><td>${stateBadge(a.id, x).trim() || '—'}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="mcards">${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<div class="mcard"><div class="mh"><b>${esc(x.name)}</b>${stateBadge(a.id, x)}</div><div class="mgrid">
       <div><span>Spend</span><b>${inr(x.spend, cur)}</b></div><div><span>Results</span><b>${resultLabel(x)}</b></div>
       <div><span>Cost per result</span><b>${x.cost != null ? inr2(x.cost, cur) : '—'}</b></div><div><span>Clicks</span><b>${num(x.clicks)}</b></div>
       <div><span>Impressions</span><b>${num(x.impr)}</b></div><div><span>CTR</span><b>${pct(ctr)}</b></div></div></div>`; }).join('')}</div>

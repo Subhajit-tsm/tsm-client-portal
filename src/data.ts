@@ -344,7 +344,7 @@ async function fetchDailyRows(cid: string, from: string, to: string): Promise<Da
   for (let offset = 0; ; ) {
     const { data, error } = await db()
       .from('meta_daily_insights')
-      .select('date,campaign_id,campaign_name,spend,leads,clicks,impressions,result_action')
+      .select('date,campaign_id,campaign_name,campaign_status,spend,leads,clicks,impressions,result_action')
       .eq('client_id', cid)
       .eq('meta_ad_account_id', acct)
       .gte('date', from)
@@ -353,7 +353,7 @@ async function fetchDailyRows(cid: string, from: string, to: string): Promise<Da
       .order('campaign_id', { ascending: true })
       .range(offset, offset + DAILY_PAGE - 1)
     if (error) fail('Could not load daily campaign data', error)
-    const rows = (data ?? []) as (CampaignRow & { date: string; leads: number | string | null; result_action?: string | null })[]
+    const rows = (data ?? []) as (CampaignRow & { date: string; leads: number | string | null; result_action?: string | null; campaign_status?: string | null })[]
     if (rows.length === 0) break
     offset += rows.length
     for (const r of rows) {
@@ -366,7 +366,45 @@ async function fetchDailyRows(cid: string, from: string, to: string): Promise<Da
         result_action: r.result_action ?? null,
         clicks: num(r.clicks),
         impressions: num(r.impressions),
+        campaign_status: r.campaign_status ?? null,
       })
+    }
+  }
+  return out
+}
+
+// Campaigns that had a daily row in the 7 days up to `lastDay`, with the status Meta reported when that
+// row was last written. A campaign missing here has had no spend this week, so its stored status is old.
+export async function getRecentCampaignStatus(accountId: string, lastDay: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  if (isDemo() || !lastDay) return out
+  const cid = await resolveClientId(accountId)
+  const acct = await accountOf(cid)
+  const d = new Date(lastDay + 'T00:00:00Z')
+  d.setUTCDate(d.getUTCDate() - 6)
+  const from = d.toISOString().slice(0, 10)
+  const seen = new Map<string, string>() // campaign id -> synced_at of the row whose status we kept
+  for (let offset = 0; ; ) {
+    const { data, error } = await db()
+      .from('meta_daily_insights')
+      .select('campaign_id,campaign_status,synced_at')
+      .eq('client_id', cid)
+      .eq('meta_ad_account_id', acct)
+      .gte('date', from)
+      .lte('date', lastDay)
+      .order('date', { ascending: true })
+      .order('campaign_id', { ascending: true })
+      .range(offset, offset + DAILY_PAGE - 1)
+    if (error) fail('Could not load campaign status', error)
+    const rows = (data ?? []) as { campaign_id: string; campaign_status: string | null; synced_at: string }[]
+    if (rows.length === 0) break
+    offset += rows.length
+    for (const r of rows) {
+      const id = String(r.campaign_id)
+      if (!seen.has(id) || r.synced_at >= (seen.get(id) as string)) {
+        seen.set(id, r.synced_at)
+        out.set(id, (r.campaign_status || 'UNKNOWN').toUpperCase())
+      }
     }
   }
   return out

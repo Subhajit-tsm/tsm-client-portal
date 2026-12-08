@@ -34,6 +34,7 @@ export interface DailyRow {
   result_action: string | null // Meta action the results were counted from; null for old rows
   clicks: number
   impressions: number
+  campaign_status?: string | null // Meta status when the row was last written (ACTIVE, PAUSED, ARCHIVED, DELETED)
 }
 
 export interface SyncRun {
