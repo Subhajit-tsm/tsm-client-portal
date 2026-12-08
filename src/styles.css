@@ -8,7 +8,7 @@
   --panel:#f6f6f2; --card:#fff; --sunk:#f1f1ec;
   --ink:#161516; --ink-2:rgba(22,21,22,.74); --ink-3:rgba(22,21,22,.62); --line:rgba(22,21,22,.09);
   /* calm semantics: no alarm red anywhere */
-  --good:#2f7a12; --good-soft:#ecf6e4; --care:#8a5009; --care-soft:#fcf3e2;
+  --good:#2f7a12; --good-soft:#ecf6e4; --care:#8a5009; --care-soft:#fcf3e2; --bad:#b3261e; --bad-soft:#fdecea;
   --r-card:20px; --r-panel:28px; --r-ctl:12px;
   --font:'Geist',system-ui,-apple-system,'Segoe UI',sans-serif; --mono:'Geist Mono',ui-monospace,Consolas,monospace;
   --safe-b:env(safe-area-inset-bottom,0px);
@@ -262,7 +262,7 @@ tbody tr:last-child td{border-bottom:0}
 .client-cell b{display:block;font-weight:500}
 .client-cell span{font-size:12px;color:var(--ink-3)}
 .badge{display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
-.badge.good{background:var(--good-soft);color:var(--good)} .badge.care{background:var(--care-soft);color:var(--care)} .badge.n{background:var(--sunk);color:var(--ink-2)} .badge.lime{background:var(--lime-soft);color:var(--lime-ink)}
+.badge.good{background:var(--good-soft);color:var(--good)} .badge.care{background:var(--care-soft);color:var(--care)} .badge.bad{background:var(--bad-soft);color:var(--bad)} .badge.n{background:var(--sunk);color:var(--ink-2)} .badge.lime{background:var(--lime-soft);color:var(--lime-ink)}
 .badge .ph{font-size:14px}
 .muted{color:var(--ink-3)}
 .mcards{display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}

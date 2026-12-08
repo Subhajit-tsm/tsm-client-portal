@@ -430,20 +430,20 @@ function dayAgg(rows: DailyRow[] = []) {
 // Campaign state shown next to each campaign. Meta's status is stored on each daily row when it is written,
 // so it is only current for campaigns with spend in the last 7 data days (state.recent). A campaign that
 // is stored as ACTIVE but has had no recent spend is shown as "No recent spend", never as Active.
-function campaignState(accId: string, c: any): { label: string; cls: string; tip: string } | null {
+function campaignState(accId: string, c: any): { label: string; cls: string; icon: string; tip: string } | null {
   if (isDemo() || !c.status) return null;
   const fresh = state.recent[accId]?.get(c.id);
   const st = (fresh || c.status || '').toUpperCase();
-  if (['ARCHIVED', 'DELETED'].includes(st)) return { label: 'Closed', cls: 'n', tip: 'Archived or deleted in Meta' };
-  if (st.includes('PAUSED')) return { label: 'Paused', cls: 'care', tip: 'Paused in Meta' };
+  if (['ARCHIVED', 'DELETED'].includes(st)) return { label: 'Closed', cls: 'bad', icon: 'arrow-down', tip: 'Archived or deleted in Meta' };
+  if (st.includes('PAUSED')) return { label: 'Paused', cls: 'care', icon: 'pause', tip: 'Paused in Meta' };
   if (st === 'ACTIVE') {
     return fresh
-      ? { label: 'Active', cls: 'good', tip: 'Running in Meta, with spend in the last 7 days of data' }
-      : { label: 'No recent spend', cls: 'n', tip: 'Last stored as active, but no spend in the last 7 days of data. Meta status is only refreshed for campaigns that spend.' };
+      ? { label: 'Active', cls: 'good', icon: 'arrow-up', tip: 'Running in Meta, with spend in the last 7 days of data' }
+      : { label: 'No recent spend', cls: 'n', icon: 'minus', tip: 'Last stored as active, but no spend in the last 7 days of data. Meta status is only refreshed for campaigns that spend.' };
   }
   return null;
 }
-const stateBadge = (accId: string, c: any) => { const s = campaignState(accId, c); return s ? ` <span class="badge ${s.cls}" title="${esc(s.tip)}">${s.label}</span>` : ''; };
+const stateBadge = (accId: string, c: any) => { const s = campaignState(accId, c); return s ? ` <span class="badge ${s.cls}" title="${esc(s.tip)}">${ph(s.icon)}${s.label}</span>` : ''; };
 
 // One row per campaign. Its kind is its outcome kind with the most results, else its largest kind,
 // so every campaign count is labelled with what Meta counted.
