@@ -373,6 +373,30 @@ async function fetchDailyRows(cid: string, from: string, to: string): Promise<Da
   return out
 }
 
+// Current Meta status of every campaign the agent has checked (table campaign_status, prompt v17).
+// Empty until the agent has run with v17; the portal then falls back to the status stored on daily rows.
+export async function getCampaignStatuses(accountId: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  if (isDemo()) return out
+  const cid = await resolveClientId(accountId)
+  const acct = await accountOf(cid)
+  for (let offset = 0; ; ) {
+    const { data, error } = await db()
+      .from('campaign_status')
+      .select('campaign_id,status')
+      .eq('client_id', cid)
+      .eq('meta_ad_account_id', acct)
+      .order('campaign_id', { ascending: true })
+      .range(offset, offset + DAILY_PAGE - 1)
+    if (error) throw new Error(`Could not load campaign status: ${error.message}`)
+    const rows = (data ?? []) as { campaign_id: string; status: string | null }[]
+    if (rows.length === 0) break
+    offset += rows.length
+    for (const r of rows) out.set(String(r.campaign_id), (r.status || 'UNKNOWN').toUpperCase())
+  }
+  return out
+}
+
 // Campaigns that had a daily row in the 7 days up to `lastDay`, with the status Meta reported when that
 // row was last written. A campaign missing here has had no spend this week, so its stored status is old.
 export async function getRecentCampaignStatus(accountId: string, lastDay: string): Promise<Map<string, string>> {

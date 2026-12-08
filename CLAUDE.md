@@ -72,7 +72,7 @@ How the dashboard picks numbers (`src/data.ts`):
 - Owner-only SQL override (SQL editor only): `begin; set local tsm.client_admin = 'on'; ... ; commit;`
 
 - **Database changes:** write them as a new numbered file in `supabase/migrations/`
-  (the next one is `0008_...sql`). Show the SQL and get a yes before applying it to the live project.
+  (the next one is `0009_...sql`). Show the SQL and get a yes before applying it to the live project.
   Never write to `meta_daily_insights` directly; the guard trigger rejects it anyway.
 - **Read-only checks:** SELECT queries through the Supabase MCP are fine without asking.
 - **Secrets:** only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` go in `.env.local`.
@@ -86,7 +86,7 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Open work
 
-1. **Paste agent prompt v16 into Claude Console** (`supabase/AGENT-SYSTEM-PROMPT-v16.md`). It passes
+1. **Paste agent prompt v17 into Claude Console** (`supabase/AGENT-SYSTEM-PROMPT-v17.md`; it includes everything in v16). v17 adds step 3b: each run sends every campaign's current status to `sync_campaign_status()`, so the portal's Active/Paused/Closed labels are current for idle campaigns too. Until it runs, the portal falls back to the status stored on daily rows and shows "No recent spend" for idle campaigns stored as active. Prompt v16 (`supabase/AGENT-SYSTEM-PROMPT-v16.md`) It passes
    `p_meta_ad_account_id` so the database rejects rows written under the wrong client. v15 keeps
    working until then. Also confirm in Console that the live agent is v15/v16 and the deployment
    budget is $10: the exported `meta-ads-dashboard-updater.zip` holds agent version 6 (generic prompt,
@@ -106,6 +106,8 @@ How the dashboard picks numbers (`src/data.ts`):
    OAuth client; available funds stay blank because Meta's connection gives no balances.
 
 ## Done
+
+- 8 Dec 2026: campaign status labels in the Campaign breakdown (Active green up arrow, Paused amber, Closed red down arrow, No recent spend grey). Migration `0008_campaign_status.sql` applied: table `campaign_status` and function `sync_campaign_status()` (tested with a rolled-back write; a wrong ad account is rejected). The table is empty until the agent runs prompt v17.
 
 - 7 Dec 2026: migration `0007_daily_meta_account_id.sql` applied (dry run on live data first, rolled
   back). All 19,085 rows backfilled; per-client rows, spend and results identical before and after.

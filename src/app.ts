@@ -4,7 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, listAccounts, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser,
-  getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, resultKind,
+  getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person } from './types';
 
@@ -136,6 +136,7 @@ const state: any = {
   daily: {} as Record<string, boolean>, // account id -> has daily campaign rows (live)
   bounds: {} as Record<string, { first: string | null; last: string | null }>, // account id -> first/last data date
   boundsAt: {} as Record<string, number>,
+  cstatus: {} as Record<string, Map<string, string>>, // account id -> campaign id -> current Meta status (campaign_status table)
   recent: {} as Record<string, Map<string, string>>, // account id -> campaign id -> status, for campaigns with spend in the last 7 data days
   boundsErr: {} as Record<string, string>,
   metric: 'leads',
@@ -296,6 +297,7 @@ async function loadDailyFlags(force = false): Promise<boolean> {
         state.boundsAt[a.id] = now;
         const lastDay = state.bounds[a.id]?.last;
         state.recent[a.id] = lastDay ? await getRecentCampaignStatus(a.id, lastDay) : new Map();
+        try { state.cstatus[a.id] = await getCampaignStatuses(a.id); } catch (e) { state.cstatus[a.id] = new Map(); }
         delete state.boundsErr[a.id];
       } catch (e) {
         console.warn('Could not read the data span:', e);
@@ -431,14 +433,15 @@ function dayAgg(rows: DailyRow[] = []) {
 // so it is only current for campaigns with spend in the last 7 data days (state.recent). A campaign that
 // is stored as ACTIVE but has had no recent spend is shown as "No recent spend", never as Active.
 function campaignState(accId: string, c: any): { label: string; cls: string; icon: string; tip: string } | null {
-  if (isDemo() || !c.status) return null;
-  const fresh = state.recent[accId]?.get(c.id);
+  if (isDemo() || (!c.status && !state.cstatus[accId]?.get(c.id))) return null;
+  const current = state.cstatus[accId]?.get(c.id); // checked by the agent every run, so always current
+  const fresh = current || state.recent[accId]?.get(c.id);
   const st = (fresh || c.status || '').toUpperCase();
   if (['ARCHIVED', 'DELETED'].includes(st)) return { label: 'Closed', cls: 'bad', icon: 'arrow-down', tip: 'Archived or deleted in Meta' };
   if (st.includes('PAUSED')) return { label: 'Paused', cls: 'care', icon: 'pause', tip: 'Paused in Meta' };
   if (st === 'ACTIVE') {
     return fresh
-      ? { label: 'Active', cls: 'good', icon: 'arrow-up', tip: 'Running in Meta, with spend in the last 7 days of data' }
+      ? { label: 'Active', cls: 'good', icon: 'arrow-up', tip: current ? 'Running in Meta (status checked on the last sync)' : 'Running in Meta, with spend in the last 7 days of data' }
       : { label: 'No recent spend', cls: 'n', icon: 'minus', tip: 'Last stored as active, but no spend in the last 7 days of data. Meta status is only refreshed for campaigns that spend.' };
   }
   return null;
