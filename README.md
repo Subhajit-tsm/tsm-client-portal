@@ -6,11 +6,13 @@ A web portal where Thinksurf Media (TSM) clients see how much they spent on Meta
 
 Live site: https://tsm-client-portal.subhajit-ghosh.workers.dev
 
-Other documents: `CLAUDE.md` (rules and current state, read first), `HANDOFF.md` (earlier session summary), `PLAN.md` (original plan), `DEPLOY.md` (go-live steps), `supabase/AGENT-WRITE-CONTRACT.md` (what the sync agent writes).
+Other documents: `WHITEBOARD.md` (one-page picture of the whole system), `CLAUDE.md` (rules and current state, read first), `HANDOFF.md` (earlier session summary), `PLAN.md` (original plan), `DEPLOY.md` (go-live steps), `supabase/AGENT-WRITE-CONTRACT.md` (what the sync agent writes).
 
 ---
 
-## 1. In plain English
+## 1. How it works (quick view)
+
+The full one-page picture is in `WHITEBOARD.md`.
 
 1. Twice a day (12 am and 12 pm India time) an AI agent reads each client's Meta ad account.
 2. It saves one line per campaign per day (spend, results, clicks, impressions) in a database.
@@ -84,7 +86,7 @@ Access is enforced in the database (row-level security), not only by hiding scre
 - Google Ads and SEO (the sidebar shows them as "Soon").
 - Google sign-in for clients.
 - Email or WhatsApp alerts.
-- Clearer messages for accounts that cannot sync (Meta disabled Sales On Steroid; Pawan Jaiswal's account has an unpaid-balance flag).
+- Clearer messages for accounts that cannot sync (for example an account Meta disabled, or one with an unpaid-balance flag).
 - No client has been invited yet. Client-side access has only been tested with the database test file, not with a real login.
 
 ---
