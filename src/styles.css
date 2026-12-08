@@ -507,3 +507,25 @@ details.how ul{margin:4px 0 0;padding-left:20px;line-height:1.7}
 .btn:disabled,.btn[disabled]{cursor:default}
 .check input:disabled{opacity:.5}
 .sr-only-ready{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* Client checkbox lists: Projects filter, Invite and Edit access modals */
+.chk-list{display:flex;flex-direction:column;gap:12px;max-height:280px;overflow:auto;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.chk-sec{display:flex;flex-direction:column;gap:2px}
+.chk{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 8px;border-radius:10px;font-size:14px;color:var(--ink);cursor:pointer}
+.chk:hover{background:var(--sunk)}
+.chk input{width:18px;height:18px;margin:0;flex:none;accent-color:var(--ink)}
+.chk input:focus-visible{outline:2px solid var(--lime-ink);outline-offset:2px}
+.chk-group{font-weight:600}
+.chk-group em{margin-left:auto;font-style:normal;font-size:12px;font-weight:500;color:var(--ink-3)}
+.chk-sec .chk:not(.chk-group){padding-left:36px}
+.chk-label{padding:0 8px;font-size:12px;font-weight:500;color:var(--ink-3)}
+.pickbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.pickbar .caret{margin-left:4px}
+.pickbar [aria-expanded="true"] .caret{transform:rotate(180deg)}
+.pickpanel{margin:0 0 12px;padding:16px}
+.pickpanel .chk-sec{display:inline-flex;vertical-align:top;min-width:240px;margin:0 16px 12px 0}
+.groups-form{gap:8px}
+.groups-form input{flex:1;min-width:200px;height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-size:14px}
+.groups-form input:focus{outline:0;border-color:var(--lime-ink);box-shadow:0 0 0 4px rgba(115,247,0,.18)}
+.grp-pick select{height:44px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-size:14px;max-width:180px}
+@media (max-width:720px){ .groups-form input,.grp-pick select{font-size:16px} .pickpanel .chk-sec{display:flex;margin-right:0} }

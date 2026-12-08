@@ -4,9 +4,10 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, listAccounts, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser,
+  listGroups, createGroup, deleteGroup, setClientGroup, setAccess, setRole, groupsAvailable,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
 } from './data';
-import type { Me, AdAccount, Client, DailyRow, SyncRun, Person } from './types';
+import type { Me, AdAccount, Client, ClientGroup, DailyRow, SyncRun, Person } from './types';
 
 /* ---------- assets & icons ---------- */
 const ASSET = {
@@ -125,6 +126,8 @@ const state: any = {
   role: 'client' as 'admin' | 'client',
   accounts: [] as AdAccount[],
   clients: [] as Client[],
+  groups: [] as ClientGroup[],
+  pick: new Set<string>(), // Projects list: ticked client ids. Empty means "show every client".
   people: null as Person[] | null,
   syncRuns: [] as SyncRun[],
   view: 'home',
@@ -165,6 +168,8 @@ const store = {
   set(k: string, v: string) { try { localStorage.setItem(k, v); } catch (e) { /* private mode: ignore */ } },
 };
 state.collapsed = store.get('tsm.side') === '1';
+// Ticked clients on the Projects page come back after a reload; ids of removed clients are dropped when the list is drawn.
+try { const saved = JSON.parse(store.get('tsm.pick') || '[]'); if (Array.isArray(saved)) state.pick = new Set(saved.filter((x: unknown) => typeof x === 'string')); } catch (e) { /* ignore */ }
 {
   const dp = store.get('tsm.defaultRange');
   if (dp && PRESETS[dp]) state.preset = dp;
@@ -198,6 +203,40 @@ const setAccount = (id: string) => {
   state.accountId = id;
   if (a) state.clientId = a.client_id;
 };
+
+/* ---------- groups & checkbox lists ---------- */
+// Clients arranged by group. Groups with no clients are left out; clients in no group come last.
+function clientSections(): { id: string | null; name: string; clients: Client[] }[] {
+  const all = clientList();
+  const known = new Set(state.groups.map((g: ClientGroup) => g.id));
+  const out = state.groups
+    .map((g: ClientGroup) => ({ id: g.id as string | null, name: g.name, clients: all.filter((c) => c.group_id === g.id) }))
+    .filter((s: any) => s.clients.length);
+  const loose = all.filter((c) => !c.group_id || !known.has(c.group_id));
+  if (loose.length) out.push({ id: null, name: out.length ? 'No group' : 'Clients', clients: loose });
+  return out;
+}
+const groupLabel = (c: Client) => state.groups.find((g: ClientGroup) => g.id === c.group_id)?.name || '';
+// One checkbox per client under its group's box. `attr` is the data attribute the change handler reads:
+// `data-<attr>="<client id>"` on a client box and `data-<attr>group="<group id>"` on a group box.
+function checkList(attr: string, selected: Set<string>) {
+  const secs = clientSections();
+  return secs.map((s) => {
+    const n = s.clients.filter((c) => selected.has(c.id)).length;
+    const head = s.id
+      ? `<label class="chk chk-group"><input type="checkbox" data-${attr}group="${esc(s.id)}" ${n === s.clients.length ? 'checked' : ''} ${n > 0 && n < s.clients.length ? 'data-partial="1"' : ''}><span>${esc(s.name)}</span><em>${n}/${s.clients.length}</em></label>`
+      : (secs.length > 1 ? `<div class="chk-label">${esc(s.name)}</div>` : '');
+    return `<div class="chk-sec">${head}${s.clients.map((c) => `<label class="chk"><input type="checkbox" data-${attr}="${esc(c.id)}" ${selected.has(c.id) ? 'checked' : ''}><span>${esc(c.name)}</span></label>`).join('')}</div>`;
+  }).join('') || '<p class="empty-note">No clients yet.</p>';
+}
+// A group box that is partly ticked shows the "some" state. The browser only allows that from script.
+function paintPartial(scope: ParentNode = document) {
+  scope.querySelectorAll<HTMLInputElement>('input[data-partial]').forEach((i) => { i.indeterminate = true; });
+}
+// Ticking a group box ticks or clears every client in it.
+function toggleGroup(set: Set<string>, groupId: string, on: boolean) {
+  for (const c of clientList()) if (c.group_id === groupId) { if (on) set.add(c.id); else set.delete(c.id); }
+}
 
 /* ---------- date ranges ---------- */
 function rangeInfo() {
@@ -797,11 +836,37 @@ function refreshMetaList() {
   const c = document.getElementById('metaCount');
   if (c) c.textContent = metaCountText();
 }
+// Projects checkbox filter. Boxes are updated in place (not re-rendered) so keyboard focus stays put.
+const pickLabel = () => { const n = state.pick.size; return n ? `${n} ${pl(n, 'client', 'clients')} ticked` : 'All clients'; };
+function syncChecks(scope: ParentNode, attr: string, set: Set<string>) {
+  scope.querySelectorAll<HTMLInputElement>(`input[data-${attr}]`).forEach((i) => { i.checked = set.has(i.getAttribute(`data-${attr}`) as string); });
+  scope.querySelectorAll<HTMLInputElement>(`input[data-${attr}group]`).forEach((g) => {
+    const gid = g.getAttribute(`data-${attr}group`) as string;
+    const ids = clientList().filter((c) => c.group_id === gid).map((c) => c.id);
+    const n = ids.filter((id) => set.has(id)).length;
+    g.checked = ids.length > 0 && n === ids.length;
+    g.indeterminate = n > 0 && n < ids.length;
+    const em = g.parentElement?.querySelector('em');
+    if (em) em.textContent = `${n}/${ids.length}`;
+  });
+}
+function refreshPick() {
+  const lab = document.getElementById('pickLabel');
+  if (lab) lab.textContent = pickLabel();
+  const box = document.getElementById('pickList');
+  if (box) syncChecks(box, 'pick', state.pick);
+  const clr = document.getElementById('pickClear') as HTMLElement | null;
+  if (clr) clr.hidden = !state.pick.size;
+  store.set('tsm.pick', JSON.stringify([...state.pick]));
+  refreshMetaList();
+}
 // Funds are shown only when some account has a balance (Meta's sync never provides one for most).
 function anyFunds() { return state.accounts.some((a: AdAccount) => a.balance != null); }
 function metaList() {
   const q = state.q.trim().toLowerCase();
   let list = clientRows();
+  // Ticked clients: when any box is ticked only those clients are shown; with none ticked, every client is.
+  if (state.pick.size) list = list.filter((r) => state.pick.has(r.c.id));
   if (q) list = list.filter((r) => r.c.name.toLowerCase().includes(q) || (r.c.industry || '').toLowerCase().includes(q) || r.accs.some((a) => a.id.toLowerCase().includes(q) || a.name.toLowerCase().includes(q)));
   const showFunds = anyFunds();
   if (!showFunds && state.filter === 'low') state.filter = 'all'; // the Low funds chip is hidden, so its filter can't stay on
@@ -814,15 +879,15 @@ function metaList() {
     : r.low.length ? `${r.balTxt} <span class="badge care" title="${esc(r.low.map((x: any) => `${x.a.name}: ${inr(x.a.balance, x.a.currency)}`).join(', '))}">${r.low.length === r.accs.length ? 'Low' : `${r.low.length} of ${r.accs.length} low`}</span>`
     : r.balTxt;
   const syncCell = (r: any) => r.failed ? `<span class="badge care">${ph('clock-counter-clockwise')} Couldn't update</span>` : `<span class="muted">${fmtDT(r.latest)}</span>`;
-  const empty = `<div class="empty">No clients match “${esc(state.q)}”.</div>`;
+  const empty = `<div class="empty">${state.q.trim() ? `No clients match “${esc(state.q)}”.` : 'No clients match the ticked boxes and filter.'}</div>`;
   const pending = !list.every((r) => r.ready);
   const loading = pending && state.dataError ? '<p class="empty-note" style="padding:0 0 12px" role="status">Couldn\'t load the latest numbers. Retry above.</p>'
     : pending ? '<p class="note" style="margin:0 0 12px">Loading numbers…</p>' : '';
   return `${loading}<div class="tbl-wrap desk-only"><table class="clients-tbl"><thead><tr><th>Client</th><th class="col-acc">Ad accounts</th><th>Spend</th><th>Results</th><th>Cost per result</th>${showFunds ? '<th>Funds</th>' : ''}<th>Last update</th><th><span class="sr">Open</span></th></tr></thead>
-    <tbody>${list.length ? list.map((r) => `<tr class="row-link" data-open="${esc(r.c.id)}"><td><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(r.c.name))}</span><div><button class="row-main" data-open="${esc(r.c.id)}" aria-label="Open ${esc(r.c.name)} dashboard"><b>${esc(r.c.name)}</b></button><span>${r.c.industry ? esc(r.c.industry) + ' · ' : ''}${r.types.map((t: string) => NOUN[t]?.P || t).join(' · ')}</span></div></div></td>
+    <tbody>${list.length ? list.map((r) => `<tr class="row-link" data-open="${esc(r.c.id)}"><td><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(r.c.name))}</span><div><button class="row-main" data-open="${esc(r.c.id)}" aria-label="Open ${esc(r.c.name)} dashboard"><b>${esc(r.c.name)}</b></button><span>${groupLabel(r.c) ? esc(groupLabel(r.c)) + ' · ' : ''}${r.c.industry ? esc(r.c.industry) + ' · ' : ''}${r.types.map((t: string) => NOUN[t]?.P || t).join(' · ')}</span></div></div></td>
       <td class="col-acc">${r.accs.length}</td><td>${r.spendTxt}</td><td>${resCell(r)}</td><td>${cplCell(r)}</td>${showFunds ? `<td>${fundsCell(r)}</td>` : ''}<td>${syncCell(r)}</td><td class="muted">${ph('caret-right')}</td></tr>`).join('')
       : `<tr><td colspan="${showFunds ? 8 : 7}">${empty}</td></tr>`}</tbody></table></div>
-    <div class="mcards">${list.length ? list.map((r) => `<button class="mcard row-link press" data-open="${esc(r.c.id)}"><span class="mh"><span class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(r.c.name))}</span><span class="cc-text"><b>${esc(r.c.name)}</b><span>${r.c.industry ? esc(r.c.industry) + ' · ' : ''}${r.accs.length} ${pl(r.accs.length, 'account', 'accounts')}</span></span></span>${ph('caret-right')}</span>
+    <div class="mcards">${list.length ? list.map((r) => `<button class="mcard row-link press" data-open="${esc(r.c.id)}"><span class="mh"><span class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(r.c.name))}</span><span class="cc-text"><b>${esc(r.c.name)}</b><span>${groupLabel(r.c) ? esc(groupLabel(r.c)) + ' · ' : ''}${r.c.industry ? esc(r.c.industry) + ' · ' : ''}${r.accs.length} ${pl(r.accs.length, 'account', 'accounts')}</span></span></span>${ph('caret-right')}</span>
       <span class="mgrid"><span><span>Spend</span><b>${r.spendTxt}</b></span><span><span>Results</span><b>${resCell(r)}</b></span><span><span>Cost per result</span><b>${cplCell(r)}</b></span>${showFunds ? `<span><span>Funds</span><b>${r.balTxt == null ? 'Balance not available' : r.balTxt}</b></span>` : ''}</span>
       ${r.low.length || r.failed ? `<span class="mrow">${r.low.length && showFunds ? '<span class="badge care">Low funds</span>' : ''}${r.failed ? '<span class="badge care">Couldn\'t update</span>' : ''}</span>` : ''}</button>`).join('') : empty}</div>`;
 }
@@ -831,6 +896,8 @@ function viewMeta() {
   const R = rangeInfo();
   const accs = state.accounts;
   const list = clientList();
+  // Forget ticked clients that no longer exist (removed, or switched off in the portal).
+  if (list.length && state.pick.size) { const ids = new Set(list.map((c) => c.id)); for (const id of [...state.pick]) if (!ids.has(id)) state.pick.delete(id); }
   return `<div class="view">
   ${demoPill()}
   <div class="head"><div><div class="crumbs"><button class="press" data-go="home">Home</button>${ph('caret-right')}<span>Projects</span>${ph('caret-right')}<span>Meta Ads</span></div>
@@ -839,6 +906,9 @@ function viewMeta() {
   ${state.dataError ? notice(state.dataError) : ''}
   <div class="searchbar"><label class="big-search">${ph('magnifying-glass')}<input data-msearch placeholder="Search client, industry or ad account ID" value="${esc(state.q)}" aria-label="Search Meta clients"></label>
     <div class="chips" role="group" aria-label="Filter">${[['all', 'All'], ...(showFunds ? [['low', 'Low funds']] : []), ['failed', 'Couldn\'t update']].map(([k, l]) => `<button class="press" data-filter="${k}" aria-pressed="${state.filter === k}">${l}</button>`).join('')}</div></div>
+  <div class="pickbar"><button class="btn btn-ghost btn-sm press" data-pickopen aria-expanded="${!!state.pickOpen}" aria-controls="pickPanel">${ph('check-square')} Choose clients: <b id="pickLabel">${pickLabel()}</b>${ph('caret-down', 'caret')}</button>
+    <button class="btn btn-quiet btn-sm press" id="pickClear" data-pickclear ${state.pick.size ? '' : 'hidden'}>Clear ticks</button></div>
+  <section class="card pickpanel" id="pickPanel" ${state.pickOpen ? '' : 'hidden'}><p class="hint" style="margin:0 0 8px">Tick the clients you want to see. Only ticked clients are shown below. Untick them all to see every client again.</p><div id="pickList">${checkList('pick', state.pick)}</div></section>
   <section class="card" id="metaResults">${metaList()}</section><p class="sr" id="metaCount" role="status">${metaCountText()}</p></div>`;
 }
 
@@ -1068,7 +1138,11 @@ function viewAccess() {
   const clients = clientList();
   const accName = (id: string) => { const a = state.accounts.find((x: AdAccount) => x.id === id); return a ? shortName(a) : id; };
   const isAdminPerson = (p: Person) => p.role === 'tsm_admin';
-  const clientName = (p: Person) => (p.client_id ? clientInfo(p.client_id).name : 'TSM');
+  const clientName = (p: Person) => {
+    if (isAdminPerson(p)) return 'TSM';
+    const names = (p.client_ids || []).map((id) => clientInfo(id).name);
+    return names.length > 2 ? `${names[0]}, ${names[1]} +${names.length - 2} more` : names.join(', ') || '—';
+  };
   const accChips = (p: Person) => isAdminPerson(p)
     ? '<span class="badge lime">All accounts</span>'
     : (p.account_ids || []).map((id) => `<span class="badge n">${esc(accName(id))}</span>`).join('') || '<span class="muted">None</span>';
@@ -1081,12 +1155,22 @@ function viewAccess() {
       <td class="l">${isAdminPerson(p) ? 'TSM admin' : 'Client'}</td><td class="l">${esc(clientName(p))}</td><td><div class="access-chips">${accChips(p)}</div></td><td>${actions(p)}</td></tr>`).join('') || '<tr><td colspan="5"><div class="empty">No people yet.</div></td></tr>'}</tbody></table></div>
     <div class="mcards">${people.map((p) => `<div class="mcard"><div class="mh"><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(p.full_name || p.email))}</span><div><b>${esc(p.full_name || '—')}</b><span>${isAdminPerson(p) ? 'TSM admin' : 'Client'} · ${esc(clientName(p))}</span></div></div></div>
       <div class="access-chips" style="justify-content:flex-start">${accChips(p)}</div><div class="mrow">${actions(p)}</div></div>`).join('')}</div></section>`;
-  const clientsTab = `<section class="card"><div class="rows">${clients.map((c) => {
+  const groupsOn = groupsAvailable();
+  const groupsCard = `<section class="card groups-card"><div class="rows">
+    <div class="r" style="flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>Groups</b><p class="hint" style="margin:4px 0 0">A group bundles clients, so one person can be given all of them at once. Put clients in a group below, then tick the group when you invite or edit a person.</p></div></div>
+    ${groupsOn ? `<form class="r groups-form" data-form="newgroup" novalidate style="flex-wrap:wrap"><input name="gname" placeholder="New group name" aria-label="New group name" autocomplete="off" maxlength="80"><button class="btn btn-dark btn-sm press" type="submit">${ph('plus')} Add group</button></form>`
+      : `<div class="r"><p class="notice" role="status">${ph('warning')} <span>Groups are not switched on yet: the database update (migration 0009) has not been applied. Everything else keeps working.</span></p></div>`}
+    ${state.groups.map((g: ClientGroup) => {
+      const n = clients.filter((c) => c.group_id === g.id).length;
+      return `<div class="r" style="flex-wrap:wrap"><div class="client-cell" style="flex:1;min-width:220px"><span class="mono-av" aria-hidden="true">${esc(initials(g.name))}</span><div><b>${esc(g.name)}</b><span>${n} ${pl(n, 'client', 'clients')}</span></div></div><button class="btn btn-quiet btn-sm press" data-delgroup="${esc(g.id)}" aria-label="Delete group ${esc(g.name)}">Delete group</button></div>`;
+    }).join('')}</div></section>`;
+  const clientsTab = `${groupsCard}<section class="card"><div class="rows">${clients.map((c) => {
     const accs = clientAccounts(c.id);
-    const ppl = (people || []).filter((p) => p.client_id === c.id);
+    const ppl = (people || []).filter((p) => p.role !== 'tsm_admin' && (p.client_ids || []).includes(c.id));
+    const pick = groupsOn ? `<label class="grp-pick"><span class="sr">Group for ${esc(c.name)}</span><select data-setgroup="${esc(c.id)}"><option value="">No group</option>${state.groups.map((g: ClientGroup) => `<option value="${esc(g.id)}" ${c.group_id === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>` : '';
     return `<div class="r" style="flex-wrap:wrap">
     <div class="client-cell" style="flex:1;min-width:220px"><span class="mono-av" aria-hidden="true">${esc(initials(c.name))}</span><div><b>${esc(c.name)}</b><span>${accs.length} Meta ad account${accs.length === 1 ? '' : 's'}${accs.length ? ' · ' + accs.map((a) => esc(a.id)).join(', ') : ''}</span></div></div>
-    <span class="badge n">${ppl.length} ${ppl.length === 1 ? 'person' : 'people'}</span><button class="btn btn-ghost btn-sm press" data-modal="invite:${esc(c.id)}">${ph('plus')} Invite</button></div>`;
+    ${pick}<span class="badge n">${ppl.length} ${ppl.length === 1 ? 'person' : 'people'}</span><button class="btn btn-ghost btn-sm press" data-modal="invite:${esc(c.id)}">${ph('plus')} Invite</button></div>`;
   }).join('') || '<p class="empty-note">No clients yet.</p>'}</div></section>`;
   return `<div class="view">
   ${demoPill()}
@@ -1143,44 +1227,58 @@ function viewSettings() {
 
 /* ---------- modals ---------- */
 const personById = (id: string) => (state.people || []).find((p: Person) => p.user_id === id) || null;
-// Access is per client (one client = one Meta ad account), so the modal states which account the client sees.
-function clientScopeNote(clientId: string) {
-  const accs = clientAccounts(clientId);
-  if (!accs.length) return 'This client has no Meta ad account yet, so there is nothing to show them.';
-  return `They see this client's Meta ad account only: ${accs.map((a) => `${a.name} (${a.id})`).join(', ')}.`;
-}
-function clientOptions(selected: string) {
-  return clientList().map((c) => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+// A person can have many clients (one client = one Meta ad account). The modals tick them as checkboxes.
+function clientScopeNote(ids: Set<string>) {
+  const picked = [...ids];
+  if (!picked.length) return 'Tick at least one client. They see only the clients you tick.';
+  const accs = picked.flatMap((id) => clientAccounts(id));
+  const none = picked.filter((id) => !clientAccounts(id).length).map((id) => clientInfo(id).name);
+  const base = `They see ${picked.length} ${pl(picked.length, 'client', 'clients')} (${accs.length} Meta ad ${pl(accs.length, 'account', 'accounts')}) and nothing else.`;
+  return none.length ? `${base} No Meta ad account yet for: ${none.join(', ')}.` : base;
 }
 function modalHTML() {
   if (!state.modal) return '';
   const { kind, arg } = state.modal;
   const close = `<button type="button" class="icon-btn press" data-close aria-label="Close">${ph('x')}</button>`;
   if (kind === 'invite') {
-    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">Invite a person</h2><p class="sub">They get an email with a link to set a password and sign in.</p></div>${close}</div>
+    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">Invite a person</h2><p class="sub">Their login and a password are created for you straight away. You see them once to pass on.</p></div>${close}</div>
     <form class="form" data-form="invite" novalidate>
       <div class="two"><div class="field"><label for="iname">Full name</label><input id="iname" name="name" placeholder="Their name" autocomplete="off" required></div>
       <div class="field"><label for="iemail">Email</label><input id="iemail" name="email" type="email" placeholder="name@company.com" autocomplete="off" required></div></div>
-      <div class="field"><label for="icl">Client</label><select id="icl" data-modalclient>${clientOptions(state.draft.clientId)}</select></div>
-      <p class="hint" id="modalNote">${esc(clientScopeNote(state.draft.clientId))}</p>
+      <div class="field"><span class="lab" id="grantLab">Clients they can see</span><div class="chk-list" id="grantList" role="group" aria-labelledby="grantLab">${checkList('grant', state.draft.ids)}</div></div>
+      <p class="hint" id="modalNote">${esc(clientScopeNote(state.draft.ids))}</p>
       <p class="form-error" id="modalErr" role="alert"></p>
-      <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Send invite</button></div>
+      <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Create login</button></div>
     </form></div>`;
+  }
+  if (kind === 'creds') {
+    const c = state.draft || { email: '', password: '' };
+    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">Login created</h2><p class="sub">Send these to the client now. The password is shown only once and is not saved anywhere.</p></div>${close}</div>
+    <div class="form">
+      <div class="field"><label for="cemail">Login (email)</label><input id="cemail" value="${esc(c.email)}" readonly></div>
+      <div class="field"><label for="cpass">Password</label><input id="cpass" value="${esc(c.password)}" readonly autocomplete="off"></div>
+      <p class="hint">Sign-in address: ${esc(location.origin)}. They can change the password under Settings after signing in.</p>
+      <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Done</button><button type="button" class="btn btn-dark press" data-copycreds>Copy login and password</button></div>
+    </div></div>`;
   }
   if (kind === 'edit') {
     const p = personById(arg);
     if (!p) return `<div class="modal" role="dialog" aria-modal="true"><div class="modal-h"><div><h2 id="mt">Person not found</h2></div>${close}</div><p class="sub">Reload the page and try again.</p></div>`;
     if (p.role === 'tsm_admin') {
       return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${esc(p.full_name || p.email)}</h2><p class="sub">${esc(p.email)}</p></div>${close}</div>
-      <p class="hint">TSM admins see every client and can refresh data. Their access is not changed from this screen.</p>
-      <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Close</button></div></div>`;
+      <p class="hint">TSM admins see every client and can refresh data.${p.user_id === state.me?.id ? ' This is you, so you cannot remove your own admin access.' : ' Returning them to a client removes the admin rights; they then see only the clients you tick for them.'}</p>
+      <p class="form-error" id="modalErr" role="alert"></p>
+      <p class="confirm-note" id="roleNote" hidden>They lose admin rights right away. You can make them an admin again later.</p>
+      <div class="modal-f"><button type="button" class="btn btn-quiet press" data-setrole="client" ${p.user_id === state.me?.id ? 'disabled' : ''}>Return to client</button><button type="button" class="btn btn-ghost press" data-close>Close</button></div></div>`;
     }
     return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">Edit access</h2><p class="sub">${esc(p.email)}</p></div>${close}</div>
     <div class="form">
-      <div class="field"><label for="ecl">Client</label><input id="ecl" value="${esc(clientInfo(p.client_id).name)}" disabled><span class="hint">Access is per client: ${esc(clientScopeNote(p.client_id))} Clients can't be moved between companies. Invite them again instead.</span></div>
+      <div class="field"><span class="lab" id="grantLab">Clients they can see</span><div class="chk-list" id="grantList" role="group" aria-labelledby="grantLab">${checkList('grant', state.draft.ids)}</div></div>
+      <p class="hint" id="modalNote">${esc(clientScopeNote(state.draft.ids))}</p>
       <p class="form-error" id="modalErr" role="alert"></p>
       <p class="confirm-note" id="removeNote" hidden>They lose access right away. You can invite them again later.</p>
-      <div class="modal-f"><button type="button" class="btn btn-quiet btn-remove press" data-remove>Remove access</button><button type="button" class="btn btn-dark press" data-close>Done</button></div>
+      <p class="confirm-note" id="roleNote" hidden>They will see every client and can refresh data, like you. You can return them to a client later.</p>
+      <div class="modal-f"><button type="button" class="btn btn-quiet btn-remove press" data-remove>Remove access</button><button type="button" class="btn btn-quiet press" data-setrole="tsm_admin">Make TSM admin</button><button type="button" class="btn btn-dark press" data-saveaccess id="modalSubmit">Save access</button></div>
     </div></div>`;
   }
   return '';
@@ -1243,6 +1341,7 @@ function render(keepFocus?: string) {
   const v = state.bootError && state.view !== 'settings' ? bootErrorView : (views[state.view] || viewClient);
   root.innerHTML = `<div class="app ${rail() ? 'collapsed' : ''}">${sidebar()}<div class="scrim-side ${state.sideOpen ? 'open' : ''}" data-side="close"></div><div class="main">${topbar()}<main class="panel" id="panel">${v()}</main></div></div>`;
   if (state.view === 'client') bindTrend();
+  paintPartial(root);
   restoreFocus(keepFocus);
 }
 // Error toasts use a warning icon and are announced assertively; success toasts stay polite.
@@ -1276,13 +1375,14 @@ function openModal(kind: string, arg?: string) {
   lastFocus = document.activeElement as HTMLElement;
   state.modal = { kind, arg };
   if (kind === 'invite') {
-    const cid = arg || state.clientId || clientList()[0]?.id || '';
-    state.draft = { clientId: cid };
+    // Opened from a client's row: that client is ticked. Opened from the header: nothing is ticked yet.
+    state.draft = { ids: new Set<string>(arg ? [arg] : []) };
   } else if (kind === 'edit') {
     const p = personById(arg);
-    state.draft = { clientId: p?.client_id || '' };
+    state.draft = { ids: new Set<string>(p?.client_ids || []) };
   }
   scrim.innerHTML = modalHTML();
+  paintPartial(scrim);
   (root as any).inert = true;
   scrim.setAttribute('aria-hidden', 'false');
   requestAnimationFrame(() => {
@@ -1292,11 +1392,14 @@ function openModal(kind: string, arg?: string) {
 }
 function refreshModal() {
   if (!state.modal) return;
+  const list = document.getElementById('grantList');
+  if (list && state.draft?.ids) syncChecks(list, 'grant', state.draft.ids);
   const note = document.getElementById('modalNote');
-  if (note) note.textContent = clientScopeNote(state.draft.clientId);
+  if (note && state.draft?.ids) note.textContent = clientScopeNote(state.draft.ids);
 }
 function closeModal() {
   if (!state.modal) return;
+  if (state.modal.kind === 'creds') scrim.innerHTML = ''; // the password must not linger in the page
   state.modal = null;
   state.draft = null;
   state.removeArmed = false;
@@ -1407,24 +1510,104 @@ async function doRevoke(userId: string, name: string) {
     modalError(errMsg(e));
   }
 }
+async function doSaveAccess() {
+  const p = personById(state.modal?.arg);
+  if (!p) return;
+  const ids = [...state.draft.ids];
+  if (!ids.length) return modalError('Tick at least one client, or use Remove access.');
+  const bare = ids.filter((id) => !clientAccounts(id).length).map((id) => clientInfo(id).name);
+  if (bare.length) return modalError(`No Meta ad account yet for ${bare.join(', ')}. Untick ${bare.length === 1 ? 'it' : 'them'} or add the account first.`);
+  modalError('');
+  modalBusy(true, 'Saving…');
+  try {
+    await setAccess(p.user_id, ids);
+    toast(`Access saved for ${p.full_name || p.email}`);
+    closeModal();
+    await ensurePeople(true);
+  } catch (e) {
+    modalBusy(false, 'Save access');
+    modalError(errMsg(e));
+  }
+}
+async function doSetRole(userId: string, role: 'tsm_admin' | 'client', name: string) {
+  try {
+    await setRole(userId, role);
+    toast(role === 'tsm_admin' ? `${name} is now a TSM admin` : `${name} is now a client`);
+    closeModal();
+    await ensurePeople(true);
+  } catch (e) {
+    modalError(errMsg(e));
+  }
+}
+// Groups and each client's group live in two tables, so they are re-read together after any change.
+async function reloadGroups() {
+  const [groups, clients] = await Promise.all([listGroups(), listClients()]);
+  state.groups = groups;
+  state.clients = clients;
+}
+async function doNewGroup(f: HTMLFormElement) {
+  const name = String((f.querySelector('[name=gname]') as HTMLInputElement)?.value || '').trim();
+  if (!name) { toast('Give the group a name.', 'error'); return; }
+  try {
+    await createGroup(name);
+    await reloadGroups();
+    toast(`Group “${name}” added`);
+    render('[name=gname]');
+  } catch (e) {
+    toast(errMsg(e), 'error');
+  }
+}
+async function doDeleteGroup(groupId: string) {
+  const name = state.groups.find((g: ClientGroup) => g.id === groupId)?.name || 'Group';
+  try {
+    await deleteGroup(groupId);
+    state.pick.clear();
+    await reloadGroups();
+    toast(`Group “${name}” deleted. Its clients are kept.`);
+    render();
+  } catch (e) {
+    toast(errMsg(e), 'error');
+  }
+}
+async function doSetClientGroup(clientId: string, groupId: string | null) {
+  try {
+    await setClientGroup(clientId, groupId);
+    await reloadGroups();
+    toast('Group updated');
+  } catch (e) {
+    toast(errMsg(e), 'error');
+    await reloadGroups().catch(() => {});
+  }
+  render(`[data-setgroup="${clientId}"]`);
+}
 async function submitInvite(f: HTMLFormElement) {
   const fd = new FormData(f);
   const name = String(fd.get('name') || '').trim();
   const email = String(fd.get('email') || '').trim();
-  const clientId = state.draft.clientId;
+  const ids = [...state.draft.ids];
   if (!name) return modalError('Add their full name.');
   if (!/^\S+@\S+\.\S+$/.test(email)) return modalError('Enter a valid email address.');
-  if (!clientId) return modalError('Choose a client.');
-  if (!clientAccounts(clientId).length) return modalError('This client has no Meta ad account yet.');
+  if (!ids.length) return modalError('Tick at least one client.');
+  const bare = ids.filter((id) => !clientAccounts(id).length).map((id) => clientInfo(id).name);
+  if (bare.length) return modalError(`No Meta ad account yet for ${bare.join(', ')}. Untick ${bare.length === 1 ? 'it' : 'them'} or add the account first.`);
   modalError('');
-  modalBusy(true, 'Sending…');
+  modalBusy(true, 'Creating…');
   try {
-    await inviteUser({ email, full_name: name, client_id: clientId });
+    const res = await inviteUser({ email, full_name: name, client_ids: ids });
+    if (res.password) {
+      // Login created. Show the email and password once so the admin can pass them on.
+      state.modal = { kind: 'creds' };
+      state.draft = { email: res.email, password: res.password };
+      scrim.innerHTML = modalHTML();
+      (scrim.querySelector('[data-copycreds]') as HTMLElement | null)?.focus();
+      ensurePeople(true);
+      return;
+    }
     toast(`Invite sent to ${email}`);
     closeModal();
     await ensurePeople(true);
   } catch (e) {
-    modalBusy(false, 'Send invite');
+    modalBusy(false, 'Create login');
     modalError(errMsg(e));
   }
 }
@@ -1445,9 +1628,14 @@ async function doStartSession(me: Me) {
   state.screen = 'boot';
   render();
   try {
-    const [accounts, clients] = await Promise.all([listAccounts(), listClients().catch(() => [])]);
+    const [accounts, clients, groups] = await Promise.all([
+      listAccounts(),
+      listClients().catch(() => []),
+      isAdmin() ? listGroups().catch(() => []) : Promise.resolve([]),
+    ]);
     state.accounts = accounts || [];
     state.clients = clients || [];
+    state.groups = groups || [];
     state.syncRuns = isAdmin() ? await listSyncRuns(50).catch(() => []) : [];
     state.bootError = null;
   } catch (e) {
@@ -1474,6 +1662,7 @@ function endSession(message = '') {
   state.role = 'client';
   state.accounts = [];
   state.clients = [];
+  state.groups = [];
   state.people = null;
   state.syncRuns = [];
   state.view = 'home';
@@ -1590,6 +1779,57 @@ document.addEventListener('click', (e) => {
     }, 4000);
     return;
   }
+  if (d.saveaccess !== undefined) { doSaveAccess(); return; }
+  if (d.copycreds !== undefined) {
+    const c = state.draft;
+    if (!c) return;
+    navigator.clipboard.writeText(`Login: ${c.email}\nPassword: ${c.password}\nSign in: ${location.origin}`)
+      .then(() => toast('Copied. Paste it into your message to the client.'))
+      .catch(() => toast('Could not copy. Select the text and copy it by hand.', 'error'));
+    return;
+  }  if (d.setrole) {
+    // Two clicks: the first asks "are you sure", the second does it (same pattern as Remove access).
+    const p = personById(state.modal?.arg);
+    if (!p) return;
+    const to = d.setrole;
+    if (to === 'client' && p.user_id === state.me?.id) { modalError('You cannot remove your own admin access.'); return; }
+    if (b.dataset.armed) {
+      b.disabled = true;
+      doSetRole(p.user_id, to, p.full_name || p.email).finally(() => { b.disabled = false; });
+      return;
+    }
+    b.dataset.armed = '1';
+    const label = b.textContent;
+    b.textContent = to === 'tsm_admin' ? 'Yes, make admin' : 'Yes, return to client';
+    (document.getElementById('roleNote') as HTMLElement).hidden = false;
+    setTimeout(() => {
+      if (!b.isConnected) return;
+      delete b.dataset.armed;
+      b.textContent = label;
+      (document.getElementById('roleNote') as HTMLElement).hidden = true;
+    }, 4000);
+    return;
+  }
+  if (d.delgroup) {
+    if (b.dataset.armed) {
+      b.disabled = true;
+      doDeleteGroup(d.delgroup).finally(() => { b.disabled = false; });
+      return;
+    }
+    b.dataset.armed = '1';
+    const label = b.textContent;
+    b.textContent = 'Click again to delete';
+    setTimeout(() => { if (!b.isConnected) return; delete b.dataset.armed; b.textContent = label; }, 4000);
+    return;
+  }
+  if (d.pickopen !== undefined) {
+    state.pickOpen = !state.pickOpen;
+    b.setAttribute('aria-expanded', String(state.pickOpen));
+    const panel = document.getElementById('pickPanel');
+    if (panel) panel.hidden = !state.pickOpen;
+    return;
+  }
+  if (d.pickclear !== undefined) { state.pick.clear(); refreshPick(); return; }
   if (d.reset !== undefined) {
     if (!state.me?.email) return;
     sendPasswordReset(state.me.email).then(() => toast('Reset link sent to your email.')).catch((err) => toast(errMsg(err), 'error'));
@@ -1657,6 +1897,7 @@ document.addEventListener('submit', (e) => {
   const form = f.dataset.form;
   if (form === 'login') handleLogin(f);
   else if (form === 'invite') submitInvite(f);
+  else if (form === 'newgroup') doNewGroup(f);
 });
 
 document.addEventListener('change', (e) => {
@@ -1667,9 +1908,33 @@ document.addEventListener('change', (e) => {
     afterNavigate();
     return;
   }
-  if (t.matches('[data-modalclient]')) {
-    state.draft.clientId = (t as HTMLSelectElement).value;
+  if (t.matches('[data-grant]')) {
+    const el = t as HTMLInputElement;
+    if (el.checked) state.draft.ids.add(el.dataset.grant); else state.draft.ids.delete(el.dataset.grant);
     refreshModal();
+    return;
+  }
+  if (t.matches('[data-grantgroup]')) {
+    const el = t as HTMLInputElement;
+    toggleGroup(state.draft.ids, el.dataset.grantgroup as string, el.checked);
+    refreshModal();
+    return;
+  }
+  if (t.matches('[data-pick]')) {
+    const el = t as HTMLInputElement;
+    if (el.checked) state.pick.add(el.dataset.pick); else state.pick.delete(el.dataset.pick);
+    refreshPick();
+    return;
+  }
+  if (t.matches('[data-pickgroup]')) {
+    const el = t as HTMLInputElement;
+    toggleGroup(state.pick, el.dataset.pickgroup as string, el.checked);
+    refreshPick();
+    return;
+  }
+  if (t.matches('[data-setgroup]')) {
+    const el = t as HTMLSelectElement;
+    doSetClientGroup(el.dataset.setgroup as string, el.value || null);
     return;
   }
   if (t.matches('[data-defrange]')) {

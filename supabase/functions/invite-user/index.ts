@@ -1,5 +1,6 @@
 // invite-user: admin-only. Invites a client person by email and links them to one client.
-// Body: { email, full_name, client_id }
+// Body: { email, full_name, client_id, generate_password? }  (generate_password: create the login with a
+// generated password, returned once in the response, instead of emailing an invite link)
 // Writes: auth invite, profiles (upsert, role 'client'), client_users(user_id, client_id).
 // Secrets: PORTAL_URL (redirect target after the invite link is used).
 
@@ -18,7 +19,15 @@ type InviteBody = {
   email?: unknown;
   full_name?: unknown;
   client_id?: unknown;
+  generate_password?: unknown; // true: create the login with a generated password (returned once) instead of emailing an invite link
 };
+
+// 16 characters from an alphabet without look-alikes (no 0/O, 1/l/I). Uses the secure random source.
+function generatePassword(): string {
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}
 
 async function handle(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
@@ -74,10 +83,15 @@ async function handle(req: Request): Promise<Response> {
   if (!client) return json({ ok: false, message: 'Unknown client_id' }, 400);
 
   // 5. Send the invite. Fails if the email already has an account.
-  const { data: invited, error: inviteErr } = await admin.auth.admin.inviteUserByEmail(email, {
-    data: { full_name: fullName },
-    redirectTo: PORTAL_URL || undefined,
-  });
+  // With generate_password the login is created straight away (email already confirmed) and the
+  // password is returned once in this response. It is never stored by the portal; the admin passes it on.
+  const password = body.generate_password === true ? generatePassword() : null;
+  const { data: invited, error: inviteErr } = password
+    ? await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName } })
+    : await admin.auth.admin.inviteUserByEmail(email, {
+        data: { full_name: fullName },
+        redirectTo: PORTAL_URL || undefined,
+      });
   if (inviteErr || !invited?.user) {
     return json({ ok: false, message: inviteErr?.message ?? 'Invite failed' }, 409);
   }
@@ -117,6 +131,7 @@ async function handle(req: Request): Promise<Response> {
     }
   }
 
+  if (password) return json({ ok: true, message: `Login created for ${email}`, user_id: userId, email, password });
   return json({ ok: true, message: `Invite sent to ${email}`, user_id: userId });
 }
 

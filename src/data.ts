@@ -1,4 +1,4 @@
-import type { AdAccount, Client, DailyRow, Me, Person, ResultType, Role, SyncRun } from './types'
+import type { AdAccount, Client, ClientGroup, DailyRow, Me, Person, ResultType, Role, SyncRun } from './types'
 import { supabase, supabaseConfigured } from './supabase'
 import * as demo from './demo'
 
@@ -519,20 +519,86 @@ export function onAuthChange(cb: (me: Me | null) => void): void {
 
 // ---------- reads ----------
 
+// Groups need migration 0009 (client_groups table and clients.group_id). Until it is applied the portal
+// keeps working without groups: reads fall back to the old shape and the Clients tab says what is missing.
+let groupsReady: boolean | null = null
+export function groupsAvailable(): boolean {
+  return isDemo() || groupsReady !== false
+}
+function isMissingGroups(err: { code?: string; message: string } | null): boolean {
+  if (!err) return false
+  return err.code === '42703' || err.code === '42P01' || err.code === 'PGRST204' || err.code === 'PGRST205'
+    || /group_id|client_groups/.test(err.message)
+}
+
 export async function listClients(): Promise<Client[]> {
   if (isDemo()) return demo.listClients()
-  const { data, error } = await db()
+  let res = await db()
     .from('clients')
-    .select('id,name')
+    .select('id,name,group_id')
     .eq('portal_enabled', true)
     .order('name', { ascending: true })
-  if (error) fail('Could not load clients', error)
-  return ((data ?? []) as { id: string; name: string }[]).map((c) => ({
+  if (res.error && isMissingGroups(res.error)) {
+    groupsReady = false
+    res = (await db()
+      .from('clients')
+      .select('id,name')
+      .eq('portal_enabled', true)
+      .order('name', { ascending: true })) as unknown as typeof res
+  } else if (!res.error) {
+    groupsReady = true
+  }
+  if (res.error) fail('Could not load clients', res.error)
+  return ((res.data ?? []) as unknown as { id: string; name: string; group_id?: string | null }[]).map((c) => ({
     id: c.id,
     name: c.name,
     industry: null,
     status: 'active' as const,
+    group_id: c.group_id ?? null,
   }))
+}
+
+// ---------- groups (admin) ----------
+
+export async function listGroups(): Promise<ClientGroup[]> {
+  if (isDemo()) return demo.listGroups()
+  const { data, error } = await db().from('client_groups').select('id,name').order('name', { ascending: true })
+  if (error) {
+    if (isMissingGroups(error)) { groupsReady = false; return [] }
+    fail('Could not load groups', error)
+  }
+  groupsReady = true
+  return (data ?? []) as ClientGroup[]
+}
+
+export async function createGroup(name: string): Promise<ClientGroup> {
+  if (isDemo()) throw demo.readOnlyError('Creating a group')
+  const n = name.trim()
+  if (!n) throw new Error('Give the group a name.')
+  const { data, error } = await db().from('client_groups').insert({ name: n }).select('id,name').single()
+  if (error) {
+    if (error.code === '23505') throw new Error(`A group called "${n}" already exists.`)
+    if (isMissingGroups(error)) throw new Error('Groups are not set up yet: migration 0009 has not been applied.')
+    fail('Could not create the group', error)
+  }
+  return data as ClientGroup
+}
+
+export async function deleteGroup(groupId: string): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Deleting a group')
+  // Clients in the group are kept: clients.group_id is set to null by the foreign key.
+  const { error } = await db().from('client_groups').delete().eq('id', groupId)
+  if (error) fail('Could not delete the group', error)
+}
+
+// Puts a client in a group, or takes it out of every group when groupId is null.
+export async function setClientGroup(clientId: string, groupId: string | null): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError("Changing a client's group")
+  const { error } = await db().from('clients').update({ group_id: groupId }).eq('id', clientId)
+  if (error) {
+    if (isMissingGroups(error)) throw new Error('Groups are not set up yet: migration 0009 has not been applied.')
+    fail('Could not change the group', error)
+  }
 }
 
 // ---------- result kinds ----------
@@ -852,6 +918,7 @@ export async function listPeople(): Promise<Person[]> {
       full_name: p.full_name ?? '',
       role: asRole(p.role),
       client_id: clientIds[0] ?? null,
+      client_ids: clientIds.filter((cid) => idx.byId.has(cid)),
       account_ids: accountIds,
     }
   })
@@ -873,31 +940,58 @@ export async function triggerRefresh(): Promise<{ ok: boolean; message: string; 
   }
 }
 
-// Access is per client: one client = one Meta ad account, so the invite carries only the client.
+// A person can have many clients. The invite function links the first client; the rest are granted
+// afterwards with setAccess, so this works with the deployed invite-user function as it is.
 export async function inviteUser(input: {
   email: string
   full_name: string
-  client_id: string
-}): Promise<void> {
+  client_ids: string[]
+}): Promise<{ email: string; password: string | null }> {
   if (isDemo()) throw demo.readOnlyError('Inviting users')
   const email = input.email.trim()
   if (!email) throw new Error('Email is required.')
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; error?: string }>('invite-user', {
-    body: { email, full_name: input.full_name, client_id: input.client_id },
-  })
+  const ids = [...new Set(input.client_ids)]
+  if (ids.length === 0) throw new Error('Choose at least one client.')
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; error?: string; message?: string; user_id?: string; password?: string }>(
+    'invite-user',
+    { body: { email, full_name: input.full_name, client_id: ids[0], generate_password: true } },
+  )
   if (error) throw new Error(`Invite failed: ${await functionErrorMessage(error)}`)
   if (data && (data.ok === false || data.error)) {
-    throw new Error(`Invite failed: ${data.error ?? 'unknown error'}`)
+    throw new Error(`Invite failed: ${data.error ?? data.message ?? 'unknown error'}`)
   }
+  if (ids.length > 1) {
+    if (!data?.user_id) throw new Error('Invite sent, but the other clients could not be linked. Open Edit and tick them.')
+    try {
+      await setAccess(data.user_id, ids)
+    } catch (e) {
+      throw new Error(`Invite sent, but not every client was linked: ${e instanceof Error ? e.message : 'unknown error'}. Open Edit and tick them.`)
+    }
+  }
+  // password is null when the deployed function is the older one that emails an invite link instead.
+  return { email, password: data?.password ?? null }
 }
 
-// Replaces a user's access with exactly one client (grants are per client). Adds the grant first, then
-// removes any others, so a failed removal leaves extra access rather than cutting access.
-export async function setAccess(userId: string, clientId: string): Promise<void> {
-  if (isDemo()) throw demo.readOnlyError('Changing access')
-  const sb = db()
+// Promotes a person to TSM admin or returns them to client. The database refuses to demote the last
+// admin (migration 0009); the portal also blocks demoting yourself.
+export async function setRole(userId: string, role: Role): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Changing a role')
+  const { data, error } = await db().from('profiles').update({ role }).eq('id', userId).select('id')
+  if (error) {
+    if (/last TSM admin/i.test(error.message)) throw new Error('There must always be at least one TSM admin.')
+    fail('Could not change the role', error)
+  }
+  if (!data || data.length === 0) throw new Error('The role was not changed (no permission, or the person no longer exists).')
+}
 
-  const wanted = new Set<string>([clientId])
+// Sets exactly which clients a person can see. Adds missing grants first, then removes the unticked
+// ones, so a failed removal leaves extra access rather than cutting access. At least one client is
+// required: to remove everything use revokeUser.
+export async function setAccess(userId: string, clientIds: string[]): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Changing access')
+  const wanted = new Set<string>(clientIds)
+  if (wanted.size === 0) throw new Error('Choose at least one client, or remove their access.')
+  const sb = db()
 
   const { data, error } = await sb.from('client_users').select('client_id').eq('user_id', userId)
   if (error) fail('Could not load account access', error)

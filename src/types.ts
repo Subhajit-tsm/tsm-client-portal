@@ -52,7 +52,8 @@ export interface Person {
   email: string
   full_name: string
   role: Role
-  client_id: string | null
+  client_id: string | null // first grant, kept for older callers
+  client_ids: string[] // every client this person is linked to (a person can have many)
   account_ids: string[]
 }
 
@@ -61,4 +62,11 @@ export interface Client {
   name: string
   industry: string | null
   status: 'active' | 'paused'
+  group_id?: string | null // client_groups.id; null or missing when the client is in no group
+}
+
+// A named bundle of clients. Admin-only; granting a person a group grants every client in it.
+export interface ClientGroup {
+  id: string
+  name: string
 }

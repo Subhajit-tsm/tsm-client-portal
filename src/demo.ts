@@ -1,4 +1,4 @@
-import type { AdAccount, Client, DailyRow, Me, Person, SyncRun } from './types'
+import type { AdAccount, Client, ClientGroup, DailyRow, Me, Person, SyncRun } from './types'
 
 // DEMO data for the portal. Every client, account, person and number here is synthetic.
 // Deterministic: no Math.random, so the same inputs always render the same numbers.
@@ -17,11 +17,14 @@ const C1 = 'act_900000004'
 const D1 = 'act_900000005'
 const ALL_ACCOUNT_IDS = [A1, A2, B1, C1, D1]
 
+// One demo group, so the group sections and the person-with-several-clients case can be seen in demo mode.
+const GROUPS: ClientGroup[] = [{ id: 'demo-group-1', name: 'Demo Group 1' }]
+
 const CLIENTS: Client[] = [
-  { id: 'demo-client-a', name: 'Demo Client A', industry: 'Demo · Real estate', status: 'active' },
-  { id: 'demo-client-b', name: 'Demo Client B', industry: 'Demo · Education', status: 'active' },
-  { id: 'demo-client-c', name: 'Demo Client C', industry: 'Demo · Healthcare', status: 'active' },
-  { id: 'demo-client-d', name: 'Demo Client D', industry: 'Demo · Retail', status: 'paused' },
+  { id: 'demo-client-a', name: 'Demo Client A', industry: 'Demo · Real estate', status: 'active', group_id: 'demo-group-1' },
+  { id: 'demo-client-b', name: 'Demo Client B', industry: 'Demo · Education', status: 'active', group_id: 'demo-group-1' },
+  { id: 'demo-client-c', name: 'Demo Client C', industry: 'Demo · Healthcare', status: 'active', group_id: null },
+  { id: 'demo-client-d', name: 'Demo Client D', industry: 'Demo · Retail', status: 'paused', group_id: null },
 ]
 
 const SYNC_OK_AT = '2026-12-03T06:30:00.000Z'
@@ -76,19 +79,19 @@ const CAMPAIGN_WEIGHT = [1.0, 0.7, 1.3, 0.5, 0.9]
 const PEOPLE: Person[] = [
   {
     user_id: ADMIN_ID, email: 'demo.admin@example.com', full_name: 'Demo Admin',
-    role: 'tsm_admin', client_id: null, account_ids: [],
+    role: 'tsm_admin', client_id: null, client_ids: [], account_ids: [],
   },
   {
     user_id: CLIENT_A_ID, email: 'demo.client.a@example.com', full_name: 'Demo Contact A',
-    role: 'client', client_id: 'demo-client-a', account_ids: [A1, A2],
+    role: 'client', client_id: 'demo-client-a', client_ids: ['demo-client-a'], account_ids: [A1, A2],
   },
   {
     user_id: 'demo-client-b', email: 'demo.client.b@example.com', full_name: 'Demo Contact B',
-    role: 'client', client_id: 'demo-client-b', account_ids: [B1],
+    role: 'client', client_id: 'demo-client-b', client_ids: ['demo-client-b'], account_ids: [B1],
   },
   {
     user_id: 'demo-client-c', email: 'demo.client.c@example.com', full_name: 'Demo Contact C',
-    role: 'client', client_id: 'demo-client-c', account_ids: [C1],
+    role: 'client', client_id: 'demo-client-c', client_ids: ['demo-client-c'], account_ids: [C1],
   },
 ]
 
@@ -241,6 +244,11 @@ export function triggerRefresh(): { ok: boolean; message: string; run_id?: strin
 
 export function listPeople(): Person[] {
   if (!isAdminView()) return []
-  return PEOPLE.map((p) => ({ ...p, account_ids: p.account_ids.slice() }))
+  return PEOPLE.map((p) => ({ ...p, client_ids: p.client_ids.slice(), account_ids: p.account_ids.slice() }))
+}
+
+export function listGroups(): ClientGroup[] {
+  if (!isAdminView()) return []
+  return GROUPS.map((g) => ({ ...g }))
 }
 
