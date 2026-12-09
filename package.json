@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "npm run build && wrangler dev",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "build:staging": "tsc --noEmit && vite build --mode staging",
+    "deploy:staging": "npm run build:staging && wrangler deploy --env staging",
+    "preview:upload": "npm run build:staging && wrangler versions upload --env staging"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2"

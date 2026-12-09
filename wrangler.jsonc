@@ -8,5 +8,13 @@
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application"
+  },
+  // Separate test site: https://tsm-client-portal-staging.<account>.workers.dev
+  // Deploy with `npm run deploy:staging`. It never touches the live Worker above.
+  // No vars here on purpose: the front end reads VITE_* values at build time from .env.staging.
+  "env": {
+    "staging": {
+      "name": "tsm-client-portal-staging"
+    }
   }
 }
