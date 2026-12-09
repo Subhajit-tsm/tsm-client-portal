@@ -2,19 +2,25 @@ import { defineConfig } from 'vite';
 
 import { cloudflare } from "@cloudflare/vite-plugin";
 
-export default defineConfig({
-  root: '.',
-  publicDir: 'public',
+export default defineConfig(({ mode }) => {
+  // `vite build --mode staging` targets the staging Worker (wrangler.jsonc, env.staging).
+  // The Cloudflare plugin reads CLOUDFLARE_ENV to pick that environment.
+  if (mode === 'staging') process.env.CLOUDFLARE_ENV = 'staging';
 
-  build: {
-    outDir: 'dist',
-    target: 'es2020',
-    sourcemap: false,
-  },
+  return {
+    root: '.',
+    publicDir: 'public',
 
-  server: {
-    port: 5173,
-  },
+    build: {
+      outDir: 'dist',
+      target: 'es2020',
+      sourcemap: false,
+    },
 
-  plugins: [cloudflare()]
+    server: {
+      port: 5173,
+    },
+
+    plugins: [cloudflare()],
+  };
 });
