@@ -11,7 +11,7 @@
   },
   // Separate test site: https://tsm-client-portal-staging.<account>.workers.dev
   // Deploy with `npm run deploy:staging`. It never touches the live Worker above.
-  // No vars here on purpose: the front end reads VITE_* values at build time from .env.staging.
+  // No vars here on purpose: the front end reads VITE_* values at build time from .env.staging (same live Supabase as production).
   "env": {
     "staging": {
       "name": "tsm-client-portal-staging"
