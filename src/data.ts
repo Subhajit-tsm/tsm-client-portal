@@ -225,6 +225,8 @@ const GROUP_FALLBACK: { name: string; meta: string[] }[] = [
 ]
 const groupMembers = new Map<string, string[]>() // group id -> member portal account ids
 const groupNames = new Map<string, string>()
+let knownGroups = new Map<string, string>() // every group, even with fewer than 2 visible members
+export const listKnownGroups = (): { id: string; name: string }[] => [...knownGroups].map(([id, name]) => ({ id, name }))
 const isGroupAcct = (id: string): boolean => id.startsWith(GROUP_PREFIX)
 function membersOf(accountId: string): string[] {
   const m = groupMembers.get(accountId.slice(GROUP_PREFIX.length))
@@ -705,13 +707,15 @@ export async function listAccounts(): Promise<AdAccount[]> {
   const dbg = await dbGroups()
   const groupOf = new Map<string, string>(dbg.byClient)
   const gnames = new Map<string, string>(dbg.names)
-  if (groupOf.size === 0) {
-    GROUP_FALLBACK.forEach((g, i) => {
-      const gid = `fallback-${i}`
-      gnames.set(gid, g.name)
-      for (const c of idx.clients) if (g.meta.includes((c.meta_ad_account_id || '').trim())) groupOf.set(c.id, gid)
-    })
-  }
+  // Fallback group applies to clients that have no database group, unless a database group has the same name.
+  const dbNames = new Set([...dbg.names.values()].map((n) => n.trim().toLowerCase()))
+  GROUP_FALLBACK.forEach((g, i) => {
+    if (dbNames.has(g.name.trim().toLowerCase())) return
+    const gid = `fallback-${i}`
+    gnames.set(gid, g.name)
+    for (const c of idx.clients) if (!groupOf.has(c.id) && g.meta.includes((c.meta_ad_account_id || '').trim())) groupOf.set(c.id, gid)
+  })
+  knownGroups = gnames
 
   const list = idx.clients
     .map((c): AdAccount => {
@@ -984,17 +988,18 @@ export async function inviteUser(input: {
   email: string
   full_name: string
   client_id: string
-}): Promise<void> {
+}): Promise<{ user_id?: string }> {
   if (isDemo()) throw demo.readOnlyError('Inviting users')
   const email = input.email.trim()
   if (!email) throw new Error('Email is required.')
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; error?: string }>('invite-user', {
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; error?: string; user_id?: string }>('invite-user', {
     body: { email, full_name: input.full_name, client_id: input.client_id },
   })
   if (error) throw new Error(`Invite failed: ${await functionErrorMessage(error)}`)
   if (data && (data.ok === false || data.error)) {
     throw new Error(`Invite failed: ${data.error ?? 'unknown error'}`)
   }
+  return { user_id: data?.user_id }
 }
 
 // Replaces a user's access with exactly one client (grants are per client). Adds the grant first, then
@@ -1043,4 +1048,40 @@ export async function listAdminActions(limit = 100): Promise<AdminAction[] | nul
     .limit(limit)
   if (error) return null
   return (data ?? []) as AdminAction[]
+}
+
+// Admin: put a client in the group called `name` (created if new), or take it out with null.
+export async function setClientGroup(clientId: string, name: string | null): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Changing groups')
+  const sb = db()
+  let gid: string | null = null
+  const label = (name ?? '').trim()
+  if (label) {
+    const { data, error } = await sb.from('client_groups').select('id,name')
+    if (error) fail('Could not load groups (is migration 0009 applied?)', error)
+    const hit = ((data ?? []) as { id: string; name: string }[]).find((g) => g.name.trim().toLowerCase() === label.toLowerCase())
+    if (hit) gid = hit.id
+    else {
+      const ins = await sb.from('client_groups').insert({ name: label }).select('id').single()
+      if (ins.error) fail('Could not create the group', ins.error)
+      gid = (ins.data as { id: string }).id
+    }
+  }
+  const { error: upErr } = await sb.from('clients').update({ group_id: gid }).eq('id', clientId)
+  if (upErr) fail('Could not change the client group', upErr)
+  indexCache = null
+}
+
+// Admin: give a person access to several clients at once (a whole group). Adds only; never removes.
+export async function grantClients(userId: string, clientIds: string[]): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Changing access')
+  const sb = db()
+  const { data, error } = await sb.from('client_users').select('client_id').eq('user_id', userId)
+  if (error) fail('Could not load account access', error)
+  const have = new Set(((data ?? []) as { client_id: string }[]).map((r) => r.client_id))
+  const add = clientIds.filter((c) => !have.has(c)).map((client_id) => ({ user_id: userId, client_id }))
+  if (add.length) {
+    const { error: addErr } = await sb.from('client_users').insert(add)
+    if (addErr) fail('Could not grant account access', addErr)
+  }
 }

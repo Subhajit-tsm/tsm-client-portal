@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
-  listClients, listAccounts, listGroupAccounts, listAdminActions, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser,
+  listClients, listAccounts, listGroupAccounts, listAdminActions, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person } from './types';
@@ -1099,6 +1099,8 @@ function viewAccess() {
     const ppl = (people || []).filter((p) => p.client_id === c.id);
     return `<div class="r" style="flex-wrap:wrap">
     <div class="client-cell" style="flex:1;min-width:220px"><span class="mono-av" aria-hidden="true">${esc(initials(c.name))}</span><div><b>${esc(c.name)}</b><span>${accs.length} Meta ad account${accs.length === 1 ? '' : 's'}${accs.length ? ' · ' + accs.map((a) => esc(a.id)).join(', ') : ''}</span></div></div>
+    ${accs[0] ? `<span class="badge ${accs[0].last_sync_ok === false ? 'bad' : accs[0].last_sync_ok ? 'good' : 'n'}" title="Last sync">${accs[0].last_sync_ok === false ? 'Sync failed' : accs[0].last_sync_ok ? 'Synced' : 'No sync yet'}${accs[0].last_sync_at ? ' · ' + esc(new Date(accs[0].last_sync_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) : ''}</span>` : ''}
+    <label class="acct-select"><span class="sr">Group for ${esc(c.name)}</span><select data-clientgroup="${esc(c.id)}"><option value="">No group</option>${listKnownGroups().map((g) => `<option value="${esc(g.id)}" ${accs[0]?.group_id === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}<option value="__new">New group…</option></select>${ph('caret-down')}</label>
     <span class="badge n">${ppl.length} ${ppl.length === 1 ? 'person' : 'people'}</span><button class="btn btn-ghost btn-sm press" data-modal="invite:${esc(c.id)}">${ph('plus')} Invite</button></div>`;
   }).join('') || '<p class="empty-note">No clients yet.</p>'}</div></section>`;
   return `<div class="view">
@@ -1170,6 +1172,11 @@ function clientScopeNote(clientId: string) {
   if (!accs.length) return 'This client has no Meta ad account yet, so there is nothing to show them.';
   return `They see this client's Meta ad account only: ${accs.map((a) => `${a.name} (${a.id})`).join(', ')}.`;
 }
+// Other accounts in the same group as this client, for the "whole group" invite option.
+function groupMates(cid: string): AdAccount[] {
+  const gid = clientAccounts(cid).find((a) => a.group_id)?.group_id;
+  return gid ? state.accounts.filter((a: AdAccount) => a.group_id === gid && a.client_id !== cid) : [];
+}
 function clientOptions(selected: string) {
   return clientList().map((c) => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
 }
@@ -1183,6 +1190,7 @@ function modalHTML() {
       <div class="two"><div class="field"><label for="iname">Full name</label><input id="iname" name="name" placeholder="Their name" autocomplete="off" required></div>
       <div class="field"><label for="iemail">Email</label><input id="iemail" name="email" type="email" placeholder="name@company.com" autocomplete="off" required></div></div>
       <div class="field"><label for="icl">Client</label><select id="icl" data-modalclient>${clientOptions(state.draft.clientId)}</select></div>
+      ${groupMates(state.draft.clientId).length ? `<label class="check"><input type="checkbox" name="wholegroup"> Also give access to the rest of this group (${groupMates(state.draft.clientId).map((x) => esc(x.name)).join(', ')})</label>` : ''}
       <p class="hint" id="modalNote">${esc(clientScopeNote(state.draft.clientId))}</p>
       <p class="form-error" id="modalErr" role="alert"></p>
       <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Send invite</button></div>
@@ -1440,7 +1448,8 @@ async function submitInvite(f: HTMLFormElement) {
   modalError('');
   modalBusy(true, 'Sending…');
   try {
-    await inviteUser({ email, full_name: name, client_id: clientId });
+    const res = await inviteUser({ email, full_name: name, client_id: clientId });
+    if (fd.get('wholegroup') && res?.user_id) await grantClients(res.user_id, groupMates(clientId).map((x) => x.client_id));
     toast(`Invite sent to ${email}`);
     closeModal();
     await ensurePeople(true);
@@ -1685,6 +1694,22 @@ document.addEventListener('submit', (e) => {
 
 document.addEventListener('change', (e) => {
   const t = e.target as HTMLElement;
+  if (t.matches('[data-clientgroup]')) {
+    const sel = t as HTMLSelectElement;
+    const cid = sel.dataset.clientgroup || '';
+    let name: string | null = null;
+    if (sel.value === '__new') { name = (window.prompt('Name for the new group') || '').trim(); if (!name) { render(); return; } }
+    else if (sel.value) name = listKnownGroups().find((g) => g.id === sel.value)?.name ?? null;
+    setClientGroup(cid, name)
+      .then(async () => {
+        state.accounts = await listAccounts();
+        state.groupAccts = listGroupAccounts(state.accounts);
+        toast(name ? `Moved to ${name}` : 'Removed from its group');
+        render();
+      })
+      .catch((e) => { toast(errMsg(e)); render(); });
+    return;
+  }
   if (t.matches('[data-acctsel]')) {
     setAccount((t as HTMLSelectElement).value);
     render('[data-acctsel]');
