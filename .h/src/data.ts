@@ -1,0 +1,1087 @@
+import type { AdAccount, Client, DailyRow, Me, Person, ResultType, Role, SyncRun } from './types'
+import { supabase, supabaseConfigured } from './supabase'
+import * as demo from './demo'
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+const ACCOUNT_ID = /^act_\d+$/
+
+// Live schema (project cxxjvmazwbuiyluchqte). One client = one Meta ad account.
+// Metrics are period-total snapshots per sync run, not daily rows.
+const SNAPSHOT_PRESET = 'last_28d'
+const MIN_WINDOW_DAYS = 14 // requests shorter than this (e.g. the 7-day run-rate) never get snapshot totals
+const MIN_OVERLAP = 0.8 // share of the snapshot window a request must cover to receive it
+const CLIENT_INDEX_TTL_MS = 60_000
+const DAY_MS = 864e5
+
+// Raw row shapes as PostgREST returns them (no generated DB types yet).
+interface ProfileRow {
+  id: string
+  email: string | null
+  full_name: string | null
+  role: string
+}
+
+interface ClientRow {
+  id: string
+  name: string
+  meta_ad_account_id: string | null
+  currency: string | null
+}
+
+interface ClientIndex {
+  clients: ClientRow[]
+  byId: Map<string, ClientRow>
+  accountToClient: Map<string, string>
+}
+
+interface SnapshotRow {
+  client_id: string
+  sync_run_id: string | null
+  date_preset: string | null
+  date_start?: string | null
+  date_stop?: string | null
+  synced_at: string | null
+  currency: string | null
+  available_funds: number | string | null
+  funds_status: string | null
+  ctr_pct: number | string | null
+  cost_per_click: number | string | null
+  click_to_lead_rate_pct: number | string | null
+}
+
+interface RunRow {
+  id: string
+  client_id: string | null
+  synced_at: string | null
+  date_start: string | null
+  date_stop: string | null
+  date_preset: string | null
+  status: string | null
+  flags: string[] | null
+  notes: string | null
+}
+
+interface CampaignRow {
+  campaign_id: string
+  campaign_name: string | null
+  spend: number | string | null
+  leads: number | string | null
+  clicks: number | string | null
+  impressions: number | string | null
+}
+
+export interface SnapshotInfo {
+  preset: string
+  date_start: string | null
+  date_stop: string | null
+  synced_at: string | null
+  ctr_pct: number | null
+  cost_per_click: number | null
+  click_to_lead_rate_pct: number | null
+  available_funds: number | null
+  funds_status: string | null
+}
+
+// ---------- helpers ----------
+
+export function isDemo(): boolean {
+  if (!supabaseConfigured) return true
+  try {
+    return new URLSearchParams(window.location.search).get('demo') === '1'
+  } catch {
+    return false
+  }
+}
+
+function db() {
+  if (!supabase) {
+    throw new Error('Supabase is not configured (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are missing).')
+  }
+  return supabase
+}
+
+function fail(context: string, err: { message: string }): never {
+  throw new Error(`${context}: ${err.message}`)
+}
+
+function num(v: unknown): number {
+  const n = typeof v === 'number' ? v : Number(v ?? 0)
+  return Number.isFinite(n) ? n : 0
+}
+
+function optNum(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+
+function optStr(v: unknown): string | null {
+  return typeof v === 'string' && v !== '' ? v : null
+}
+
+function asRole(v: unknown): Role {
+  if (v === 'tsm_admin' || v === 'client') return v
+  throw new Error(`Unknown role "${String(v)}" on profile. Expected tsm_admin or client.`)
+}
+
+function asStatus(v: unknown): 'active' | 'paused' {
+  return v === 'paused' ? 'paused' : 'active'
+}
+
+function checkRange(from: string, to: string): void {
+  if (!ISO_DATE.test(from) || !ISO_DATE.test(to)) {
+    throw new Error(`Dates must be YYYY-MM-DD (got "${from}" to "${to}").`)
+  }
+  if (from > to) throw new Error(`Start date ${from} is after end date ${to}.`)
+}
+
+// Reads the readable message from a supabase-js functions error. For HTTP errors the
+// function's JSON body ({ error } or { message }) is more useful than the generic text.
+async function functionErrorMessage(error: unknown): Promise<string> {
+  const ctx = (error as { context?: unknown } | null)?.context
+  if (typeof Response !== 'undefined' && ctx instanceof Response) {
+    try {
+      const body = (await ctx.clone().json()) as { error?: unknown; message?: unknown }
+      if (typeof body.error === 'string') return body.error
+      if (typeof body.message === 'string') return body.message
+    } catch {
+      // Body was not JSON; fall through to the generic message.
+    }
+  }
+  return error instanceof Error ? error.message : 'Request failed'
+}
+
+// Meta account id shown in the portal. Clients without one fall back to the client id.
+function accountIdFor(c: ClientRow): string {
+  return (c.meta_ad_account_id || '').trim() || c.id
+}
+
+// Whole-day index of a YYYY-MM-DD string, for counting days between dates.
+function dayIndex(iso: string): number {
+  const [y, m, d] = iso.split('-').map(Number)
+  return Math.round(Date.UTC(y, m - 1, d) / DAY_MS)
+}
+
+// A run's outcome for the UI. 'partial' still counts as a usable sync.
+function runOk(status: string | null | undefined): boolean | null {
+  if (!status) return null
+  const s = status.toLowerCase()
+  if (s === 'ok' || s === 'success' || s === 'complete' || s === 'partial') return true
+  if (s === 'running') return null
+  return false
+}
+
+function runStatus(status: string | null | undefined): SyncRun['status'] {
+  const s = (status ?? '').toLowerCase()
+  if (s === 'ok' || s === 'success' || s === 'complete') return 'ok'
+  if (s === 'failed' || s === 'error') return 'failed'
+  return 'running'
+}
+
+// Snapshot window of a sync run: the run's own dates, falling back to the account row's dates.
+// The agent may leave the dates empty; then derive them from the preset, ending the day before sync
+// (Meta's last_Nd presets exclude today). Sync date is taken in IST, the accounts' timezone.
+const PRESET_DAYS: Record<string, number> = { last_7d: 7, last_14d: 14, last_28d: 28, last_30d: 30, last_90d: 90 }
+function windowOf(run: RunRow | null, row: SnapshotRow): { start: string | null; stop: string | null } {
+  const start = optStr(run?.date_start) ?? optStr(row.date_start) ?? null
+  const stop = optStr(run?.date_stop) ?? optStr(row.date_stop) ?? null
+  if (start && stop) return { start, stop }
+  const preset = optStr((row as { date_preset?: string | null }).date_preset) ?? ''
+  const synced = optStr((row as { synced_at?: string | null }).synced_at) ?? optStr((run as { synced_at?: string | null } | null)?.synced_at)
+  const days = PRESET_DAYS[preset]
+  if (!days || !synced) return { start, stop }
+  const ist = new Date(new Date(synced).getTime() + 330 * 60_000)
+  const end = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() - 1))
+  const begin = new Date(end.getTime() - (days - 1) * 86_400_000)
+  const iso = (d: Date) => d.toISOString().slice(0, 10)
+  return { start: iso(begin), stop: iso(end) }
+}
+
+// True when [from, to] is a period the snapshot can stand in for: long enough, and covering
+// most of the snapshot window. The previous period and the 7-day run-rate window both fail this.
+function requestMatchesSnapshot(from: string, to: string, start: string | null, stop: string | null): boolean {
+  const reqDays = dayIndex(to) - dayIndex(from) + 1
+  if (reqDays < MIN_WINDOW_DAYS) return false
+  if (!start || !stop) return false
+  const spanDays = dayIndex(stop) - dayIndex(start) + 1
+  const overlapStart = Math.max(dayIndex(from), dayIndex(start))
+  const overlapEnd = Math.min(dayIndex(to), dayIndex(stop))
+  const overlapDays = overlapEnd - overlapStart + 1
+  if (spanDays <= 0 || overlapDays <= 0) return false
+  // Both directions: the snapshot covers most of the request (so Lifetime or long custom ranges never get
+  // 28-day totals), and the request covers most of the snapshot window.
+  return overlapDays / reqDays >= MIN_OVERLAP && overlapDays / spanDays >= MIN_OVERLAP
+}
+
+// ---------- client groups (display only) ----------
+// A group ties several ad accounts to one client company. "All accounts" sums the members' rows on
+// screen only; nothing is copied or stored. Groups come from the live tables client_groups and
+// clients.group_id (migration 0009). If the tables are absent or empty, GROUP_FALLBACK below applies.
+const GROUP_PREFIX = 'group:'
+// shortcut: hard-coded by Meta account id so the test site shows a combined view before any group rows
+// exist; remove once admins create groups in the database.
+const GROUP_FALLBACK: { name: string; meta: string[] }[] = [
+  { name: 'Overbooked Academy + ThinkSurf Media', meta: ['1677730166706809', '276529237823791'] },
+]
+const groupMembers = new Map<string, string[]>() // group id -> member portal account ids
+const groupNames = new Map<string, string>()
+let knownGroups = new Map<string, string>() // every group, even with fewer than 2 visible members
+export const listKnownGroups = (): { id: string; name: string }[] => [...knownGroups].map(([id, name]) => ({ id, name }))
+const isGroupAcct = (id: string): boolean => id.startsWith(GROUP_PREFIX)
+function membersOf(accountId: string): string[] {
+  const m = groupMembers.get(accountId.slice(GROUP_PREFIX.length))
+  if (!m) throw new Error(`Unknown group "${accountId}".`)
+  return m
+}
+
+// client id -> group id, from the database; empty when the tables are missing or have no groups.
+async function dbGroups(): Promise<{ byClient: Map<string, string>; names: Map<string, string> }> {
+  const byClient = new Map<string, string>()
+  const names = new Map<string, string>()
+  try {
+    const [g, c] = await Promise.all([
+      db().from('client_groups').select('id,name'),
+      db().from('clients').select('id,group_id').not('group_id', 'is', null),
+    ])
+    if (g.error || c.error) return { byClient, names }
+    for (const r of (g.data ?? []) as { id: string; name: string }[]) names.set(r.id, r.name)
+    for (const r of (c.data ?? []) as { id: string; group_id: string }[]) if (names.has(r.group_id)) byClient.set(r.id, r.group_id)
+  } catch {
+    // Table absent: fall back below.
+  }
+  return { byClient, names }
+}
+
+// ---------- client index (cached) ----------
+
+let indexCache: { at: number; idx: ClientIndex } | null = null
+
+async function clientIndex(force = false): Promise<ClientIndex> {
+  if (!force && indexCache && Date.now() - indexCache.at < CLIENT_INDEX_TTL_MS) return indexCache.idx
+  const { data, error } = await db()
+    .from('clients')
+    .select('id,name,meta_ad_account_id,currency')
+    .eq('portal_enabled', true) // allow-list: only accounts TSM switched on
+    .order('name', { ascending: true })
+  if (error) fail('Could not load clients', error)
+  const clients = (data ?? []) as ClientRow[]
+  const byId = new Map(clients.map((c) => [c.id, c]))
+  const accountToClient = new Map<string, string>()
+  for (const c of clients) accountToClient.set(accountIdFor(c), c.id)
+  const idx: ClientIndex = { clients, byId, accountToClient }
+  indexCache = { at: Date.now(), idx }
+  return idx
+}
+
+// Maps a portal account id (Meta act_ id, or the client id as fallback) to its client id.
+async function resolveClientId(accountId: string): Promise<string> {
+  const find = (idx: ClientIndex) => idx.accountToClient.get(accountId) ?? (idx.byId.has(accountId) ? accountId : undefined)
+  let cid = find(await clientIndex())
+  if (!cid) cid = find(await clientIndex(true))
+  if (!cid) throw new Error(`Unknown ad account "${accountId}".`)
+  return cid
+}
+
+// Daily rows carry both client_id and meta_ad_account_id (migration 0007; a foreign key keeps the pair
+// consistent with clients). Every daily read filters on BOTH, so a row can only ever show under the
+// client whose Meta ad account it came from. A client with no account id can have no daily rows.
+const NO_ACCOUNT = '__none__'
+async function accountOf(cid: string): Promise<string> {
+  const acct = ((await clientIndex()).byId.get(cid)?.meta_ad_account_id || '').trim()
+  return acct || NO_ACCOUNT
+}
+
+// The latest snapshot row for a client (last_28d preferred) plus its sync run.
+async function fetchSnapshot(clientId: string): Promise<{ row: SnapshotRow; run: RunRow | null } | null> {
+  const sb = db()
+  const { data, error } = await sb.from('v_latest_account').select('*').eq('client_id', clientId).limit(20)
+  if (error) fail('Could not load the account snapshot', error)
+  const rows = (data ?? []) as SnapshotRow[]
+  const row = rows.find((r) => r.date_preset === SNAPSHOT_PRESET) ?? rows[0]
+  if (!row) return null
+  let run: RunRow | null = null
+  if (row.sync_run_id) {
+    const { data: runData, error: runErr } = await sb
+      .from('sync_runs')
+      .select('id,client_id,synced_at,date_start,date_stop,date_preset,status,flags,notes')
+      .eq('id', row.sync_run_id)
+      .maybeSingle()
+    if (runErr) fail('Could not load the sync run', runErr)
+    run = (runData ?? null) as RunRow | null
+  }
+  return { row, run }
+}
+
+// ---------- daily campaign rows (public.meta_daily_insights) ----------
+// One row per campaign per day, written by the agent backfill. A client with no rows there
+// keeps the snapshot behaviour above. The per-client check is cached so it costs one head
+// query per client per window; a false result is re-checked after DAILY_RECHECK_MS so a
+// finished backfill shows up without a page reload.
+const DAILY_PAGE = 1000
+const DAILY_RECHECK_MS = 5 * 60_000
+const dailyFlag = new Map<string, { at: number; has: boolean }>()
+const dailyFlagInflight = new Map<string, Promise<boolean>>()
+
+async function clientHasDaily(cid: string): Promise<boolean> {
+  const hit = dailyFlag.get(cid)
+  if (hit && (hit.has || Date.now() - hit.at < DAILY_RECHECK_MS)) return hit.has
+  const running = dailyFlagInflight.get(cid)
+  if (running) return running
+  const p = (async () => {
+    const acct = await accountOf(cid)
+    const { count, error } = await db()
+      .from('meta_daily_insights')
+      .select('client_id', { count: 'exact', head: true })
+      .eq('client_id', cid)
+      .eq('meta_ad_account_id', acct)
+    if (error) throw new Error(`Could not check daily data: ${error.message}`)
+    const has = (count ?? 0) > 0
+    dailyFlag.set(cid, { at: Date.now(), has })
+    return has
+  })().finally(() => dailyFlagInflight.delete(cid))
+  dailyFlagInflight.set(cid, p)
+  return p
+}
+
+// 'has' / 'none' from the table. 'error' means the check failed, so the caller must not treat the
+// account as snapshot-only: it keeps its previous state and shows an error.
+export type DailyState = 'has' | 'none' | 'error'
+export async function hasDailyData(accountId: string): Promise<DailyState> {
+  if (isDemo()) return 'none'
+  if (isGroupAcct(accountId)) {
+    const all = await Promise.all(membersOf(accountId).map(hasDailyData))
+    return all.includes('error') ? 'error' : all.includes('has') ? 'has' : 'none'
+  }
+  try {
+    return (await clientHasDaily(await resolveClientId(accountId))) ? 'has' : 'none'
+  } catch (err) {
+    console.warn('Daily data check failed:', err)
+    return 'error'
+  }
+}
+
+// First and last date with daily rows for the account. Both null when there are none.
+export async function getDataBounds(accountId: string): Promise<{ first: string | null; last: string | null }> {
+  if (isDemo()) return { first: null, last: null }
+  if (isGroupAcct(accountId)) {
+    const b = await Promise.all(membersOf(accountId).map(getDataBounds))
+    const firsts = b.map((x) => x.first).filter((x): x is string => !!x).sort()
+    const lasts = b.map((x) => x.last).filter((x): x is string => !!x).sort()
+    return { first: firsts[0] ?? null, last: lasts[lasts.length - 1] ?? null }
+  }
+  const cid = await resolveClientId(accountId)
+  const acct = await accountOf(cid)
+  const edge = (ascending: boolean) =>
+    db().from('meta_daily_insights').select('date').eq('client_id', cid).eq('meta_ad_account_id', acct)
+      .order('date', { ascending }).limit(1).maybeSingle()
+  const [lo, hi] = await Promise.all([edge(true), edge(false)])
+  if (lo.error) fail('Could not read the first data date', lo.error)
+  if (hi.error) fail('Could not read the last data date', hi.error)
+  return {
+    first: optStr((lo.data as { date?: unknown } | null)?.date),
+    last: optStr((hi.data as { date?: unknown } | null)?.date),
+  }
+}
+
+// Every daily row of the client in [from, to], paged 1000 at a time. Ordered by (date, campaign_id),
+// which is the table's primary key, so pages never overlap or skip rows.
+async function fetchDailyRows(cid: string, from: string, to: string): Promise<DailyRow[]> {
+  const out: DailyRow[] = []
+  const acct = await accountOf(cid)
+  // Advance by the rows actually returned, not the requested page size: if the API caps a page below
+  // DAILY_PAGE, a fixed step would skip rows. Stops on the first empty page.
+  for (let offset = 0; ; ) {
+    const { data, error } = await db()
+      .from('meta_daily_insights')
+      .select('date,campaign_id,campaign_name,campaign_status,spend,leads,clicks,impressions,result_action')
+      .eq('client_id', cid)
+      .eq('meta_ad_account_id', acct)
+      .gte('date', from)
+      .lte('date', to)
+      .order('date', { ascending: true })
+      .order('campaign_id', { ascending: true })
+      .range(offset, offset + DAILY_PAGE - 1)
+    if (error) fail('Could not load daily campaign data', error)
+    const rows = (data ?? []) as (CampaignRow & { date: string; leads: number | string | null; result_action?: string | null; campaign_status?: string | null })[]
+    if (rows.length === 0) break
+    offset += rows.length
+    for (const r of rows) {
+      out.push({
+        date: String(r.date),
+        campaign_id: String(r.campaign_id),
+        campaign_name: r.campaign_name ?? '',
+        spend: num(r.spend),
+        results: num(r.leads),
+        result_action: r.result_action ?? null,
+        clicks: num(r.clicks),
+        impressions: num(r.impressions),
+        campaign_status: r.campaign_status ?? null,
+      })
+    }
+  }
+  return out
+}
+
+// Current Meta status of every campaign the agent has checked (table campaign_status, prompt v17).
+// Empty until the agent has run with v17; the portal then falls back to the status stored on daily rows.
+export async function getCampaignStatuses(accountId: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  if (isDemo()) return out
+  if (isGroupAcct(accountId)) {
+    for (const m of await Promise.all(membersOf(accountId).map(getCampaignStatuses))) m.forEach((v, k) => out.set(k, v))
+    return out
+  }
+  const cid = await resolveClientId(accountId)
+  const acct = await accountOf(cid)
+  for (let offset = 0; ; ) {
+    const { data, error } = await db()
+      .from('campaign_status')
+      .select('campaign_id,status')
+      .eq('client_id', cid)
+      .eq('meta_ad_account_id', acct)
+      .order('campaign_id', { ascending: true })
+      .range(offset, offset + DAILY_PAGE - 1)
+    if (error) throw new Error(`Could not load campaign status: ${error.message}`)
+    const rows = (data ?? []) as { campaign_id: string; status: string | null }[]
+    if (rows.length === 0) break
+    offset += rows.length
+    for (const r of rows) out.set(String(r.campaign_id), (r.status || 'UNKNOWN').toUpperCase())
+  }
+  return out
+}
+
+// Campaigns that had a daily row in the 7 days up to `lastDay`, with the status Meta reported when that
+// row was last written. A campaign missing here has had no spend this week, so its stored status is old.
+export async function getRecentCampaignStatus(accountId: string, lastDay: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  if (isDemo() || !lastDay) return out
+  if (isGroupAcct(accountId)) {
+    for (const m of await Promise.all(membersOf(accountId).map((id) => getRecentCampaignStatus(id, lastDay)))) m.forEach((v, k) => out.set(k, v))
+    return out
+  }
+  const cid = await resolveClientId(accountId)
+  const acct = await accountOf(cid)
+  const d = new Date(lastDay + 'T00:00:00Z')
+  d.setUTCDate(d.getUTCDate() - 6)
+  const from = d.toISOString().slice(0, 10)
+  const seen = new Map<string, string>() // campaign id -> synced_at of the row whose status we kept
+  for (let offset = 0; ; ) {
+    const { data, error } = await db()
+      .from('meta_daily_insights')
+      .select('campaign_id,campaign_status,synced_at')
+      .eq('client_id', cid)
+      .eq('meta_ad_account_id', acct)
+      .gte('date', from)
+      .lte('date', lastDay)
+      .order('date', { ascending: true })
+      .order('campaign_id', { ascending: true })
+      .range(offset, offset + DAILY_PAGE - 1)
+    if (error) fail('Could not load campaign status', error)
+    const rows = (data ?? []) as { campaign_id: string; campaign_status: string | null; synced_at: string }[]
+    if (rows.length === 0) break
+    offset += rows.length
+    for (const r of rows) {
+      const id = String(r.campaign_id)
+      if (!seen.has(id) || r.synced_at >= (seen.get(id) as string)) {
+        seen.set(id, r.synced_at)
+        out.set(id, (r.campaign_status || 'UNKNOWN').toUpperCase())
+      }
+    }
+  }
+  return out
+}
+
+// ---------- auth ----------
+
+// Thrown when the user signed in but has no profile row, so the portal has no access for them.
+export class NoProfileError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'NoProfileError'
+  }
+}
+
+export async function getMe(): Promise<Me | null> {
+  if (isDemo()) return demo.getDemoMe()
+  const sb = db()
+
+  const { data: sessionData, error: sessionErr } = await sb.auth.getSession()
+  if (sessionErr) fail('Could not read your session', sessionErr)
+  const user = sessionData.session?.user
+  if (!user) return null
+
+  const { data, error } = await sb
+    .from('profiles')
+    .select('id,email,full_name,role')
+    .eq('id', user.id)
+    .maybeSingle()
+  if (error) fail('Could not load your profile', error)
+  if (!data) {
+    throw new NoProfileError(`No portal access for ${user.email ?? 'this account'}. Ask TSM to send you an invite.`)
+  }
+
+  const row = data as ProfileRow
+  return {
+    id: row.id,
+    email: row.email ?? user.email ?? '',
+    full_name: row.full_name ?? '',
+    role: asRole(row.role),
+  }
+}
+
+export async function signInWithPassword(email: string, password: string): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Sign-in')
+  const { error } = await db().auth.signInWithPassword({ email: email.trim(), password })
+  if (error) fail('Sign-in failed', error)
+}
+
+export async function signInWithGoogle(): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Google sign-in')
+  const { error } = await db().auth.signInWithOAuth({
+    provider: 'google',
+    options: { redirectTo: window.location.origin },
+  })
+  if (error) fail('Google sign-in failed', error)
+}
+
+export async function signOut(): Promise<void> {
+  if (isDemo()) return
+  const { error } = await db().auth.signOut()
+  if (error) fail('Sign-out failed', error)
+}
+
+export async function sendPasswordReset(email: string): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Password reset')
+  const { error } = await db().auth.resetPasswordForEmail(email.trim(), {
+    redirectTo: window.location.origin,
+  })
+  if (error) fail('Could not send the reset email', error)
+}
+
+export function onAuthChange(cb: (me: Me | null) => void): void {
+  if (isDemo()) {
+    cb(demo.getDemoMe())
+    return
+  }
+  db().auth.onAuthStateChange(() => {
+    // Defer: calling Supabase from inside the auth callback can deadlock.
+    setTimeout(() => {
+      getMe().then(cb, (err: unknown) => {
+        console.error(err)
+        cb(null)
+      })
+    }, 0)
+  })
+}
+
+// ---------- reads ----------
+
+export async function listClients(): Promise<Client[]> {
+  if (isDemo()) return demo.listClients()
+  const { data, error } = await db()
+    .from('clients')
+    .select('id,name')
+    .eq('portal_enabled', true)
+    .order('name', { ascending: true })
+  if (error) fail('Could not load clients', error)
+  return ((data ?? []) as { id: string; name: string }[]).map((c) => ({
+    id: c.id,
+    name: c.name,
+    industry: null,
+    status: 'active' as const,
+  }))
+}
+
+// ---------- result kinds ----------
+// The 'leads' column holds Meta "Results", counted from whatever action the campaign optimised for,
+// recorded per row in result_action. Only some kinds are outcomes (leads, sales, conversations...).
+// Reach, profile visits, link clicks and video views are not outcomes: they are shown on their own
+// and never added into the headline total.
+export type ResultKey = 'lead' | 'registration' | 'purchase' | 'custom' | 'conversation' | 'call' | 'profile_visit' | 'reach' | 'link_click' | 'video_view' | 'result'
+export interface ResultKind {
+  key: ResultKey
+  label: string // singular, e.g. 'Registration'
+  plural: string // lower case, e.g. 'registrations'
+  isOutcome: boolean
+  nonAdditive: boolean // reach: adding days over-counts the same people
+}
+const RESULT_KINDS: Record<ResultKey, ResultKind> = {
+  lead: { key: 'lead', label: 'Lead', plural: 'leads', isOutcome: true, nonAdditive: false },
+  registration: { key: 'registration', label: 'Registration', plural: 'registrations', isOutcome: true, nonAdditive: false },
+  purchase: { key: 'purchase', label: 'Purchase', plural: 'purchases', isOutcome: true, nonAdditive: false },
+  custom: { key: 'custom', label: 'Custom conversion', plural: 'custom conversions', isOutcome: true, nonAdditive: false },
+  conversation: { key: 'conversation', label: 'Conversation', plural: 'conversations', isOutcome: true, nonAdditive: false },
+  call: { key: 'call', label: 'Call', plural: 'calls', isOutcome: true, nonAdditive: false },
+  profile_visit: { key: 'profile_visit', label: 'Profile visit', plural: 'profile visits', isOutcome: false, nonAdditive: false },
+  reach: { key: 'reach', label: 'Reach', plural: 'people reached', isOutcome: false, nonAdditive: true },
+  link_click: { key: 'link_click', label: 'Link click', plural: 'link clicks', isOutcome: false, nonAdditive: false },
+  video_view: { key: 'video_view', label: 'Video view', plural: 'video views', isOutcome: false, nonAdditive: false },
+  result: { key: 'result', label: 'Result', plural: 'results', isOutcome: false, nonAdditive: false },
+}
+
+// Maps a Meta result_action to its kind. Null, 'mixed' and anything unknown fall to the generic 'result'.
+export function resultKind(action: string | null | undefined): ResultKind {
+  const a = String(action ?? '').trim().toLowerCase()
+  if (a === 'reach') return RESULT_KINDS.reach
+  if (a === 'total_profile_visits') return RESULT_KINDS.profile_visit
+  if (a === 'link_click') return RESULT_KINDS.link_click
+  if (a.startsWith('video_view')) return RESULT_KINDS.video_view
+  if (a.includes('messaging')) return RESULT_KINDS.conversation
+  if (a.includes('call')) return RESULT_KINDS.call
+  if (a.startsWith('offsite_conversion.custom.')) return RESULT_KINDS.custom
+  if (a.includes('registration')) return RESULT_KINDS.registration
+  if (a.includes('purchase')) return RESULT_KINDS.purchase
+  if (a.includes('lead')) return RESULT_KINDS.lead
+  return RESULT_KINDS.result
+}
+
+// ---------- result type per account ----------
+// The 'leads' column holds Meta "Results", so its label follows the result_action the rows were synced
+// with. Per account: the most recent row that carries a result_action decides the type (no lookback cap,
+// so an account whose data stopped keeps its real type). No classified row at all -> neutral 'results'.
+function resultTypeOf(action: string): ResultType {
+  const a = action.toLowerCase()
+  if (a.includes('lead') || a.includes('registration')) return 'leads'
+  if (a.includes('messaging')) return 'messages'
+  if (a.includes('call')) return 'calls'
+  return 'results'
+}
+
+// Label = the result type of the account's most recent 28 days with classified rows (no fixed
+// lookback, so an account whose data stopped keeps its real type). If those days mix outcome types
+// (e.g. leads and conversations), the label stays the neutral 'results' rather than naming one of them.
+const RESULT_TYPE_WINDOW_DAYS = 28
+async function clientResultType(cid: string): Promise<ResultType> {
+  const sb = db()
+  const acct = await accountOf(cid)
+  const { data: last, error: lastErr } = await sb
+    .from('meta_daily_insights')
+    .select('date')
+    .eq('client_id', cid)
+    .eq('meta_ad_account_id', acct)
+    .not('result_action', 'is', null)
+    .order('date', { ascending: false })
+    .limit(1)
+  if (lastErr) fail('Could not read result types', lastErr)
+  const lastDate = ((last ?? []) as { date: string }[])[0]?.date
+  if (!lastDate) return 'results'
+  const from = new Date(Date.parse(`${lastDate}T00:00:00Z`) - (RESULT_TYPE_WINDOW_DAYS - 1) * 86_400_000)
+    .toISOString().slice(0, 10)
+  const { data, error } = await sb
+    .from('meta_daily_insights')
+    .select('result_action')
+    .eq('client_id', cid)
+    .eq('meta_ad_account_id', acct)
+    .not('result_action', 'is', null)
+    .gte('date', from)
+    .lte('date', lastDate)
+    .limit(DAILY_PAGE)
+  if (error) fail('Could not read result types', error)
+  const kinds = new Set(
+    ((data ?? []) as { result_action: string }[]).map((r) => resultTypeOf(r.result_action)).filter((k) => k !== 'results'),
+  )
+  return kinds.size === 1 ? [...kinds][0] : 'results'
+}
+
+export async function listAccounts(): Promise<AdAccount[]> {
+  if (isDemo()) return demo.listAccounts()
+  const sb = db()
+  const idx = await clientIndex(true)
+
+  const typeByClient = new Map<string, ResultType>(
+    await Promise.all(idx.clients.map(async (c) => [c.id, await clientResultType(c.id)] as const)),
+  )
+
+  const { data, error } = await sb.from('v_latest_account').select('*').limit(5000)
+  if (error) fail('Could not load ad accounts', error)
+  const snapByClient = new Map<string, SnapshotRow>()
+  for (const r of (data ?? []) as SnapshotRow[]) {
+    const cur = snapByClient.get(r.client_id)
+    if (!cur || (r.date_preset === SNAPSHOT_PRESET && cur.date_preset !== SNAPSHOT_PRESET)) {
+      snapByClient.set(r.client_id, r)
+    }
+  }
+
+  const latestRun = await latestRunByClient()
+
+  const dbg = await dbGroups()
+  const groupOf = new Map<string, string>(dbg.byClient)
+  const gnames = new Map<string, string>(dbg.names)
+  // Fallback group applies to clients that have no database group, unless a database group has the same name.
+  const dbNames = new Set([...dbg.names.values()].map((n) => n.trim().toLowerCase()))
+  GROUP_FALLBACK.forEach((g, i) => {
+    if (dbNames.has(g.name.trim().toLowerCase())) return
+    const gid = `fallback-${i}`
+    gnames.set(gid, g.name)
+    for (const c of idx.clients) if (!groupOf.has(c.id) && g.meta.includes((c.meta_ad_account_id || '').trim())) groupOf.set(c.id, gid)
+  })
+  knownGroups = gnames
+
+  const list = idx.clients
+    .map((c): AdAccount => {
+      const snap = snapByClient.get(c.id)
+      const run = latestRun.get(c.id)
+      return {
+        id: accountIdFor(c),
+        name: c.name,
+        client_id: c.id,
+        client_name: c.name,
+        industry: null,
+        result_type: typeByClient.get(c.id) ?? 'results',
+        currency: snap?.currency || c.currency || 'INR',
+        status: 'active',
+        balance: optNum(snap?.available_funds),
+        last_sync_at: snap?.synced_at ?? null,
+        last_sync_ok: runOk(run?.status),
+        group_id: groupOf.get(c.id) ?? null,
+      }
+    })
+    .sort((a, b) => a.name.localeCompare(b.name))
+
+  groupMembers.clear()
+  groupNames.clear()
+  for (const a of list) {
+    if (!a.group_id) continue
+    groupMembers.set(a.group_id, [...(groupMembers.get(a.group_id) ?? []), a.id])
+    groupNames.set(a.group_id, gnames.get(a.group_id) ?? 'Group')
+  }
+  return list
+}
+
+// One "All accounts" pseudo-account per group that has 2+ visible members. Display only.
+export function listGroupAccounts(accounts: AdAccount[]): AdAccount[] {
+  const out: AdAccount[] = []
+  for (const [gid, ids] of groupMembers) {
+    const members = ids.map((id) => accounts.find((a) => a.id === id)).filter((a): a is AdAccount => !!a)
+    if (members.length < 2) continue
+    const kinds = new Set(members.map((m) => m.result_type))
+    const syncs = members.map((m) => m.last_sync_at).filter((x): x is string => !!x).sort()
+    out.push({
+      id: GROUP_PREFIX + gid,
+      name: 'All accounts',
+      client_id: members[0].client_id,
+      client_name: groupNames.get(gid) ?? 'Group',
+      industry: null,
+      result_type: kinds.size === 1 ? members[0].result_type : 'results',
+      currency: members.every((m) => m.currency === members[0].currency) ? members[0].currency : 'INR',
+      status: 'active',
+      balance: null,
+      last_sync_at: syncs[0] ?? null,
+      last_sync_ok: members.every((m) => m.last_sync_ok === true) ? true : members.some((m) => m.last_sync_ok === false) ? false : null,
+      group_id: gid,
+      is_group: true,
+    })
+  }
+  return out
+}
+
+// Latest sync run per client, from the newest runs first.
+// Paged 1000 at a time like fetchDailyRows, so an old last run is never cut off by the server row cap.
+const RUN_PAGE = 1000
+async function latestRunByClient(): Promise<Map<string, RunRow>> {
+  const out = new Map<string, RunRow>()
+  for (let offset = 0; ; ) {
+    const { data, error } = await db()
+      .from('sync_runs')
+      .select('id,client_id,synced_at,date_start,date_stop,date_preset,status,flags,notes')
+      .order('synced_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(offset, offset + RUN_PAGE - 1)
+    if (error) fail('Could not load sync runs', error)
+    const rows = (data ?? []) as RunRow[]
+    if (rows.length === 0) break
+    offset += rows.length
+    for (const r of rows) {
+      // A sync still in progress says nothing about health yet: use the last FINISHED run.
+      if ((r.status ?? '').toLowerCase() === 'running') continue
+      if (r.client_id && !out.has(r.client_id)) out.set(r.client_id, r)
+    }
+  }
+  return out
+}
+
+// Period totals for the account's latest snapshot. Null when nothing has synced yet.
+export async function getSnapshotInfo(accountId: string): Promise<SnapshotInfo | null> {
+  if (isDemo() || isGroupAcct(accountId)) return null
+  const cid = await resolveClientId(accountId)
+  const snap = await fetchSnapshot(cid)
+  if (!snap) return null
+  const { row, run } = snap
+  const w = windowOf(run, row)
+  return {
+    preset: row.date_preset ?? SNAPSHOT_PRESET,
+    date_start: w.start,
+    date_stop: w.stop,
+    synced_at: row.synced_at ?? run?.synced_at ?? null,
+    ctr_pct: optNum(row.ctr_pct),
+    cost_per_click: optNum(row.cost_per_click),
+    click_to_lead_rate_pct: optNum(row.click_to_lead_rate_pct),
+    available_funds: optNum(row.available_funds),
+    funds_status: optStr(row.funds_status),
+  }
+}
+
+export async function getDaily(accountId: string, from: string, to: string): Promise<DailyRow[]> {
+  checkRange(from, to)
+  if (!isDemo() && isGroupAcct(accountId)) {
+    return (await Promise.all(membersOf(accountId).map((id) => getDaily(id, from, to)))).flat()
+  }
+  if (isDemo()) {
+    if (!ACCOUNT_ID.test(accountId)) throw new Error(`Invalid ad account id "${accountId}".`)
+    return demo.getDaily(accountId, from, to)
+  }
+
+  // Accounts with daily campaign rows: every range is a real sum over those rows.
+  const cid = await resolveClientId(accountId)
+  const daily = await hasDailyData(accountId)
+  // A failed check must not silently fall back to the snapshot: surface it so the UI keeps the chosen range.
+  if (daily === 'error') throw new Error('Could not check which data this account has. Try again.')
+  if (daily === 'has') return fetchDailyRows(cid, from, to)
+
+  // Otherwise the live data is a single period-total snapshot, not daily rows. The snapshot is returned
+  // only for a request that covers its window; any other range (previous period, 7-day run-rate) gets
+  // no rows, so the UI shows no change instead of a made-up comparison.
+  const snap = await fetchSnapshot(cid)
+  if (!snap) return []
+  const w = windowOf(snap.run, snap.row)
+  if (!requestMatchesSnapshot(from, to, w.start, w.stop)) return []
+  if (!w.stop) return []
+
+  const preset = snap.row.date_preset ?? SNAPSHOT_PRESET
+  const runId = snap.row.sync_run_id
+  if (!runId) return []
+  const { data, error } = await db()
+    .from('v_latest_campaigns')
+    .select('campaign_id,campaign_name,spend,leads,clicks,impressions')
+    .eq('client_id', cid)
+    .eq('date_preset', preset)
+    .eq('sync_run_id', runId)
+    .order('campaign_id', { ascending: true })
+    .limit(1000)
+  if (error) fail('Could not load campaign data', error)
+
+  return ((data ?? []) as CampaignRow[]).map((r) => ({
+    date: w.stop as string,
+    campaign_id: String(r.campaign_id),
+    campaign_name: r.campaign_name ?? '',
+    spend: num(r.spend),
+    results: num(r.leads),
+    result_action: null, // the snapshot view does not carry the action
+    clicks: num(r.clicks),
+    impressions: num(r.impressions),
+  }))
+}
+
+export async function listSyncRuns(limit = 20): Promise<SyncRun[]> {
+  const n = Math.min(Math.max(1, Math.floor(limit)), 200)
+  if (isDemo()) return demo.listSyncRuns(n)
+  const sb = db()
+  const idx = await clientIndex()
+
+  const { data, error } = await sb
+    .from('sync_runs')
+    .select('id,client_id,synced_at,status,flags,notes')
+    .order('synced_at', { ascending: false })
+    .limit(n)
+  if (error) fail('Could not load the sync log', error)
+
+  const scheduled: SyncRun[] = ((data ?? []) as RunRow[])
+    .filter((r) => !r.client_id || idx.byId.has(r.client_id)) // hide runs for switched-off accounts
+    .map((r) => {
+    const clientName = r.client_id ? idx.byId.get(r.client_id)?.name : undefined
+    const flags = (r.flags ?? []).filter(Boolean)
+    const isPartial = (r.status ?? '').toLowerCase() === 'partial'
+    const detail = isPartial ? `Partial: ${flags.join(', ') || 'no flags recorded'}` : optStr(r.notes)
+    return {
+      id: r.id,
+      trigger: 'scheduled',
+      requested_by_email: null,
+      started_at: r.synced_at ?? new Date(0).toISOString(),
+      finished_at: null,
+      status: isPartial ? 'ok' : runStatus(r.status),
+      note: [clientName, detail].filter(Boolean).join(' · ') || null,
+    }
+  })
+
+  // Manual refreshes are logged by the trigger-sync function in portal_refresh_log.
+  // A read failure there must not hide the scheduled runs, so it is logged and skipped.
+  let manual: SyncRun[] = []
+  const { data: logData, error: logErr } = await sb.from('portal_refresh_log').select('*').limit(n)
+  if (logErr) {
+    console.warn('Could not load manual refresh log:', logErr.message)
+  } else {
+    manual = ((logData ?? []) as Record<string, unknown>[])
+      .map((r): SyncRun | null => {
+        const started = optStr(r.requested_at) ?? optStr(r.started_at) ?? optStr(r.created_at)
+        if (!started) return null
+        return {
+          id: String(r.id ?? `refresh-${started}`),
+          trigger: 'manual',
+          requested_by_email: optStr(r.requested_by_email) ?? optStr(r.email),
+          started_at: started,
+          finished_at: optStr(r.finished_at),
+          status: runStatus(optStr(r.status)),
+          note: optStr(r.note) ?? optStr(r.message),
+        }
+      })
+      .filter((r): r is SyncRun => r !== null)
+  }
+
+  return [...scheduled, ...manual]
+    .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))
+    .slice(0, n)
+}
+
+export async function listPeople(): Promise<Person[]> {
+  if (isDemo()) return demo.listPeople()
+  const sb = db()
+  const idx = await clientIndex(true)
+  const [profilesRes, accessRes] = await Promise.all([
+    sb.from('profiles').select('id,email,full_name,role').order('full_name', { ascending: true }),
+    sb.from('client_users').select('user_id,client_id'),
+  ])
+  if (profilesRes.error) fail('Could not load people', profilesRes.error)
+  if (accessRes.error) fail('Could not load account access', accessRes.error)
+
+  const clientsByUser = new Map<string, string[]>()
+  for (const a of (accessRes.data ?? []) as { user_id: string; client_id: string }[]) {
+    const list = clientsByUser.get(a.user_id) ?? []
+    list.push(a.client_id)
+    clientsByUser.set(a.user_id, list)
+  }
+
+  return ((profilesRes.data ?? []) as ProfileRow[]).map((p) => {
+    const clientIds = clientsByUser.get(p.id) ?? []
+    const accountIds = clientIds
+      .map((cid) => idx.byId.get(cid))
+      .filter((c): c is ClientRow => c !== undefined)
+      .map(accountIdFor)
+    return {
+      user_id: p.id,
+      email: p.email ?? '',
+      full_name: p.full_name ?? '',
+      role: asRole(p.role),
+      client_id: clientIds[0] ?? null,
+      account_ids: accountIds,
+    }
+  })
+}
+
+// ---------- admin writes ----------
+
+export async function triggerRefresh(): Promise<{ ok: boolean; message: string; run_id?: string }> {
+  if (isDemo()) return demo.triggerRefresh()
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string; run_id?: string }>(
+    'trigger-sync',
+    { body: {} },
+  )
+  if (error) return { ok: false, message: await functionErrorMessage(error) }
+  return {
+    ok: data?.ok ?? true,
+    message: data?.message ?? 'Refresh requested.',
+    run_id: data?.run_id,
+  }
+}
+
+// Access is per client: one client = one Meta ad account, so the invite carries only the client.
+export async function inviteUser(input: {
+  email: string
+  full_name: string
+  client_id: string
+}): Promise<{ user_id?: string }> {
+  if (isDemo()) throw demo.readOnlyError('Inviting users')
+  const email = input.email.trim()
+  if (!email) throw new Error('Email is required.')
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; error?: string; user_id?: string }>('invite-user', {
+    body: { email, full_name: input.full_name, client_id: input.client_id },
+  })
+  if (error) throw new Error(`Invite failed: ${await functionErrorMessage(error)}`)
+  if (data && (data.ok === false || data.error)) {
+    throw new Error(`Invite failed: ${data.error ?? 'unknown error'}`)
+  }
+  return { user_id: data?.user_id }
+}
+
+// Replaces a user's access with exactly one client (grants are per client). Adds the grant first, then
+// removes any others, so a failed removal leaves extra access rather than cutting access.
+export async function setAccess(userId: string, clientId: string): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Changing access')
+  const sb = db()
+
+  const wanted = new Set<string>([clientId])
+
+  const { data, error } = await sb.from('client_users').select('client_id').eq('user_id', userId)
+  if (error) fail('Could not load account access', error)
+  const have = new Set(((data ?? []) as { client_id: string }[]).map((r) => r.client_id))
+
+  const toAdd = [...wanted].filter((cid) => !have.has(cid))
+  if (toAdd.length > 0) {
+    const { error: addErr } = await sb
+      .from('client_users')
+      .insert(toAdd.map((client_id) => ({ user_id: userId, client_id })))
+    if (addErr) fail('Could not grant account access', addErr)
+  }
+
+  const toRemove = [...have].filter((cid) => !wanted.has(cid))
+  if (toRemove.length > 0) {
+    const { error: delErr } = await sb.from('client_users').delete().eq('user_id', userId).in('client_id', toRemove)
+    if (delErr) fail('Could not remove old account access', delErr)
+  }
+}
+
+// Removes every access grant for a user, so they can no longer see any client data.
+export async function revokeUser(userId: string): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Revoking access')
+  const { error } = await db().from('client_users').delete().eq('user_id', userId)
+  if (error) fail('Could not revoke access', error)
+}
+
+// Admin activity log (table admin_actions, migration 0010). Returns null when the table is not there yet
+// or unreadable, so the portal keeps working before the migration is applied.
+export interface AdminAction { id: string; created_at: string; actor_email: string | null; action: string; target_email: string | null }
+export async function listAdminActions(limit = 100): Promise<AdminAction[] | null> {
+  if (isDemo()) return []
+  const { data, error } = await db()
+    .from('admin_actions')
+    .select('id,created_at,actor_email,action,target_email')
+    .order('created_at', { ascending: false })
+    .limit(limit)
+  if (error) return null
+  return (data ?? []) as AdminAction[]
+}
+
+// Admin: put a client in the group called `name` (created if new), or take it out with null.
+export async function setClientGroup(clientId: string, name: string | null): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Changing groups')
+  const sb = db()
+  let gid: string | null = null
+  const label = (name ?? '').trim()
+  if (label) {
+    const { data, error } = await sb.from('client_groups').select('id,name')
+    if (error) fail('Could not load groups (is migration 0009 applied?)', error)
+    const hit = ((data ?? []) as { id: string; name: string }[]).find((g) => g.name.trim().toLowerCase() === label.toLowerCase())
+    if (hit) gid = hit.id
+    else {
+      const ins = await sb.from('client_groups').insert({ name: label }).select('id').single()
+      if (ins.error) fail('Could not create the group', ins.error)
+      gid = (ins.data as { id: string }).id
+    }
+  }
+  const { error: upErr } = await sb.from('clients').update({ group_id: gid }).eq('id', clientId)
+  if (upErr) fail('Could not change the client group', upErr)
+  indexCache = null
+}
+
+// Admin: give a person access to several clients at once (a whole group). Adds only; never removes.
+export async function grantClients(userId: string, clientIds: string[]): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Changing access')
+  const sb = db()
+  const { data, error } = await sb.from('client_users').select('client_id').eq('user_id', userId)
+  if (error) fail('Could not load account access', error)
+  const have = new Set(((data ?? []) as { client_id: string }[]).map((r) => r.client_id))
+  const add = clientIds.filter((c) => !have.has(c)).map((client_id) => ({ user_id: userId, client_id }))
+  if (add.length) {
+    const { error: addErr } = await sb.from('client_users').insert(add)
+    if (addErr) fail('Could not grant account access', addErr)
+  }
+}

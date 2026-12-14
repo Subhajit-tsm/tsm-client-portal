@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
-  listClients, listAccounts, listGroupAccounts, listAdminActions, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser,
+  listClients, deleteUser, listAccounts, listGroupAccounts, listAdminActions, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person } from './types';
@@ -1081,7 +1081,7 @@ function viewAccess() {
   const clients = clientList();
   const accName = (id: string) => { const a = state.accounts.find((x: AdAccount) => x.id === id); return a ? shortName(a) : id; };
   const isAdminPerson = (p: Person) => p.role === 'tsm_admin';
-  const clientName = (p: Person) => (p.client_id ? clientInfo(p.client_id).name : 'TSM');
+  const clientName = (p: Person) => (p.client_id ? clientInfo(p.client_id).name : p.role === 'tsm_admin' ? 'TSM' : 'Not linked to a client');
   const accChips = (p: Person) => isAdminPerson(p)
     ? '<span class="badge lime">All accounts</span>'
     : (p.account_ids || []).map((id) => `<span class="badge n">${esc(accName(id))}</span>`).join('') || '<span class="muted">None</span>';
@@ -1209,7 +1209,7 @@ function modalHTML() {
       <div class="field"><label for="ecl">Client</label><input id="ecl" value="${esc(clientInfo(p.client_id).name)}" disabled><span class="hint">Access is per client: ${esc(clientScopeNote(p.client_id))} Clients can't be moved between companies. Invite them again instead.</span></div>
       <p class="form-error" id="modalErr" role="alert"></p>
       <p class="confirm-note" id="removeNote" hidden>They lose access right away. You can invite them again later.</p>
-      <div class="modal-f"><button type="button" class="btn btn-quiet btn-remove press" data-remove>Remove access</button><button type="button" class="btn btn-dark press" data-close>Done</button></div>
+      <div class="modal-f"><button type="button" class="btn btn-quiet btn-remove press" data-remove>Remove access</button><button type="button" class="btn btn-quiet btn-remove press" data-deleteperson title="Deletes the login, profile and access for good">Delete person</button><button type="button" class="btn btn-dark press" data-close>Done</button></div>
     </div></div>`;
   }
   return '';
@@ -1436,6 +1436,16 @@ async function doRevoke(userId: string, name: string) {
     modalError(errMsg(e));
   }
 }
+async function doDelete(userId: string, name: string) {
+  try {
+    await deleteUser(userId);
+    toast(`${name} deleted`);
+    closeModal();
+    await ensurePeople(true);
+  } catch (e) {
+    modalError(errMsg(e));
+  }
+}
 async function submitInvite(f: HTMLFormElement) {
   const fd = new FormData(f);
   const name = String(fd.get('name') || '').trim();
@@ -1475,7 +1485,10 @@ async function doStartSession(me: Me) {
   state.screen = 'boot';
   render();
   try {
-    const [accounts, clients] = await Promise.all([listAccounts(), listClients().catch(() => [])]);
+    let [accounts, clients] = await Promise.all([listAccounts(), listClients().catch(() => [])]);
+    // An admin always sees clients. Clients but no accounts means the account read came back empty: retry once, then say so.
+    if (isAdmin() && clients.length && !accounts.length) accounts = await listAccounts();
+    if (isAdmin() && clients.length && !accounts.length) throw new Error(`Found ${clients.length} clients but no ad accounts. Reload the page; if this repeats, tell TSM.`);
     state.accounts = accounts || [];
     state.groupAccts = listGroupAccounts(state.accounts);
     state.clients = clients || [];
@@ -1601,6 +1614,27 @@ document.addEventListener('click', (e) => {
     const [kind, arg] = d.modal.split(':');
     if (kind === 'edit') ensurePeople();
     openModal(kind, arg);
+    return;
+  }
+  if (d.deleteperson !== undefined) {
+    const p = personById(state.modal?.arg);
+    if (!p) return;
+    if (b.dataset.armed) {
+      b.disabled = true;
+      doDelete(p.user_id, p.full_name || p.email).finally(() => { b.disabled = false; });
+      return;
+    }
+    b.dataset.armed = '1';
+    b.textContent = `Yes, delete ${(p.full_name || 'them').split(' ')[0]} for good`;
+    const note = document.getElementById('removeNote') as HTMLElement;
+    note.textContent = 'This deletes their login, profile and access from the database. It cannot be undone.';
+    note.hidden = false;
+    setTimeout(() => {
+      if (!b.isConnected) return;
+      delete b.dataset.armed;
+      b.textContent = 'Delete person';
+      note.hidden = true;
+    }, 5000);
     return;
   }
   if (d.remove !== undefined) {
