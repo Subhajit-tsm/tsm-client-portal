@@ -996,9 +996,16 @@ export async function inviteUser(input: {
   const { data, error } = await db().functions.invoke<{ ok?: boolean; error?: string; user_id?: string }>('invite-user', {
     body: { email, full_name: input.full_name, client_id: input.client_id, role: input.role ?? 'client' },
   })
-  if (error) throw new Error(`Invite failed: ${await functionErrorMessage(error)}`)
+  const OLD_FN = "Admin invites need the updated invite-user function, which isn't live yet. Invite as a client for now."
+  if (error) {
+    const msg = await functionErrorMessage(error)
+    if (input.role === 'tsm_admin' && /client_id must be a UUID/i.test(msg)) throw new Error(OLD_FN)
+    throw new Error(`Invite failed: ${msg}`)
+  }
   if (data && (data.ok === false || data.error)) {
-    throw new Error(`Invite failed: ${data.error ?? 'unknown error'}`)
+    const msg = (data.error ?? (data as { message?: string }).message ?? 'unknown error')
+    if (input.role === 'tsm_admin' && /client_id must be a UUID/i.test(msg)) throw new Error(OLD_FN)
+    throw new Error(`Invite failed: ${msg}`)
   }
   return { user_id: data?.user_id }
 }
@@ -1094,6 +1101,10 @@ export async function setRole(userId: string, role: 'tsm_admin' | 'client', clie
   const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string }>('set-role', {
     body: { user_id: userId, role, client_id: clientId },
   })
-  if (error) throw new Error(`Role change failed: ${await functionErrorMessage(error)}`)
+  if (error) {
+    const status = (error as { context?: { status?: number } }).context?.status
+    if (status === 404 || /not found/i.test(error.message)) throw new Error("Changing roles needs the set-role function, which isn't live yet.")
+    throw new Error(`Role change failed: ${await functionErrorMessage(error)}`)
+  }
   if (data && data.ok === false) throw new Error(`Role change failed: ${data.message ?? 'unknown error'}`)
 }
