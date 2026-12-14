@@ -23,6 +23,8 @@ export interface AdAccount {
   balance: number | null
   last_sync_at: string | null
   last_sync_ok: boolean | null
+  group_id?: string | null // set when the account belongs to a client group
+  is_group?: boolean // the combined "All accounts" view of a group (display only, never stored)
 }
 
 export interface DailyRow {
@@ -61,4 +63,10 @@ export interface Client {
   name: string
   industry: string | null
   status: 'active' | 'paused'
+}
+
+export interface Group {
+  id: string
+  name: string
+  account_ids: string[] // member portal account ids
 }

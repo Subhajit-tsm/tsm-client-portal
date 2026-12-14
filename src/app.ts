@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
-  listClients, listAccounts, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser,
+  listClients, listAccounts, listGroupAccounts, listAdminActions, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person } from './types';
@@ -124,6 +124,7 @@ const state: any = {
   me: null as Me | null,
   role: 'client' as 'admin' | 'client',
   accounts: [] as AdAccount[],
+  groupAccts: [] as AdAccount[], // combined "All accounts" views, one per client group (display only)
   clients: [] as Client[],
   people: null as Person[] | null,
   syncRuns: [] as SyncRun[],
@@ -149,6 +150,7 @@ const state: any = {
   refreshing: false,
   cooldownUntil: 0,
   accessTab: 'people',
+  actions: undefined as any, // undefined = not loaded, null = log table missing, array = rows
   modal: null as { kind: string; arg?: string } | null,
   draft: null as any,
   removeArmed: false,
@@ -179,8 +181,18 @@ const rail = () => !isPhone() && (state.collapsed || mqTablet.matches);
 
 /* ---------- accounts & clients ---------- */
 const clientAccounts = (cid: string) => state.accounts.filter((a: AdAccount) => a.client_id === cid);
+const allAccts = (): AdAccount[] => [...state.accounts, ...state.groupAccts];
+// Accounts the dropdown offers for a client: its group's combined view first, then every member account.
+// A client outside any group just sees its own accounts.
+const dropdownAccounts = (cid: string): AdAccount[] => {
+  const own = clientAccounts(cid);
+  const gid = own.find((a) => a.group_id)?.group_id;
+  if (!gid) return own;
+  const combined = state.groupAccts.filter((g: AdAccount) => g.group_id === gid);
+  return [...combined, ...state.accounts.filter((a: AdAccount) => a.group_id === gid)];
+};
 const currentAccount = (): AdAccount | null =>
-  state.accounts.find((a: AdAccount) => a.id === state.accountId) || clientAccounts(state.clientId || '')[0] || state.accounts[0] || null;
+  allAccts().find((a: AdAccount) => a.id === state.accountId) || clientAccounts(state.clientId || '')[0] || state.accounts[0] || null;
 const clientInfo = (id: string | null): Client => {
   const c = state.clients.find((x: Client) => x.id === id);
   if (c) return c;
@@ -194,7 +206,7 @@ const clientList = (): Client[] => {
   return [...seen.values()];
 };
 const setAccount = (id: string) => {
-  const a = state.accounts.find((x: AdAccount) => x.id === id);
+  const a = allAccts().find((x: AdAccount) => x.id === id);
   state.accountId = id;
   if (a) state.clientId = a.client_id;
 };
@@ -281,7 +293,7 @@ const BOUNDS_TTL_MS = 2 * 60 * 1000;
 // Returns false when any account's daily check failed. A failed account keeps its previous flag.
 async function loadDailyFlags(force = false): Promise<boolean> {
   if (isDemo() || !state.accounts.length) return true;
-  const results = await Promise.all(state.accounts.map(async (a: AdAccount) => {
+  const results = await Promise.all(allAccts().map(async (a: AdAccount) => {
     const s = await hasDailyData(a.id);
     if (s === 'error') return false;
     state.daily[a.id] = s === 'has';
@@ -289,7 +301,7 @@ async function loadDailyFlags(force = false): Promise<boolean> {
   }));
   const allOk = results.every(Boolean);
   const now = Date.now();
-  await Promise.all(state.accounts
+  await Promise.all(allAccts()
     .filter((a: AdAccount) => state.daily[a.id] && (force || !state.boundsAt[a.id] || now - state.boundsAt[a.id] > BOUNDS_TTL_MS))
     .map(async (a: AdAccount) => {
       try {
@@ -870,15 +882,16 @@ function viewClient() {
   const d = dataFor(a.id);
   const n = nounFor(headlineOf(d.cur || []).kinds);
   const cur = a.currency || 'INR';
-  const multi = clientAccounts(a.client_id).length > 1;
+  const opts = dropdownAccounts(a.client_id);
+  const multi = opts.length > 1;
   const admin = isAdmin();
   const head = (statusHTML: string, iconKey: string) => `<div class="head"><div>
     ${admin ? `<div class="crumbs"><button class="press" data-go="meta">Projects</button>${ph('caret-right')}<button class="press" data-go="meta">Meta Ads</button>${ph('caret-right')}<span>${esc(c.name)}</span></div>` : ''}
-    <h1>${admin ? esc(c.name) : `Hi ${esc(firstName(state.me?.full_name))}`}</h1>
+    <h1>${admin ? esc(a.is_group ? a.client_name : c.name) : `Hi ${esc(firstName(state.me?.full_name))}`}</h1>
     <p class="sub">${esc(a.name)} · ${esc(NOUN[a.result_type]?.P || a.result_type)} campaigns · ${esc(R.label)}</p>
     <div class="status-line">${i3d(iconKey, 28)}<span>${statusHTML}</span></div></div>
   <div class="head-actions">
-    ${multi ? `<label class="acct-select"><span class="sr">Ad account</span><select data-acctsel>${clientAccounts(a.client_id).map((x) => `<option value="${esc(x.id)}" ${x.id === a.id ? 'selected' : ''}>${esc(shortName(x))} account</option>`).join('')}</select>${ph('caret-down')}</label>` : ''}
+    ${multi ? `<label class="acct-select"><span class="sr">Ad account</span><select data-acctsel>${opts.map((x) => `<option value="${esc(x.id)}" ${x.id === a.id ? 'selected' : ''}>${x.is_group ? 'All accounts · ' + esc(x.client_name) : esc(shortName(x)) + ' account'}</option>`).join('')}</select>${ph('caret-down')}</label>` : ''}
     ${admin ? refreshButton('Refresh now') : ''}
   </div></div>`;
   if (!d.cur || !d.prev || !d.week) {
@@ -1093,8 +1106,16 @@ function viewAccess() {
   <div class="head"><div><h1>Clients &amp; access</h1><p class="sub">Who can sign in, and which ad accounts each person can see. Clients only ever see the accounts you tick for them.</p></div>
     <div class="head-actions"><button class="btn btn-dark press" data-modal="invite">${ph('user-plus')} Invite person</button></div></div>
   ${state.dataError ? notice(state.dataError) : ''}
-  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button></div>
-  ${state.accessTab === 'people' ? peopleTab : clientsTab}</div>`;
+  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button></div>
+  ${state.accessTab === 'people' ? peopleTab : state.accessTab === 'activity' ? activityTab() : clientsTab}</div>`;
+}
+
+function activityTab() {
+  const a = state.actions;
+  if (a === undefined) return '<p class="sub" role="status">Loading…</p>';
+  if (a === null) return '<p class="sub">The admin activity log is not set up yet.</p>';
+  if (!a.length) return '<p class="sub">No admin actions recorded yet.</p>';
+  return `<ul class="split-list">${a.map((x: any) => `<li><span class="nm">${esc(x.actor_email || 'Unknown')} · ${esc(x.action)}${x.target_email ? ' · ' + esc(x.target_email) : ''}</span><span class="vl">${esc(new Date(x.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }))}</span></li>`).join('')}</ul>`;
 }
 
 /* ---------- settings ---------- */
@@ -1447,6 +1468,7 @@ async function doStartSession(me: Me) {
   try {
     const [accounts, clients] = await Promise.all([listAccounts(), listClients().catch(() => [])]);
     state.accounts = accounts || [];
+    state.groupAccts = listGroupAccounts(state.accounts);
     state.clients = clients || [];
     state.syncRuns = isAdmin() ? await listSyncRuns(50).catch(() => []) : [];
     state.bootError = null;
@@ -1473,6 +1495,7 @@ function endSession(message = '') {
   state.me = null;
   state.role = 'client';
   state.accounts = [];
+  state.groupAccts = [];
   state.clients = [];
   state.people = null;
   state.syncRuns = [];
@@ -1639,6 +1662,7 @@ document.addEventListener('click', (e) => {
   }
   if (d.tab) {
     state.accessTab = d.tab;
+    if (d.tab === 'activity' && state.actions === undefined) listAdminActions().then((r) => { state.actions = r; render(); }).catch(() => { state.actions = null; render(); });
     render(`[data-tab="${d.tab}"]`);
     return;
   }

@@ -117,6 +117,16 @@ async function handle(req: Request): Promise<Response> {
     }
   }
 
+  // 8. Log the action. Best effort: the table (migration 0010) may not exist yet, and a log failure must not undo the invite.
+  const { error: logErr } = await admin.from('admin_actions').insert({
+    actor_id: userData.user.id,
+    actor_email: userData.user.email ?? null,
+    action: 'invite',
+    target_email: email,
+    client_id: clientId,
+  });
+  if (logErr) console.warn('admin_actions insert skipped:', logErr.message);
+
   return json({ ok: true, message: `Invite sent to ${email}`, user_id: userId });
 }
 

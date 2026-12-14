@@ -213,6 +213,43 @@ function requestMatchesSnapshot(from: string, to: string, start: string | null, 
   return overlapDays / reqDays >= MIN_OVERLAP && overlapDays / spanDays >= MIN_OVERLAP
 }
 
+// ---------- client groups (display only) ----------
+// A group ties several ad accounts to one client company. "All accounts" sums the members' rows on
+// screen only; nothing is copied or stored. Groups come from the live tables client_groups and
+// clients.group_id (migration 0009). If the tables are absent or empty, GROUP_FALLBACK below applies.
+const GROUP_PREFIX = 'group:'
+// shortcut: hard-coded by Meta account id so the test site shows a combined view before any group rows
+// exist; remove once admins create groups in the database.
+const GROUP_FALLBACK: { name: string; meta: string[] }[] = [
+  { name: 'Overbooked Academy + ThinkSurf Media', meta: ['1677730166706809', '276529237823791'] },
+]
+const groupMembers = new Map<string, string[]>() // group id -> member portal account ids
+const groupNames = new Map<string, string>()
+const isGroupAcct = (id: string): boolean => id.startsWith(GROUP_PREFIX)
+function membersOf(accountId: string): string[] {
+  const m = groupMembers.get(accountId.slice(GROUP_PREFIX.length))
+  if (!m) throw new Error(`Unknown group "${accountId}".`)
+  return m
+}
+
+// client id -> group id, from the database; empty when the tables are missing or have no groups.
+async function dbGroups(): Promise<{ byClient: Map<string, string>; names: Map<string, string> }> {
+  const byClient = new Map<string, string>()
+  const names = new Map<string, string>()
+  try {
+    const [g, c] = await Promise.all([
+      db().from('client_groups').select('id,name'),
+      db().from('clients').select('id,group_id').not('group_id', 'is', null),
+    ])
+    if (g.error || c.error) return { byClient, names }
+    for (const r of (g.data ?? []) as { id: string; name: string }[]) names.set(r.id, r.name)
+    for (const r of (c.data ?? []) as { id: string; group_id: string }[]) if (names.has(r.group_id)) byClient.set(r.id, r.group_id)
+  } catch {
+    // Table absent: fall back below.
+  }
+  return { byClient, names }
+}
+
 // ---------- client index (cached) ----------
 
 let indexCache: { at: number; idx: ClientIndex } | null = null
@@ -309,6 +346,10 @@ async function clientHasDaily(cid: string): Promise<boolean> {
 export type DailyState = 'has' | 'none' | 'error'
 export async function hasDailyData(accountId: string): Promise<DailyState> {
   if (isDemo()) return 'none'
+  if (isGroupAcct(accountId)) {
+    const all = await Promise.all(membersOf(accountId).map(hasDailyData))
+    return all.includes('error') ? 'error' : all.includes('has') ? 'has' : 'none'
+  }
   try {
     return (await clientHasDaily(await resolveClientId(accountId))) ? 'has' : 'none'
   } catch (err) {
@@ -320,6 +361,12 @@ export async function hasDailyData(accountId: string): Promise<DailyState> {
 // First and last date with daily rows for the account. Both null when there are none.
 export async function getDataBounds(accountId: string): Promise<{ first: string | null; last: string | null }> {
   if (isDemo()) return { first: null, last: null }
+  if (isGroupAcct(accountId)) {
+    const b = await Promise.all(membersOf(accountId).map(getDataBounds))
+    const firsts = b.map((x) => x.first).filter((x): x is string => !!x).sort()
+    const lasts = b.map((x) => x.last).filter((x): x is string => !!x).sort()
+    return { first: firsts[0] ?? null, last: lasts[lasts.length - 1] ?? null }
+  }
   const cid = await resolveClientId(accountId)
   const acct = await accountOf(cid)
   const edge = (ascending: boolean) =>
@@ -378,6 +425,10 @@ async function fetchDailyRows(cid: string, from: string, to: string): Promise<Da
 export async function getCampaignStatuses(accountId: string): Promise<Map<string, string>> {
   const out = new Map<string, string>()
   if (isDemo()) return out
+  if (isGroupAcct(accountId)) {
+    for (const m of await Promise.all(membersOf(accountId).map(getCampaignStatuses))) m.forEach((v, k) => out.set(k, v))
+    return out
+  }
   const cid = await resolveClientId(accountId)
   const acct = await accountOf(cid)
   for (let offset = 0; ; ) {
@@ -402,6 +453,10 @@ export async function getCampaignStatuses(accountId: string): Promise<Map<string
 export async function getRecentCampaignStatus(accountId: string, lastDay: string): Promise<Map<string, string>> {
   const out = new Map<string, string>()
   if (isDemo() || !lastDay) return out
+  if (isGroupAcct(accountId)) {
+    for (const m of await Promise.all(membersOf(accountId).map((id) => getRecentCampaignStatus(id, lastDay)))) m.forEach((v, k) => out.set(k, v))
+    return out
+  }
   const cid = await resolveClientId(accountId)
   const acct = await accountOf(cid)
   const d = new Date(lastDay + 'T00:00:00Z')
@@ -647,7 +702,18 @@ export async function listAccounts(): Promise<AdAccount[]> {
 
   const latestRun = await latestRunByClient()
 
-  return idx.clients
+  const dbg = await dbGroups()
+  const groupOf = new Map<string, string>(dbg.byClient)
+  const gnames = new Map<string, string>(dbg.names)
+  if (groupOf.size === 0) {
+    GROUP_FALLBACK.forEach((g, i) => {
+      const gid = `fallback-${i}`
+      gnames.set(gid, g.name)
+      for (const c of idx.clients) if (g.meta.includes((c.meta_ad_account_id || '').trim())) groupOf.set(c.id, gid)
+    })
+  }
+
+  const list = idx.clients
     .map((c): AdAccount => {
       const snap = snapByClient.get(c.id)
       const run = latestRun.get(c.id)
@@ -663,9 +729,46 @@ export async function listAccounts(): Promise<AdAccount[]> {
         balance: optNum(snap?.available_funds),
         last_sync_at: snap?.synced_at ?? null,
         last_sync_ok: runOk(run?.status),
+        group_id: groupOf.get(c.id) ?? null,
       }
     })
     .sort((a, b) => a.name.localeCompare(b.name))
+
+  groupMembers.clear()
+  groupNames.clear()
+  for (const a of list) {
+    if (!a.group_id) continue
+    groupMembers.set(a.group_id, [...(groupMembers.get(a.group_id) ?? []), a.id])
+    groupNames.set(a.group_id, gnames.get(a.group_id) ?? 'Group')
+  }
+  return list
+}
+
+// One "All accounts" pseudo-account per group that has 2+ visible members. Display only.
+export function listGroupAccounts(accounts: AdAccount[]): AdAccount[] {
+  const out: AdAccount[] = []
+  for (const [gid, ids] of groupMembers) {
+    const members = ids.map((id) => accounts.find((a) => a.id === id)).filter((a): a is AdAccount => !!a)
+    if (members.length < 2) continue
+    const kinds = new Set(members.map((m) => m.result_type))
+    const syncs = members.map((m) => m.last_sync_at).filter((x): x is string => !!x).sort()
+    out.push({
+      id: GROUP_PREFIX + gid,
+      name: 'All accounts',
+      client_id: members[0].client_id,
+      client_name: groupNames.get(gid) ?? 'Group',
+      industry: null,
+      result_type: kinds.size === 1 ? members[0].result_type : 'results',
+      currency: members.every((m) => m.currency === members[0].currency) ? members[0].currency : 'INR',
+      status: 'active',
+      balance: null,
+      last_sync_at: syncs[0] ?? null,
+      last_sync_ok: members.every((m) => m.last_sync_ok === true) ? true : members.some((m) => m.last_sync_ok === false) ? false : null,
+      group_id: gid,
+      is_group: true,
+    })
+  }
+  return out
 }
 
 // Latest sync run per client, from the newest runs first.
@@ -695,7 +798,7 @@ async function latestRunByClient(): Promise<Map<string, RunRow>> {
 
 // Period totals for the account's latest snapshot. Null when nothing has synced yet.
 export async function getSnapshotInfo(accountId: string): Promise<SnapshotInfo | null> {
-  if (isDemo()) return null
+  if (isDemo() || isGroupAcct(accountId)) return null
   const cid = await resolveClientId(accountId)
   const snap = await fetchSnapshot(cid)
   if (!snap) return null
@@ -716,6 +819,9 @@ export async function getSnapshotInfo(accountId: string): Promise<SnapshotInfo |
 
 export async function getDaily(accountId: string, from: string, to: string): Promise<DailyRow[]> {
   checkRange(from, to)
+  if (!isDemo() && isGroupAcct(accountId)) {
+    return (await Promise.all(membersOf(accountId).map((id) => getDaily(id, from, to)))).flat()
+  }
   if (isDemo()) {
     if (!ACCOUNT_ID.test(accountId)) throw new Error(`Invalid ad account id "${accountId}".`)
     return demo.getDaily(accountId, from, to)
@@ -923,4 +1029,18 @@ export async function revokeUser(userId: string): Promise<void> {
   if (isDemo()) throw demo.readOnlyError('Revoking access')
   const { error } = await db().from('client_users').delete().eq('user_id', userId)
   if (error) fail('Could not revoke access', error)
+}
+
+// Admin activity log (table admin_actions, migration 0010). Returns null when the table is not there yet
+// or unreadable, so the portal keeps working before the migration is applied.
+export interface AdminAction { id: string; created_at: string; actor_email: string | null; action: string; target_email: string | null }
+export async function listAdminActions(limit = 100): Promise<AdminAction[] | null> {
+  if (isDemo()) return []
+  const { data, error } = await db()
+    .from('admin_actions')
+    .select('id,created_at,actor_email,action,target_email')
+    .order('created_at', { ascending: false })
+    .limit(limit)
+  if (error) return null
+  return (data ?? []) as AdminAction[]
 }
