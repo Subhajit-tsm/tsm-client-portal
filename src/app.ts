@@ -1198,10 +1198,18 @@ function modalHTML() {
       ${groupMates(state.draft.clientId).length ? `<label class="check"><input type="checkbox" name="wholegroup"> Also give access to the rest of this group (${groupMates(state.draft.clientId).map((x) => esc(x.name)).join(', ')})</label>` : ''}
       <p class="hint" id="modalNote">${esc(clientScopeNote(state.draft.clientId))}</p>
       </div>
+      <label class="check"><input type="checkbox" name="genpw"> Create the login now with a generated password (shown once) instead of emailing an invite link</label>
       <p class="hint" id="adminNote" hidden>This person will see every client and can invite, remove and promote other people. Only invite someone you fully trust.</p>
       <p class="form-error" id="modalErr" role="alert"></p>
       <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Send invite</button></div>
     </form></div>`;
+  }
+  if (kind === 'creds') {
+    const c = state.draft.creds || {};
+    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">Login created</h2><p class="sub">Copy these now. The password is shown only once and is not stored by the portal.</p></div>${close}</div>
+    <div class="form"><div class="field"><label>Email</label><input value="${esc(c.email || '')}" readonly></div>
+    <div class="field"><label>Password</label><input value="${esc(c.password || '')}" readonly onfocus="this.select()"></div>
+    <div class="modal-f"><button type="button" class="btn btn-dark press" data-close>I have copied it</button></div></div></div>`;
   }
   if (kind === 'group') {
     const g = listKnownGroups().find((x) => x.id === arg);
@@ -1493,10 +1501,16 @@ async function submitInvite(f: HTMLFormElement) {
   modalError('');
   modalBusy(true, 'Sending…');
   try {
-    const res = await inviteUser({ email, full_name: name, client_id: role === 'client' ? clientId : undefined, role });
+    const res = await inviteUser({ email, full_name: name, client_id: role === 'client' ? clientId : undefined, role, generate_password: !!fd.get('genpw') });
     if (role === 'client' && fd.get('wholegroup') && res?.user_id) await grantClients(res.user_id, groupMates(clientId).map((x) => x.client_id));
-    toast(`Invite sent to ${email}`);
-    closeModal();
+    if (res?.password) {
+      state.modal = { kind: 'creds' };
+      state.draft = { creds: { email: res.email || email, password: res.password } };
+      scrim.innerHTML = modalHTML();
+    } else {
+      toast(`Invite sent to ${email}`);
+      closeModal();
+    }
     await ensurePeople(true);
   } catch (e) {
     modalBusy(false, 'Send invite');

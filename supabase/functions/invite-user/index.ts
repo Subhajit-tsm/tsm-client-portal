@@ -1,6 +1,7 @@
-// invite-user: admin-only. Invites a client person by email and links them to one client.
-// Body: { email, full_name, client_id, role? }  role is 'client' (default, client_id required) or 'tsm_admin' (no client_id).
-// Writes: auth invite, profiles (upsert, role 'client'), client_users(user_id, client_id).
+// invite-user: admin-only. Invites a person by email. role 'client' (default) links them to one client; role 'tsm_admin' needs no client.
+// Body: { email, full_name, client_id?, role?, generate_password? }  (generate_password: create the login with a
+// generated password, returned once in the response, instead of emailing an invite link)
+// Writes: auth invite, profiles (upsert), client_users(user_id, client_id) for clients, admin_actions (best effort).
 // Secrets: PORTAL_URL (redirect target after the invite link is used).
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -19,7 +20,15 @@ type InviteBody = {
   full_name?: unknown;
   client_id?: unknown;
   role?: unknown;
+  generate_password?: unknown; // true: create the login with a generated password (returned once) instead of emailing an invite link
 };
+
+// 16 characters from an alphabet without look-alikes (no 0/O, 1/l/I). Uses the secure random source.
+function generatePassword(): string {
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}
 
 async function handle(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
@@ -78,10 +87,15 @@ async function handle(req: Request): Promise<Response> {
   }
 
   // 5. Send the invite. Fails if the email already has an account.
-  const { data: invited, error: inviteErr } = await admin.auth.admin.inviteUserByEmail(email, {
-    data: { full_name: fullName },
-    redirectTo: PORTAL_URL || undefined,
-  });
+  // With generate_password the login is created straight away (email already confirmed) and the
+  // password is returned once in this response. It is never stored by the portal; the admin passes it on.
+  const password = body.generate_password === true ? generatePassword() : null;
+  const { data: invited, error: inviteErr } = password
+    ? await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName } })
+    : await admin.auth.admin.inviteUserByEmail(email, {
+        data: { full_name: fullName },
+        redirectTo: PORTAL_URL || undefined,
+      });
   if (inviteErr || !invited?.user) {
     return json({ ok: false, message: inviteErr?.message ?? 'Invite failed' }, 409);
   }
@@ -100,41 +114,41 @@ async function handle(req: Request): Promise<Response> {
   }
 
   // 7. Link the user to the client (clients only; admins see everything).
-  // A brand-new invite has no rows yet, so check, then insert.
   if (role === 'client') {
-  const { data: existing, error: existingErr } = await admin
-    .from('client_users')
-    .select('user_id')
-    .eq('user_id', userId)
-    .eq('client_id', clientId)
-    .maybeSingle();
-  if (existingErr) {
-    return json({ ok: false, message: 'Invite sent but access check failed.', user_id: userId }, 500);
-  }
-  if (!existing) {
-    const { error: linkErr } = await admin
+    const { data: existing, error: existingErr } = await admin
       .from('client_users')
-      .insert({ user_id: userId, client_id: clientId });
-    if (linkErr) {
-      return json(
-        { ok: false, message: 'Invite sent but client link failed. Contact the admin to finish setup.', user_id: userId },
-        500,
-      );
+      .select('user_id')
+      .eq('user_id', userId)
+      .eq('client_id', clientId)
+      .maybeSingle();
+    if (existingErr) {
+      return json({ ok: false, message: 'Invite sent but access check failed.', user_id: userId }, 500);
+    }
+    if (!existing) {
+      const { error: linkErr } = await admin
+        .from('client_users')
+        .insert({ user_id: userId, client_id: clientId });
+      if (linkErr) {
+        return json(
+          { ok: false, message: 'Invite sent but client link failed. Contact the admin to finish setup.', user_id: userId },
+          500,
+        );
+      }
     }
   }
-  }
 
-  // 8. Log the action. Best effort: the table (migration 0010) may not exist yet, and a log failure must not undo the invite.
+  // 8. Log the action. Best effort: a log failure must not undo the invite.
   const { error: logErr } = await admin.from('admin_actions').insert({
     actor_id: userData.user.id,
     actor_email: userData.user.email ?? null,
     action: 'invite',
     target_email: email,
     client_id: role === 'client' ? clientId : null,
-    detail: { role },
+    detail: { role, generated_password: password !== null },
   });
   if (logErr) console.warn('admin_actions insert skipped:', logErr.message);
 
+  if (password) return json({ ok: true, message: `Login created for ${email}`, user_id: userId, email, password });
   return json({ ok: true, message: `Invite sent to ${email}`, user_id: userId });
 }
 

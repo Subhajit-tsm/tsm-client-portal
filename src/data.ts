@@ -989,12 +989,13 @@ export async function inviteUser(input: {
   full_name: string
   client_id?: string
   role?: 'client' | 'tsm_admin'
-}): Promise<{ user_id?: string }> {
+  generate_password?: boolean
+}): Promise<{ user_id?: string; email?: string; password?: string }> {
   if (isDemo()) throw demo.readOnlyError('Inviting users')
   const email = input.email.trim()
   if (!email) throw new Error('Email is required.')
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; error?: string; user_id?: string }>('invite-user', {
-    body: { email, full_name: input.full_name, client_id: input.client_id, role: input.role ?? 'client' },
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; error?: string; user_id?: string; email?: string; password?: string }>('invite-user', {
+    body: { email, full_name: input.full_name, client_id: input.client_id, role: input.role ?? 'client', generate_password: input.generate_password === true },
   })
   const OLD_FN = "Admin invites need the updated invite-user function, which isn't live yet. Invite as a client for now."
   if (error) {
@@ -1007,7 +1008,7 @@ export async function inviteUser(input: {
     if (input.role === 'tsm_admin' && /client_id must be a UUID/i.test(msg)) throw new Error(OLD_FN)
     throw new Error(`Invite failed: ${msg}`)
   }
-  return { user_id: data?.user_id }
+  return { user_id: data?.user_id, email: data?.email, password: data?.password }
 }
 
 // Replaces a user's access with exactly one client (grants are per client). Adds the grant first, then
