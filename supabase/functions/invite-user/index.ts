@@ -1,5 +1,5 @@
 // invite-user: admin-only. Invites a client person by email and links them to one client.
-// Body: { email, full_name, client_id }
+// Body: { email, full_name, client_id, role? }  role is 'client' (default, client_id required) or 'tsm_admin' (no client_id).
 // Writes: auth invite, profiles (upsert, role 'client'), client_users(user_id, client_id).
 // Secrets: PORTAL_URL (redirect target after the invite link is used).
 
@@ -18,6 +18,7 @@ type InviteBody = {
   email?: unknown;
   full_name?: unknown;
   client_id?: unknown;
+  role?: unknown;
 };
 
 async function handle(req: Request): Promise<Response> {
@@ -59,19 +60,22 @@ async function handle(req: Request): Promise<Response> {
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
   const fullName = typeof body.full_name === 'string' ? body.full_name.trim() : '';
   const clientId = typeof body.client_id === 'string' ? body.client_id.trim() : '';
+  const role = body.role === 'tsm_admin' ? 'tsm_admin' : 'client';
 
   if (!EMAIL_RE.test(email)) return json({ ok: false, message: 'Valid email required' }, 400);
   if (!fullName) return json({ ok: false, message: 'Full name required' }, 400);
-  if (!UUID_RE.test(clientId)) return json({ ok: false, message: 'client_id must be a UUID' }, 400);
+  if (role === 'client' && !UUID_RE.test(clientId)) return json({ ok: false, message: 'client_id must be a UUID' }, 400);
 
   // 4. The client must exist.
-  const { data: client, error: clientErr } = await admin
-    .from('clients')
-    .select('id')
-    .eq('id', clientId)
-    .maybeSingle();
-  if (clientErr) return json({ ok: false, message: 'Could not check client' }, 500);
-  if (!client) return json({ ok: false, message: 'Unknown client_id' }, 400);
+  if (role === 'client') {
+    const { data: client, error: clientErr } = await admin
+      .from('clients')
+      .select('id')
+      .eq('id', clientId)
+      .maybeSingle();
+    if (clientErr) return json({ ok: false, message: 'Could not check client' }, 500);
+    if (!client) return json({ ok: false, message: 'Unknown client_id' }, 400);
+  }
 
   // 5. Send the invite. Fails if the email already has an account.
   const { data: invited, error: inviteErr } = await admin.auth.admin.inviteUserByEmail(email, {
@@ -85,7 +89,7 @@ async function handle(req: Request): Promise<Response> {
 
   // 6. Profile. The auth trigger may already have created it; upsert is idempotent.
   const { error: profileUpsertErr } = await admin.from('profiles').upsert(
-    { id: userId, email, full_name: fullName, role: 'client' },
+    { id: userId, email, full_name: fullName, role },
     { onConflict: 'id' },
   );
   if (profileUpsertErr) {
@@ -95,7 +99,9 @@ async function handle(req: Request): Promise<Response> {
     );
   }
 
-  // 7. Link the user to the client. A brand-new invite has no rows yet, so check, then insert.
+  // 7. Link the user to the client (clients only; admins see everything).
+  // A brand-new invite has no rows yet, so check, then insert.
+  if (role === 'client') {
   const { data: existing, error: existingErr } = await admin
     .from('client_users')
     .select('user_id')
@@ -116,6 +122,7 @@ async function handle(req: Request): Promise<Response> {
       );
     }
   }
+  }
 
   // 8. Log the action. Best effort: the table (migration 0010) may not exist yet, and a log failure must not undo the invite.
   const { error: logErr } = await admin.from('admin_actions').insert({
@@ -123,7 +130,8 @@ async function handle(req: Request): Promise<Response> {
     actor_email: userData.user.email ?? null,
     action: 'invite',
     target_email: email,
-    client_id: clientId,
+    client_id: role === 'client' ? clientId : null,
+    detail: { role },
   });
   if (logErr) console.warn('admin_actions insert skipped:', logErr.message);
 

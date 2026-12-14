@@ -987,13 +987,14 @@ export async function triggerRefresh(): Promise<{ ok: boolean; message: string; 
 export async function inviteUser(input: {
   email: string
   full_name: string
-  client_id: string
+  client_id?: string
+  role?: 'client' | 'tsm_admin'
 }): Promise<{ user_id?: string }> {
   if (isDemo()) throw demo.readOnlyError('Inviting users')
   const email = input.email.trim()
   if (!email) throw new Error('Email is required.')
   const { data, error } = await db().functions.invoke<{ ok?: boolean; error?: string; user_id?: string }>('invite-user', {
-    body: { email, full_name: input.full_name, client_id: input.client_id },
+    body: { email, full_name: input.full_name, client_id: input.client_id, role: input.role ?? 'client' },
   })
   if (error) throw new Error(`Invite failed: ${await functionErrorMessage(error)}`)
   if (data && (data.ok === false || data.error)) {
@@ -1084,4 +1085,15 @@ export async function grantClients(userId: string, clientIds: string[]): Promise
     const { error: addErr } = await sb.from('client_users').insert(add)
     if (addErr) fail('Could not grant account access', addErr)
   }
+}
+
+// Admin: promote a person to TSM admin, or demote an admin to client (clientId = the client they keep).
+// Runs through the set-role Edge Function, which checks the caller is an admin and protects the last admin.
+export async function setRole(userId: string, role: 'tsm_admin' | 'client', clientId?: string): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Changing roles')
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string }>('set-role', {
+    body: { user_id: userId, role, client_id: clientId },
+  })
+  if (error) throw new Error(`Role change failed: ${await functionErrorMessage(error)}`)
+  if (data && data.ok === false) throw new Error(`Role change failed: ${data.message ?? 'unknown error'}`)
 }

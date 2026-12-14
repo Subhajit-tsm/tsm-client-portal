@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
-  listClients, listAccounts, listGroupAccounts, listAdminActions, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser,
+  listClients, setRole, listAccounts, listGroupAccounts, listAdminActions, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person } from './types';
@@ -1092,10 +1092,12 @@ function viewAccess() {
     : `<section class="card">
     <div class="tbl-wrap desk-only"><table><thead><tr><th>Person</th><th class="l">Role</th><th class="l">Client</th><th>Can see</th><th><span class="sr">Actions</span></th></tr></thead>
     <tbody>${people.map((p) => `<tr><td><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(p.full_name || p.email))}</span><div><b>${esc(p.full_name || '—')}</b><span>${esc(p.email)}</span></div></div></td>
-      <td class="l">${isAdminPerson(p) ? 'TSM admin' : 'Client'}</td><td class="l">${esc(clientName(p))}</td><td><div class="access-chips">${accChips(p)}</div></td><td>${actions(p)}</td></tr>`).join('') || '<tr><td colspan="5"><div class="empty">No people yet.</div></td></tr>'}</tbody></table></div>
-    <div class="mcards">${people.map((p) => `<div class="mcard"><div class="mh"><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(p.full_name || p.email))}</span><div><b>${esc(p.full_name || '—')}</b><span>${isAdminPerson(p) ? 'TSM admin' : 'Client'} · ${esc(clientName(p))}</span></div></div></div>
+      <td class="l"><span class="badge ${isAdminPerson(p) ? 'lime' : 'n'}">${isAdminPerson(p) ? 'Admin' : 'Client'}</span></td><td class="l">${esc(clientName(p))}</td><td><div class="access-chips">${accChips(p)}</div></td><td>${actions(p)}</td></tr>`).join('') || '<tr><td colspan="5"><div class="empty">No people yet.</div></td></tr>'}</tbody></table></div>
+    <div class="mcards">${people.map((p) => `<div class="mcard"><div class="mh"><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(p.full_name || p.email))}</span><div><b>${esc(p.full_name || '—')}</b><span>${isAdminPerson(p) ? 'Admin' : 'Client'} · ${esc(clientName(p))}</span></div></div></div>
       <div class="access-chips" style="justify-content:flex-start">${accChips(p)}</div><div class="mrow">${actions(p)}</div></div>`).join('')}</div></section>`;
-  const clientsTab = `<section class="card"><div class="rows">${clients.map((c) => {
+  const groupsHtml = `<section class="card" style="margin-bottom:12px"><div class="card-h"><div class="ttl"><div><h2>Groups</h2><p>Ad accounts that belong to one client company</p></div></div><button class="btn btn-ghost btn-sm press" data-modal="group">${ph('plus')} New group</button></div>
+    <div class="rows">${listKnownGroups().map((g) => { const m = state.accounts.filter((a: AdAccount) => a.group_id === g.id); return `<div class="r" style="flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>${esc(g.name)}</b><span class="sub" style="display:block">${m.length ? m.map((a: AdAccount) => esc(a.client_name)).join(', ') : 'No accounts yet'}</span></div><span class="badge n">${m.length} ${m.length === 1 ? 'account' : 'accounts'}</span><button class="btn btn-ghost btn-sm press" data-modal="group:${esc(g.id)}">Edit</button></div>`; }).join('') || '<p class="empty-note">No groups yet.</p>'}</div></section>`;
+  const clientsTab = groupsHtml + `<section class="card"><div class="rows">${clients.map((c) => {
     const accs = clientAccounts(c.id);
     const ppl = (people || []).filter((p) => p.client_id === c.id);
     return `<div class="r" style="flex-wrap:wrap">
@@ -1190,11 +1192,26 @@ function modalHTML() {
     <form class="form" data-form="invite" novalidate>
       <div class="two"><div class="field"><label for="iname">Full name</label><input id="iname" name="name" placeholder="Their name" autocomplete="off" required></div>
       <div class="field"><label for="iemail">Email</label><input id="iemail" name="email" type="email" placeholder="name@company.com" autocomplete="off" required></div></div>
+      <div class="field"><label for="irole">Role</label><select id="irole" name="role" data-invrole><option value="client">Client: sees only the accounts you give them</option><option value="tsm_admin">TSM admin: sees every client and manages access</option></select></div>
+      <div id="clientFields">
       <div class="field"><label for="icl">Client</label><select id="icl" data-modalclient>${clientOptions(state.draft.clientId)}</select></div>
       ${groupMates(state.draft.clientId).length ? `<label class="check"><input type="checkbox" name="wholegroup"> Also give access to the rest of this group (${groupMates(state.draft.clientId).map((x) => esc(x.name)).join(', ')})</label>` : ''}
       <p class="hint" id="modalNote">${esc(clientScopeNote(state.draft.clientId))}</p>
+      </div>
+      <p class="hint" id="adminNote" hidden>This person will see every client and can invite, remove and promote other people. Only invite someone you fully trust.</p>
       <p class="form-error" id="modalErr" role="alert"></p>
       <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Send invite</button></div>
+    </form></div>`;
+  }
+  if (kind === 'group') {
+    const g = listKnownGroups().find((x) => x.id === arg);
+    const members = new Set(state.accounts.filter((a: AdAccount) => g && a.group_id === g.id).map((a: AdAccount) => a.client_id));
+    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${g ? 'Edit group' : 'New group'}</h2><p class="sub">Tick the ad accounts that belong to this client company. "All accounts" then sums them on screen.</p></div>${close}</div>
+    <form class="form" data-form="group" data-gid="${esc(g?.id || '')}" novalidate>
+      <div class="field"><label for="gname">Group name</label><input id="gname" name="gname" value="${esc(g?.name || '')}" placeholder="e.g. Overbooked Academy" autocomplete="off" ${g ? 'readonly' : ''} required></div>
+      <div class="checks">${clientList().map((c) => `<label class="check"><input type="checkbox" name="gc" value="${esc(c.id)}" ${members.has(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('')}</div>
+      <p class="form-error" id="modalErr" role="alert"></p>
+      <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Save group</button></div>
     </form></div>`;
   }
   if (kind === 'edit') {
@@ -1202,15 +1219,17 @@ function modalHTML() {
     if (!p) return `<div class="modal" role="dialog" aria-modal="true"><div class="modal-h"><div><h2 id="mt">Person not found</h2></div>${close}</div><p class="sub">Reload the page and try again.</p></div>`;
     if (p.role === 'tsm_admin') {
       return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${esc(p.full_name || p.email)}</h2><p class="sub">${esc(p.email)}</p></div>${close}</div>
-      <p class="hint">TSM admins see every client and can refresh data. Their access is not changed from this screen.</p>
-      <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Close</button></div></div>`;
+      <p class="hint">Admins see every client, refresh data and manage access.</p>
+      ${p.user_id === state.me?.id ? '<p class="hint">This is you. You cannot change your own role.</p>' : `<div class="field"><label for="dcl">If you make them a client, they keep</label><select id="dcl" data-demoteclient>${clientOptions(clientList()[0]?.id || '')}</select></div>
+      <p class="form-error" id="modalErr" role="alert"></p>`}
+      <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Close</button>${p.user_id === state.me?.id ? '' : '<button type="button" class="btn btn-quiet btn-remove press" data-makeclient>Make client</button>'}</div></div>`;
     }
     return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">Edit access</h2><p class="sub">${esc(p.email)}</p></div>${close}</div>
     <div class="form">
       <div class="field"><label for="ecl">Client</label><input id="ecl" value="${esc(clientInfo(p.client_id).name)}" disabled><span class="hint">Access is per client: ${esc(clientScopeNote(p.client_id))} Clients can't be moved between companies. Invite them again instead.</span></div>
       <p class="form-error" id="modalErr" role="alert"></p>
       <p class="confirm-note" id="removeNote" hidden>They lose access right away. You can invite them again later.</p>
-      <div class="modal-f"><button type="button" class="btn btn-quiet btn-remove press" data-remove>Remove access</button><button type="button" class="btn btn-dark press" data-close>Done</button></div>
+      <div class="modal-f"><button type="button" class="btn btn-quiet press" data-makeadmin>Make admin</button><button type="button" class="btn btn-quiet btn-remove press" data-remove>Remove access</button><button type="button" class="btn btn-dark press" data-close>Done</button></div>
     </div></div>`;
   }
   return '';
@@ -1437,20 +1456,45 @@ async function doRevoke(userId: string, name: string) {
     modalError(errMsg(e));
   }
 }
+async function submitGroup(f: HTMLFormElement) {
+  const fd = new FormData(f);
+  const name = String(fd.get('gname') || '').trim();
+  const gid = f.dataset.gid || '';
+  const picked = new Set(fd.getAll('gc').map(String));
+  if (!name) return modalError('Give the group a name.');
+  modalError('');
+  modalBusy(true, 'Saving…');
+  try {
+    const before = new Set(state.accounts.filter((a: AdAccount) => gid && a.group_id === gid).map((a: AdAccount) => a.client_id));
+    for (const c of clientList()) {
+      if (picked.has(c.id) && !before.has(c.id)) await setClientGroup(c.id, name);
+      else if (!picked.has(c.id) && before.has(c.id)) await setClientGroup(c.id, null);
+    }
+    state.accounts = await listAccounts();
+    state.groupAccts = listGroupAccounts(state.accounts);
+    toast(`Group "${name}" saved`);
+    closeModal();
+    render();
+  } catch (e) {
+    modalBusy(false, 'Save group');
+    modalError(errMsg(e));
+  }
+}
 async function submitInvite(f: HTMLFormElement) {
   const fd = new FormData(f);
   const name = String(fd.get('name') || '').trim();
   const email = String(fd.get('email') || '').trim();
   const clientId = state.draft.clientId;
+  const role = String(fd.get('role') || 'client') === 'tsm_admin' ? 'tsm_admin' : 'client';
   if (!name) return modalError('Add their full name.');
   if (!/^\S+@\S+\.\S+$/.test(email)) return modalError('Enter a valid email address.');
-  if (!clientId) return modalError('Choose a client.');
-  if (!clientAccounts(clientId).length) return modalError('This client has no Meta ad account yet.');
+  if (role === 'client' && !clientId) return modalError('Choose a client.');
+  if (role === 'client' && !clientAccounts(clientId).length) return modalError('This client has no Meta ad account yet.');
   modalError('');
   modalBusy(true, 'Sending…');
   try {
-    const res = await inviteUser({ email, full_name: name, client_id: clientId });
-    if (fd.get('wholegroup') && res?.user_id) await grantClients(res.user_id, groupMates(clientId).map((x) => x.client_id));
+    const res = await inviteUser({ email, full_name: name, client_id: role === 'client' ? clientId : undefined, role });
+    if (role === 'client' && fd.get('wholegroup') && res?.user_id) await grantClients(res.user_id, groupMates(clientId).map((x) => x.client_id));
     toast(`Invite sent to ${email}`);
     closeModal();
     await ensurePeople(true);
@@ -1607,6 +1651,23 @@ document.addEventListener('click', (e) => {
     openModal(kind, arg);
     return;
   }
+  if (d.makeadmin !== undefined || d.makeclient !== undefined) {
+    const p = personById(state.modal?.arg);
+    if (!p) return;
+    const toAdmin = d.makeadmin !== undefined;
+    const demoteTo = (document.getElementById('dcl') as HTMLSelectElement | null)?.value || '';
+    if (!toAdmin && !demoteTo) return modalError('Pick the client they keep.');
+    const msg = toAdmin
+      ? `Make ${p.full_name || p.email} an admin? They will see every client and can manage access.`
+      : `Make ${p.full_name || p.email} a client? They lose admin rights and see only ${clientInfo(demoteTo).name}.`;
+    if (!window.confirm(msg)) return;
+    b.disabled = true;
+    setRole(p.user_id, toAdmin ? 'tsm_admin' : 'client', toAdmin ? undefined : demoteTo)
+      .then(async () => { toast(toAdmin ? 'Now an admin' : 'Now a client'); closeModal(); await ensurePeople(true); })
+      .catch((e) => modalError(errMsg(e)))
+      .finally(() => { b.disabled = false; });
+    return;
+  }
   if (d.remove !== undefined) {
     const p = personById(state.modal?.arg);
     if (!p) return;
@@ -1694,6 +1755,7 @@ document.addEventListener('submit', (e) => {
   const form = f.dataset.form;
   if (form === 'login') handleLogin(f);
   else if (form === 'invite') submitInvite(f);
+  else if (form === 'group') submitGroup(f);
 });
 
 document.addEventListener('change', (e) => {
@@ -1718,6 +1780,12 @@ document.addEventListener('change', (e) => {
     setAccount((t as HTMLSelectElement).value);
     render('[data-acctsel]');
     afterNavigate();
+    return;
+  }
+  if (t.matches('[data-invrole]')) {
+    const isAdm = (t as HTMLSelectElement).value === 'tsm_admin';
+    (document.getElementById('clientFields') as HTMLElement).hidden = isAdm;
+    (document.getElementById('adminNote') as HTMLElement).hidden = !isAdm;
     return;
   }
   if (t.matches('[data-modalclient]')) {
