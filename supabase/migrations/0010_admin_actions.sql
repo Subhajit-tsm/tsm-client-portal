@@ -7,7 +7,7 @@ create table if not exists public.admin_actions (
   created_at   timestamptz not null default now(),
   actor_id     uuid references auth.users(id) on delete set null,
   actor_email  text,
-  action       text not null check (action in ('invite','revoke','grant','group_create','group_assign','group_remove','delete_user')),
+  action       text not null check (action in ('invite','revoke','grant','group_create','group_assign','group_remove')),
   target_email text,
   client_id    uuid references public.clients(id) on delete set null,
   detail       jsonb not null default '{}'::jsonb

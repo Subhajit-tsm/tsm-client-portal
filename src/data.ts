@@ -1085,13 +1085,3 @@ export async function grantClients(userId: string, clientIds: string[]): Promise
     if (addErr) fail('Could not grant account access', addErr)
   }
 }
-
-// Admin: permanently delete a person (login, profile, client links) through the delete-user Edge Function.
-export async function deleteUser(userId: string): Promise<void> {
-  if (isDemo()) throw demo.readOnlyError('Deleting people')
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string }>('delete-user', {
-    body: { user_id: userId },
-  })
-  if (error) throw new Error(`Delete failed: ${await functionErrorMessage(error)}`)
-  if (data && data.ok === false) throw new Error(`Delete failed: ${data.message ?? 'unknown error'}`)
-}
