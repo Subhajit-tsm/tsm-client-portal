@@ -1,9 +1,10 @@
 // invite-user: admin-only. Creates a login for a person. role 'client' (default) links them to one client; role 'tsm_admin' needs no client.
 // Body: { email, full_name, client_id?, role?, generate_password?, portal_url? }
-// Default flow: create the user with a generated password (must change it at first sign-in) and email
-// the credentials through Resend. If the sender is not configured or the send fails, the login is still
-// created and the password is returned once in the response so the admin can pass it on.
-// generate_password: false keeps the old flow (Supabase emails an invite link, no password).
+// Credentials flow (generate_password: true, or portal_url sent and generate_password not false): create the user
+// with a generated password (must change it at first sign-in) and email the credentials through Resend. If the
+// sender is not configured or the send fails, the login is still created and the password is returned once in
+// the response so the admin can pass it on.
+// Otherwise (older portal, or generate_password: false): Supabase emails an invite link, no password.
 // Writes: auth user, profiles (upsert), client_users(user_id, client_id) for clients, admin_actions (best effort).
 // Secrets: PORTAL_URL (sign-in link in the email, CORS origin), RESEND_API_KEY, EMAIL_FROM (for example "TSM <portal@yourdomain.com>").
 // The password is never logged and never stored.
@@ -26,7 +27,7 @@ type InviteBody = {
   full_name?: unknown;
   client_id?: unknown;
   role?: unknown;
-  generate_password?: unknown; // default true; false = old flow (Supabase invite link)
+  generate_password?: unknown; // true = credentials flow; false = invite link; unset = credentials only if portal_url is sent
   portal_url?: unknown; // sign-in link for the email when PORTAL_URL is not set (https, *.workers.dev only)
 };
 
@@ -138,7 +139,10 @@ async function handle(req: Request): Promise<Response> {
   // 5. Send the invite. Fails if the email already has an account.
   // With generate_password the login is created straight away (email already confirmed) and the
   // password is returned once in this response. It is never stored by the portal; the admin passes it on.
-  const password = body.generate_password === false ? null : generatePassword();
+  // Credentials flow only when asked for (generate_password: true) or when the caller is the new portal, which sends
+  // portal_url. The older live portal sends neither and has no "set your new password" screen, so it keeps the invite link.
+  const useCredentials = body.generate_password === true || (body.generate_password !== false && typeof body.portal_url === 'string');
+  const password = useCredentials ? generatePassword() : null;
   const { data: invited, error: inviteErr } = password
     ? await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName, must_change_password: true } })
     : await admin.auth.admin.inviteUserByEmail(email, {
