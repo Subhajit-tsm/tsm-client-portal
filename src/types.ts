@@ -9,6 +9,7 @@ export interface Me {
   email: string
   full_name: string
   role: Role
+  must_change_password?: boolean // set on logins created by an admin until the person picks their own password
 }
 
 export interface AdAccount {

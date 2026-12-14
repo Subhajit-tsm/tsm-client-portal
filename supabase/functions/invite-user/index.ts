@@ -1,8 +1,12 @@
-// invite-user: admin-only. Invites a person by email. role 'client' (default) links them to one client; role 'tsm_admin' needs no client.
-// Body: { email, full_name, client_id?, role?, generate_password? }  (generate_password: create the login with a
-// generated password, returned once in the response, instead of emailing an invite link)
-// Writes: auth invite, profiles (upsert), client_users(user_id, client_id) for clients, admin_actions (best effort).
-// Secrets: PORTAL_URL (redirect target after the invite link is used).
+// invite-user: admin-only. Creates a login for a person. role 'client' (default) links them to one client; role 'tsm_admin' needs no client.
+// Body: { email, full_name, client_id?, role?, generate_password?, portal_url? }
+// Default flow: create the user with a generated password (must change it at first sign-in) and email
+// the credentials through Resend. If the sender is not configured or the send fails, the login is still
+// created and the password is returned once in the response so the admin can pass it on.
+// generate_password: false keeps the old flow (Supabase emails an invite link, no password).
+// Writes: auth user, profiles (upsert), client_users(user_id, client_id) for clients, admin_actions (best effort).
+// Secrets: PORTAL_URL (sign-in link in the email, CORS origin), RESEND_API_KEY, EMAIL_FROM (for example "TSM <portal@yourdomain.com>").
+// The password is never logged and never stored.
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders, json } from '../_shared/cors.ts';
@@ -11,6 +15,8 @@ const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const PORTAL_URL = Deno.env.get('PORTAL_URL') ?? '';
+const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') ?? '';
+const EMAIL_FROM = Deno.env.get('EMAIL_FROM') ?? '';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -20,7 +26,8 @@ type InviteBody = {
   full_name?: unknown;
   client_id?: unknown;
   role?: unknown;
-  generate_password?: unknown; // true: create the login with a generated password (returned once) instead of emailing an invite link
+  generate_password?: unknown; // default true; false = old flow (Supabase invite link)
+  portal_url?: unknown; // sign-in link for the email when PORTAL_URL is not set (https, *.workers.dev only)
 };
 
 // 16 characters from an alphabet without look-alikes (no 0/O, 1/l/I). Uses the secure random source.
@@ -28,6 +35,46 @@ function generatePassword(): string {
   const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}
+
+const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// Sign-in link for the email: the PORTAL_URL secret, else the URL the portal sent if it is an https workers.dev site.
+function portalLink(requested: unknown): string {
+  if (PORTAL_URL) return PORTAL_URL;
+  if (typeof requested !== 'string') return '';
+  try {
+    const u = new URL(requested);
+    return u.protocol === 'https:' && u.hostname.endsWith('.workers.dev') ? u.origin : '';
+  } catch {
+    return '';
+  }
+}
+
+// Sends the credentials email. Returns null on success, or a short reason on failure. Never logs the password.
+async function sendCredentials(to: string, name: string, access: string, link: string, password: string): Promise<string | null> {
+  if (!RESEND_API_KEY || !EMAIL_FROM) return 'sender not configured';
+  const html = `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#1a1a1a">
+<h2 style="margin:0 0 12px">Your tsm. client portal login</h2>
+<p>Hi ${esc(name)}, your login is ready.</p>
+<table style="border-collapse:collapse;margin:12px 0">
+<tr><td style="padding:4px 12px 4px 0;color:#666">Sign in</td><td><a href="${esc(link)}">${esc(link)}</a></td></tr>
+<tr><td style="padding:4px 12px 4px 0;color:#666">Email</td><td>${esc(to)}</td></tr>
+<tr><td style="padding:4px 12px 4px 0;color:#666">Password</td><td><code style="font-size:15px">${esc(password)}</code></td></tr>
+<tr><td style="padding:4px 12px 4px 0;color:#666">Access</td><td>${esc(access)}</td></tr>
+</table>
+<p>You will be asked to choose a new password the first time you sign in.</p>
+<p style="color:#888;font-size:12px">Thinksurf Media</p></div>`;
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: EMAIL_FROM, to: [to], subject: 'Your tsm. client portal login', html }),
+    });
+    return res.ok ? null : `sender returned ${res.status}`;
+  } catch {
+    return 'sender unreachable';
+  }
 }
 
 async function handle(req: Request): Promise<Response> {
@@ -76,27 +123,37 @@ async function handle(req: Request): Promise<Response> {
   if (role === 'client' && !UUID_RE.test(clientId)) return json({ ok: false, message: 'client_id must be a UUID' }, 400);
 
   // 4. The client must exist.
+  let clientName = '';
   if (role === 'client') {
     const { data: client, error: clientErr } = await admin
       .from('clients')
-      .select('id')
+      .select('id,name')
       .eq('id', clientId)
       .maybeSingle();
     if (clientErr) return json({ ok: false, message: 'Could not check client' }, 500);
     if (!client) return json({ ok: false, message: 'Unknown client_id' }, 400);
+    clientName = String(client.name ?? '');
   }
 
   // 5. Send the invite. Fails if the email already has an account.
   // With generate_password the login is created straight away (email already confirmed) and the
   // password is returned once in this response. It is never stored by the portal; the admin passes it on.
-  const password = body.generate_password === true ? generatePassword() : null;
+  const password = body.generate_password === false ? null : generatePassword();
   const { data: invited, error: inviteErr } = password
-    ? await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName } })
+    ? await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName, must_change_password: true } })
     : await admin.auth.admin.inviteUserByEmail(email, {
         data: { full_name: fullName },
         redirectTo: PORTAL_URL || undefined,
       });
   if (inviteErr || !invited?.user) {
+    const exists = (inviteErr as { code?: string } | null)?.code === 'email_exists' || /already.*(registered|exists)/i.test(inviteErr?.message ?? '');
+    if (exists) {
+      return json({
+        ok: false,
+        code: 'email_exists',
+        message: 'This email already has a login. Use Edit person to change access, or Remove access + delete login to re-invite.',
+      }, 409);
+    }
     return json({ ok: false, message: inviteErr?.message ?? 'Invite failed' }, 409);
   }
   const userId = invited.user.id;
@@ -148,7 +205,14 @@ async function handle(req: Request): Promise<Response> {
   });
   if (logErr) console.warn('admin_actions insert skipped:', logErr.message);
 
-  if (password) return json({ ok: true, message: `Login created for ${email}`, user_id: userId, email, password });
+  if (password) {
+    const access = role === 'tsm_admin' ? 'TSM admin (sees every client)' : `Client of ${clientName}`;
+    const link = portalLink(body.portal_url);
+    const failure = link ? await sendCredentials(email, fullName, access, link, password) : 'portal link not configured';
+    if (!failure) return json({ ok: true, message: `Login created and emailed to ${email}`, user_id: userId, email_sent: true });
+    // Not emailed: hand the password back once so the admin can pass it on.
+    return json({ ok: true, message: `Login created for ${email}`, user_id: userId, email, password, email_sent: false, note: `email not sent: ${failure}` });
+  }
   return json({ ok: true, message: `Invite sent to ${email}`, user_id: userId });
 }
 

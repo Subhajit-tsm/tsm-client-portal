@@ -526,7 +526,15 @@ export async function getMe(): Promise<Me | null> {
     email: row.email ?? user.email ?? '',
     full_name: row.full_name ?? '',
     role: asRole(row.role),
+    must_change_password: (user.user_metadata as { must_change_password?: unknown } | null)?.must_change_password === true,
   }
+}
+
+// First sign-in after an admin created the login: choose a new password and clear the flag.
+export async function setNewPassword(password: string): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Changing the password')
+  const { error } = await db().auth.updateUser({ password, data: { must_change_password: false } })
+  if (error) fail('Could not set the new password', error)
 }
 
 export async function signInWithPassword(email: string, password: string): Promise<void> {
@@ -989,26 +997,28 @@ export async function inviteUser(input: {
   full_name: string
   client_id?: string
   role?: 'client' | 'tsm_admin'
-  generate_password?: boolean
-}): Promise<{ user_id?: string; email?: string; password?: string }> {
+  portal_url?: string
+}): Promise<{ user_id?: string; email?: string; password?: string; email_sent?: boolean; note?: string }> {
   if (isDemo()) throw demo.readOnlyError('Inviting users')
   const email = input.email.trim()
   if (!email) throw new Error('Email is required.')
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; error?: string; user_id?: string; email?: string; password?: string }>('invite-user', {
-    body: { email, full_name: input.full_name, client_id: input.client_id, role: input.role ?? 'client', generate_password: input.generate_password === true },
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; error?: string; user_id?: string; email?: string; password?: string; email_sent?: boolean; note?: string }>('invite-user', {
+    body: { email, full_name: input.full_name, client_id: input.client_id, role: input.role ?? 'client', portal_url: input.portal_url },
   })
   const OLD_FN = "Admin invites need the updated invite-user function, which isn't live yet. Invite as a client for now."
   if (error) {
     const msg = await functionErrorMessage(error)
     if (input.role === 'tsm_admin' && /client_id must be a UUID/i.test(msg)) throw new Error(OLD_FN)
+    if (/already has a login/i.test(msg)) throw new Error(msg)
     throw new Error(`Invite failed: ${msg}`)
   }
   if (data && (data.ok === false || data.error)) {
     const msg = (data.error ?? (data as { message?: string }).message ?? 'unknown error')
     if (input.role === 'tsm_admin' && /client_id must be a UUID/i.test(msg)) throw new Error(OLD_FN)
+    if (/already has a login/i.test(msg)) throw new Error(msg)
     throw new Error(`Invite failed: ${msg}`)
   }
-  return { user_id: data?.user_id, email: data?.email, password: data?.password }
+  return { user_id: data?.user_id, email: data?.email, password: data?.password, email_sent: data?.email_sent, note: data?.note }
 }
 
 // Replaces a user's access with exactly one client (grants are per client). Adds the grant first, then
@@ -1108,4 +1118,17 @@ export async function setRole(userId: string, role: 'tsm_admin' | 'client', clie
     throw new Error(`Role change failed: ${await functionErrorMessage(error)}`)
   }
   if (data && data.ok === false) throw new Error(`Role change failed: ${data.message ?? 'unknown error'}`)
+}
+
+// Admin: delete a person's login so the email can be invited again (delete-user Edge Function).
+// Removes their client links, profile and sign-in only; never touches ad data.
+export async function deleteLogin(userId: string): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Deleting a login')
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string }>('delete-user', { body: { user_id: userId } })
+  if (error) {
+    const status = (error as { context?: { status?: number } }).context?.status
+    if (status === 404) throw new Error("Deleting a login needs the delete-user function, which isn't live yet.")
+    throw new Error(await functionErrorMessage(error))
+  }
+  if (data && data.ok === false) throw new Error(data.message ?? 'Delete failed')
 }

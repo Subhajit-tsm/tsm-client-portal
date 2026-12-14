@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
-  listClients, setRole, listAccounts, listGroupAccounts, listAdminActions, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser,
+  listClients, setRole, setNewPassword, deleteLogin, listAccounts, listGroupAccounts, listAdminActions, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person } from './types';
@@ -1180,6 +1180,9 @@ function groupMates(cid: string): AdAccount[] {
   const gid = clientAccounts(cid).find((a) => a.group_id)?.group_id;
   return gid ? state.accounts.filter((a: AdAccount) => a.group_id === gid && a.client_id !== cid) : [];
 }
+const grantText = (role: string, cid: string) => role === 'tsm_admin'
+  ? 'Giving ADMIN access to everything'
+  : `Giving CLIENT access to ${clientInfo(cid).name}`;
 function clientOptions(selected: string) {
   return clientList().map((c) => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
 }
@@ -1188,7 +1191,7 @@ function modalHTML() {
   const { kind, arg } = state.modal;
   const close = `<button type="button" class="icon-btn press" data-close aria-label="Close">${ph('x')}</button>`;
   if (kind === 'invite') {
-    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">Invite a person</h2><p class="sub">They get an email with a link to set a password and sign in.</p></div>${close}</div>
+    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">Invite a person</h2><p class="sub">They get an email with their login and a temporary password. They choose their own password the first time they sign in.</p></div>${close}</div>
     <form class="form" data-form="invite" novalidate>
       <div class="two"><div class="field"><label for="iname">Full name</label><input id="iname" name="name" placeholder="Their name" autocomplete="off" required></div>
       <div class="field"><label for="iemail">Email</label><input id="iemail" name="email" type="email" placeholder="name@company.com" autocomplete="off" required></div></div>
@@ -1198,15 +1201,15 @@ function modalHTML() {
       ${groupMates(state.draft.clientId).length ? `<label class="check"><input type="checkbox" name="wholegroup"> Also give access to the rest of this group (${groupMates(state.draft.clientId).map((x) => esc(x.name)).join(', ')})</label>` : ''}
       <p class="hint" id="modalNote">${esc(clientScopeNote(state.draft.clientId))}</p>
       </div>
-      <label class="check"><input type="checkbox" name="genpw"> Create the login now with a generated password (shown once) instead of emailing an invite link</label>
+      <p class="hint" id="grantNote"><b>${esc(grantText('client', state.draft.clientId))}</b></p>
       <p class="hint" id="adminNote" hidden>This person will see every client and can invite, remove and promote other people. Only invite someone you fully trust.</p>
       <p class="form-error" id="modalErr" role="alert"></p>
-      <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Send invite</button></div>
+      <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Create login &amp; email</button></div>
     </form></div>`;
   }
   if (kind === 'creds') {
     const c = state.draft.creds || {};
-    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">Login created</h2><p class="sub">Copy these now. The password is shown only once and is not stored by the portal.</p></div>${close}</div>
+    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">Login created</h2><p class="sub">${esc(c.note || 'Copy these now.')} The password is shown only once and is not stored by the portal.</p></div>${close}</div>
     <div class="form"><div class="field"><label>Email</label><input value="${esc(c.email || '')}" readonly></div>
     <div class="field"><label>Password</label><input value="${esc(c.password || '')}" readonly onfocus="this.select()"></div>
     <div class="modal-f"><button type="button" class="btn btn-dark press" data-close>I have copied it</button></div></div></div>`;
@@ -1236,7 +1239,8 @@ function modalHTML() {
     <div class="form">
       <div class="field"><label for="ecl">Client</label><input id="ecl" value="${esc(clientInfo(p.client_id).name)}" disabled><span class="hint">Access is per client: ${esc(clientScopeNote(p.client_id))} Clients can't be moved between companies. Invite them again instead.</span></div>
       <p class="form-error" id="modalErr" role="alert"></p>
-      <p class="confirm-note" id="removeNote" hidden>They lose access right away. You can invite them again later.</p>
+      <label class="check"><input type="checkbox" id="alsoDelete"> Also delete their login so this email can be invited again</label>
+      <p class="confirm-note" id="removeNote" hidden>They lose access right away.</p>
       <div class="modal-f"><button type="button" class="btn btn-quiet press" data-makeadmin>Make admin</button><button type="button" class="btn btn-quiet btn-remove press" data-remove>Remove access</button><button type="button" class="btn btn-dark press" data-close>Done</button></div>
     </div></div>`;
   }
@@ -1267,6 +1271,34 @@ function viewLogin() {
     <p class="fine">Access is invite-only. No invite? Ask your TSM account manager.</p>
   </form></div></div>`;
 }
+function viewSetPw() {
+  const busy = state.authBusy;
+  return `<div class="login"><div class="login-form" style="margin:auto"><form class="lf" data-form="setpw" novalidate>
+    <div><h1>Set your new password</h1><p class="sub">Your login was created by TSM. Choose your own password to continue.</p></div>
+    ${state.authError ? `<p class="login-error" role="alert">${esc(state.authError)}</p>` : ''}
+    <div class="field"><label for="np1">New password</label><input id="np1" name="p1" type="password" autocomplete="new-password" minlength="8" required></div>
+    <div class="field"><label for="np2">Repeat it</label><input id="np2" name="p2" type="password" autocomplete="new-password" minlength="8" required></div>
+    <button class="btn btn-dark btn-full press" type="submit" ${busy ? 'disabled' : ''}>${busy ? 'Saving…' : 'Save and continue'}</button>
+  </form></div></div>`;
+}
+async function submitSetPw(f: HTMLFormElement) {
+  const fd = new FormData(f);
+  const p1 = String(fd.get('p1') || '');
+  const p2 = String(fd.get('p2') || '');
+  if (p1.length < 8) { state.authError = 'Use at least 8 characters.'; render(); return; }
+  if (p1 !== p2) { state.authError = 'The two passwords do not match.'; render(); return; }
+  state.authBusy = true; state.authError = ''; render();
+  try {
+    await setNewPassword(p1);
+    const me = { ...state.me, must_change_password: false } as Me;
+    state.authBusy = false;
+    await doStartSession(me);
+  } catch (e) {
+    state.authBusy = false;
+    state.authError = errMsg(e);
+    render();
+  }
+}
 function bindParallax() {
   const art = document.getElementById('art');
   if (!art) return;
@@ -1294,6 +1326,7 @@ function restoreFocus(sel?: string) {
 }
 function render(keepFocus?: string) {
   if (state.screen === 'boot') { root.innerHTML = splash(); return; }
+  if (state.screen === 'setpw') { root.innerHTML = viewSetPw(); restoreFocus(keepFocus); return; }
   if (state.screen === 'login') { root.innerHTML = viewLogin(); bindParallax(); restoreFocus(keepFocus); return; }
   if (!isAdmin() && !['client', 'settings'].includes(state.view)) state.view = 'client';
   const views: Record<string, () => string> = { home: viewHome, meta: viewMeta, access: viewAccess, settings: viewSettings, client: viewClient };
@@ -1351,6 +1384,8 @@ function refreshModal() {
   if (!state.modal) return;
   const note = document.getElementById('modalNote');
   if (note) note.textContent = clientScopeNote(state.draft.clientId);
+  const grant = document.getElementById('grantNote');
+  if (grant) grant.innerHTML = `<b>${esc(grantText('client', state.draft.clientId))}</b>`;
 }
 function closeModal() {
   if (!state.modal) return;
@@ -1454,9 +1489,10 @@ async function doRefresh() {
   }
   if (result?.ok) ensureSync();
 }
-async function doRevoke(userId: string, name: string) {
+async function doRevoke(userId: string, name: string, deleteToo = false) {
   try {
     await revokeUser(userId);
+    if (deleteToo) await deleteLogin(userId);
     toast(`Access removed for ${name}`);
     closeModal();
     await ensurePeople(true);
@@ -1501,19 +1537,19 @@ async function submitInvite(f: HTMLFormElement) {
   modalError('');
   modalBusy(true, 'Sending…');
   try {
-    const res = await inviteUser({ email, full_name: name, client_id: role === 'client' ? clientId : undefined, role, generate_password: !!fd.get('genpw') });
+    const res = await inviteUser({ email, full_name: name, client_id: role === 'client' ? clientId : undefined, role, portal_url: location.origin });
     if (role === 'client' && fd.get('wholegroup') && res?.user_id) await grantClients(res.user_id, groupMates(clientId).map((x) => x.client_id));
     if (res?.password) {
       state.modal = { kind: 'creds' };
-      state.draft = { creds: { email: res.email || email, password: res.password } };
+      state.draft = { creds: { email: res.email || email, password: res.password, note: res.note ? res.note.charAt(0).toUpperCase() + res.note.slice(1) + '.' : '' } };
       scrim.innerHTML = modalHTML();
     } else {
-      toast(`Invite sent to ${email}`);
+      toast(`Login created and emailed to ${email}`);
       closeModal();
     }
     await ensurePeople(true);
   } catch (e) {
-    modalBusy(false, 'Send invite');
+    modalBusy(false, 'Create login & email');
     modalError(errMsg(e));
   }
 }
@@ -1527,6 +1563,14 @@ function startSession(me: Me): Promise<void> {
   return sessionP;
 }
 async function doStartSession(me: Me) {
+  if (me.must_change_password) {
+    state.me = me;
+    state.screen = 'setpw';
+    state.authBusy = false;
+    state.authError = '';
+    render();
+    return;
+  }
   state.me = me;
   state.role = me.role === 'tsm_admin' ? 'admin' : 'client';
   state.authError = '';
@@ -1687,7 +1731,7 @@ document.addEventListener('click', (e) => {
     if (!p) return;
     if (b.dataset.armed) {
       b.disabled = true;
-      doRevoke(p.user_id, p.full_name || p.email).finally(() => { b.disabled = false; });
+      doRevoke(p.user_id, p.full_name || p.email, !!(document.getElementById('alsoDelete') as HTMLInputElement | null)?.checked).finally(() => { b.disabled = false; });
       return;
     }
     b.dataset.armed = '1';
@@ -1769,6 +1813,7 @@ document.addEventListener('submit', (e) => {
   const form = f.dataset.form;
   if (form === 'login') handleLogin(f);
   else if (form === 'invite') submitInvite(f);
+  else if (form === 'setpw') submitSetPw(f);
   else if (form === 'group') submitGroup(f);
 });
 
@@ -1800,6 +1845,7 @@ document.addEventListener('change', (e) => {
     const isAdm = (t as HTMLSelectElement).value === 'tsm_admin';
     (document.getElementById('clientFields') as HTMLElement).hidden = isAdm;
     (document.getElementById('adminNote') as HTMLElement).hidden = !isAdm;
+    (document.getElementById('grantNote') as HTMLElement).innerHTML = `<b>${esc(grantText(isAdm ? 'tsm_admin' : 'client', state.draft.clientId))}</b>`;
     return;
   }
   if (t.matches('[data-modalclient]')) {

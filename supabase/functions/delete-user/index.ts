@@ -1,6 +1,8 @@
-// delete-user: admin-only. Permanently deletes a client person: auth user, profile and client_users links.
+// delete-user: admin-only. Deletes a person's LOGIN so the email can be invited again.
 // Body: { user_id }
-// Refuses to delete a TSM admin or the caller. NOT DEPLOYED until the owner approves.
+// Removes: client_users links, the profiles row and the auth user. Never touches ad data, clients or groups.
+// Refuses: yourself, and any TSM admin (demote them first with set-role). This also protects the last admin.
+// Logs 'revoke' to admin_actions (best effort). NOT DEPLOYED until reviewed.
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders, json } from '../_shared/cors.ts';
@@ -16,7 +18,6 @@ async function handle(req: Request): Promise<Response> {
 
   const authHeader = req.headers.get('Authorization') ?? '';
   if (!authHeader.startsWith('Bearer ')) return json({ ok: false, message: 'Sign in required' }, 401);
-
   const userClient = createClient(SUPABASE_URL, ANON_KEY, {
     global: { headers: { Authorization: authHeader } },
     auth: { persistSession: false, autoRefreshToken: false },
@@ -24,12 +25,8 @@ async function handle(req: Request): Promise<Response> {
   const { data: userData, error: userErr } = await userClient.auth.getUser();
   if (userErr || !userData.user) return json({ ok: false, message: 'Sign in required' }, 401);
 
-  const admin = createClient(SUPABASE_URL, SERVICE_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-
-  const { data: caller, error: callerErr } = await admin
-    .from('profiles').select('role').eq('id', userData.user.id).maybeSingle();
+  const admin = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { data: caller, error: callerErr } = await admin.from('profiles').select('role').eq('id', userData.user.id).maybeSingle();
   if (callerErr) return json({ ok: false, message: 'Could not verify role' }, 500);
   if (caller?.role !== 'tsm_admin') return json({ ok: false, message: 'Admins only' }, 403);
 
@@ -37,39 +34,31 @@ async function handle(req: Request): Promise<Response> {
   try { body = await req.json(); } catch { return json({ ok: false, message: 'Body must be JSON' }, 400); }
   const target = typeof body.user_id === 'string' ? body.user_id.trim() : '';
   if (!UUID_RE.test(target)) return json({ ok: false, message: 'user_id must be a UUID' }, 400);
-  if (target === userData.user.id) return json({ ok: false, message: 'You cannot delete yourself' }, 400);
+  if (target === userData.user.id) return json({ ok: false, message: 'You cannot delete your own login' }, 400);
 
-  const { data: prof, error: profErr } = await admin
-    .from('profiles').select('email,role').eq('id', target).maybeSingle();
+  const { data: prof, error: profErr } = await admin.from('profiles').select('email,role').eq('id', target).maybeSingle();
   if (profErr) return json({ ok: false, message: 'Could not load the person' }, 500);
-  if (prof?.role === 'tsm_admin') return json({ ok: false, message: 'TSM admins cannot be deleted here' }, 403);
+  if (prof?.role === 'tsm_admin') return json({ ok: false, message: 'Demote this admin to client first (Make client), then delete the login.' }, 400);
 
-  // Links first, then the auth user (the profile row goes with it if it references auth.users on delete cascade;
-  // the explicit delete below covers the case where it does not).
   const { error: linkErr } = await admin.from('client_users').delete().eq('user_id', target);
   if (linkErr) return json({ ok: false, message: 'Could not remove access links' }, 500);
+  const { error: profDelErr } = await admin.from('profiles').delete().eq('id', target);
+  if (profDelErr) return json({ ok: false, message: 'Could not remove the profile row' }, 500);
   const { error: authErr } = await admin.auth.admin.deleteUser(target);
   if (authErr && !/not found/i.test(authErr.message)) return json({ ok: false, message: authErr.message }, 500);
-  const { error: delProfErr } = await admin.from('profiles').delete().eq('id', target);
-  if (delProfErr) return json({ ok: false, message: 'Login deleted but the profile row could not be removed' }, 500);
 
-  // Best effort: the log table (migration 0010) may not exist yet.
   const { error: logErr } = await admin.from('admin_actions').insert({
     actor_id: userData.user.id,
     actor_email: userData.user.email ?? null,
-    action: 'delete_user',
+    action: 'revoke',
     target_email: prof?.email ?? null,
+    detail: { deleted_login: true },
   });
   if (logErr) console.warn('admin_actions insert skipped:', logErr.message);
 
-  return json({ ok: true, message: 'Person deleted' });
+  return json({ ok: true, message: 'Login deleted' });
 }
 
 Deno.serve(async (req) => {
-  try {
-    return await handle(req);
-  } catch (err) {
-    console.error('delete-user unexpected error', err);
-    return json({ ok: false, message: 'Unexpected error' }, 500);
-  }
+  try { return await handle(req); } catch (err) { console.error('delete-user unexpected error', err); return json({ ok: false, message: 'Unexpected error' }, 500); }
 });
