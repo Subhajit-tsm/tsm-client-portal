@@ -1246,11 +1246,13 @@ export async function resetPassword(userId: string, mode: 'password' | 'link', s
 
 // ---------- lost clients (super admin only; table client_status, migration 0014) ----------
 // Every account is active unless a row says 'lost'. A missing table, or any read error, means none are lost.
+// Build-time switch: VITE_ENABLE_LOST_CLIENT=true (set in .env.staging only). Off = no lost-client UI, queries or badges.
+export const lostEnabled = import.meta.env.VITE_ENABLE_LOST_CLIENT === 'true'
 let lostIds = new Set<string>()
-export const isLost = (clientId: string | null | undefined): boolean => !!clientId && lostIds.has(clientId)
+export const isLost = (clientId: string | null | undefined): boolean => lostEnabled && !!clientId && lostIds.has(clientId)
 export async function loadLost(): Promise<void> {
   lostIds = new Set()
-  if (isDemo()) return
+  if (isDemo() || !lostEnabled) return
   const { data, error } = await db().from('client_status').select('client_id').eq('status', 'lost')
   if (!error) lostIds = new Set(((data ?? []) as { client_id: string }[]).map((r) => r.client_id))
 }
