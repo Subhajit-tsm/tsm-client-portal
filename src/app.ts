@@ -143,6 +143,7 @@ const state: any = {
   metric: 'leads',
   q: '',
   filter: 'all',
+  campFilter: 'all', // campaign status filter on a client page: all | active | paused | notactive | archived | deleted
   projOpen: true,
   dateOpen: null as string | null,
   sideOpen: false,
@@ -458,6 +459,22 @@ function campaignState(accId: string, c: any): { label: string; cls: string; ico
   }
   return null;
 }
+// Filter bucket of a campaign, from the same status sources as campaignState (agent-checked status first).
+// 'active' means running with a fresh status. A campaign stored as active but with no recent spend, or with an
+// unknown status, is neither active nor paused: it only appears under "Not active".
+type CampBucket = 'active' | 'paused' | 'archived' | 'deleted' | 'other';
+function campaignBucket(accId: string, c: any): CampBucket {
+  const current = state.cstatus[accId]?.get(c.id);
+  const fresh = current || state.recent[accId]?.get(c.id);
+  const st = (fresh || c.status || '').toUpperCase();
+  if (st === 'ARCHIVED') return 'archived';
+  if (st === 'DELETED') return 'deleted';
+  if (st.includes('PAUSED')) return 'paused';
+  if (st === 'ACTIVE' && fresh) return 'active';
+  return 'other';
+}
+const CAMP_FILTERS: [string, string][] = [['all', 'All'], ['active', 'Active'], ['paused', 'Paused'], ['notactive', 'Not active'], ['archived', 'Archived'], ['deleted', 'Deleted']];
+const campMatches = (f: string, b: CampBucket) => f === 'all' || (f === 'notactive' ? b !== 'active' : f === b);
 const stateBadge = (accId: string, c: any) => { const s = campaignState(accId, c); return s ? ` <span class="badge ${s.cls}" title="${esc(s.tip)}">${ph(s.icon)}${s.label}</span>` : ''; };
 
 // One row per campaign. Its kind is its outcome kind with the most results, else its largest kind,
@@ -903,7 +920,10 @@ function viewClient() {
   const V = (f: () => string) => (empty || !t.heads ? '—' : f());
   const data = dayAgg(d.cur);
   const trendData = state.metric === 'cpl' ? data.filter((x: any) => x.cpr != null) : data;
-  const camps = campaignsOf(d.cur);
+  const allCamps = campaignsOf(d.cur);
+  const bucketCount: Record<string, number> = { all: allCamps.length, active: 0, paused: 0, archived: 0, deleted: 0, notactive: 0 };
+  for (const x of allCamps) { const b = campaignBucket(a.id, x); bucketCount[b === 'other' ? 'notactive' : b]++; if (b !== 'active' && b !== 'other') bucketCount.notactive++; }
+  const camps = allCamps.filter((x: any) => campMatches(state.campFilter, campaignBucket(a.id, x)));
   const kindRows = kindsOf(d.cur);
   const outcomeKinds = kindRows.some((k: any) => k.isOutcome);
   const typeRowsHTML = kindRows.map((k: any) => {
@@ -965,19 +985,20 @@ function viewClient() {
         ${fundsBlock}
       </div>`}
       <div class="card"><div class="card-h"><div class="ttl">${i3d('bars', 32)}<div><h2>Spend by campaign</h2><p>Share of ${inr(t.spend, cur)}</p></div></div></div>
-        ${spendSplit(camps, t.spend, cur)}</div>
+        ${spendSplit(allCamps, t.spend, cur)}</div>
       ${kindRows.length > 1 ? typeCard : ''}
     </div>
   </section>
 
-  <section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Campaign breakdown</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')} · ${esc(R.label)}</p></div></div></div>
+  <section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Campaign breakdown</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}${state.campFilter !== 'all' ? ` of ${allCamps.length}` : ''} · ${esc(R.label)}</p></div></div></div>
+    ${allCamps.length ? `<div class="chips" role="group" aria-label="Campaign status filter" style="margin:0 0 12px">${CAMP_FILTERS.map(([k, l]) => `<button class="press" data-campfilter="${k}" aria-pressed="${state.campFilter === k}">${l} (${bucketCount[k]})</button>`).join('')}</div>` : ''}
     ${camps.length ? `<div class="tbl-wrap desk-only"><table><thead><tr><th>Campaign name</th><th>Status</th><th>Spend</th><th>Results</th><th>Cost per result</th><th>Clicks</th><th><abbr title="Times your ads were shown on screen">Impressions</abbr></th><th><abbr title="Click-through rate: clicks ÷ impressions">CTR</abbr></th></tr></thead>
     <tbody>${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b></td><td>${stateBadge(a.id, x).trim() || '—'}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
     <div class="mcards">${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<div class="mcard"><div class="mh"><b>${esc(x.name)}</b>${stateBadge(a.id, x)}</div><div class="mgrid">
       <div><span>Spend</span><b>${inr(x.spend, cur)}</b></div><div><span>Results</span><b>${resultLabel(x)}</b></div>
       <div><span>Cost per result</span><b>${x.cost != null ? inr2(x.cost, cur) : '—'}</b></div><div><span>Clicks</span><b>${num(x.clicks)}</b></div>
       <div><span>Impressions</span><b>${num(x.impr)}</b></div><div><span>CTR</span><b>${pct(ctr)}</b></div></div></div>`; }).join('')}</div>
-    <p class="note" style="margin:16px 0 0">Cost per result and CTR are worked out by the portal from Meta's spend, results, clicks and impressions (calc). Results are counted per type, so reach and other non-outcome types are never added into a result total.</p>` : '<p class="empty-note">No campaigns in this range yet.</p>'}
+    <p class="note" style="margin:16px 0 0">Cost per result and CTR are worked out by the portal from Meta's spend, results, clicks and impressions (calc). Results are counted per type, so reach and other non-outcome types are never added into a result total.</p>` : allCamps.length ? `<p class="empty-note">No ${esc((CAMP_FILTERS.find(([k]) => k === state.campFilter) || ['', ''])[1].toLowerCase())} campaigns in this range. <button class="link-btn press" data-campfilter="all">Show all</button></p>` : '<p class="empty-note">No campaigns in this range yet.</p>'}
   </section></div>`;
 }
 
@@ -1785,6 +1806,7 @@ document.addEventListener('click', (e) => {
     afterNavigate();
     return;
   }
+  if (d.campfilter) { state.campFilter = d.campfilter; render(); return; }
   if (d.metric) { state.metric = d.metric; render(`[data-metric="${d.metric}"]`); return; }
   if (d.filter) {
     state.filter = d.filter;
