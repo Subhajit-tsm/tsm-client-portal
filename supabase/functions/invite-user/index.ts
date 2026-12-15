@@ -77,10 +77,25 @@ async function sendCredentials(to: string, name: string, access: string, link: s
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: EMAIL_FROM, to: [to], subject: 'Your tsm. client portal login', html }),
     });
-    return res.ok ? null : `sender returned ${res.status}`;
+    if (res.ok) return null;
+    const detail = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 200);
+    console.warn('resend rejected', res.status, detail);
+    return `sender returned ${res.status}${detail ? ': ' + detail : ''}`;
   } catch {
     return 'sender unreachable';
   }
+}
+
+// Finds an auth user by email (the admin API has no lookup by email). Pages through at most 5,000 users.
+async function findAuthUser(admin: ReturnType<typeof createClient>, email: string) {
+  for (let page = 1; page <= 5; page++) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) return null;
+    const hit = data.users.find((u) => (u.email ?? '').toLowerCase() === email);
+    if (hit) return hit;
+    if (data.users.length < 1000) return null;
+  }
+  return null;
 }
 
 async function handle(req: Request): Promise<Response> {
@@ -185,24 +200,34 @@ async function handle(req: Request): Promise<Response> {
   // portal_url. The older live portal sends neither and has no "set your new password" screen, so it keeps the invite link.
   const useCredentials = body.generate_password === true || (body.generate_password !== false && typeof body.portal_url === 'string');
   const password = useCredentials ? generatePassword() : null;
-  const { data: invited, error: inviteErr } = password
-    ? await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName, must_change_password: true } })
+  let { data: invited, error: inviteErr } = password
+    ? await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName } })
     : await admin.auth.admin.inviteUserByEmail(email, {
         data: { full_name: fullName },
         redirectTo: PORTAL_URL || undefined,
       });
   if (inviteErr || !invited?.user) {
     const exists = (inviteErr as { code?: string } | null)?.code === 'email_exists' || /already.*(registered|exists)/i.test(inviteErr?.message ?? '');
-    if (exists) {
+    if (!exists) return json({ ok: false, message: inviteErr?.message ?? 'Invite failed' }, 409);
+    // The email has a sign-in. If it has no profile (a leftover from a failed invite), repair it instead of blocking.
+    const orphan = await findAuthUser(admin, email);
+    const { data: prof } = orphan ? await admin.from('profiles').select('id,role').eq('id', orphan.id).maybeSingle() : { data: null };
+    if (!orphan || prof) {
       return json({
         ok: false,
         code: 'email_exists',
-        message: 'This email already has a login. Use Edit person to change access, or Remove access + delete login to re-invite.',
+        message: prof && prof.role !== 'client'
+          ? 'This email belongs to an admin. Change their role from People first.'
+          : 'This email already has a login. Use Edit person to change access.',
       }, 409);
     }
-    return json({ ok: false, message: inviteErr?.message ?? 'Invite failed' }, 409);
+    if (password) {
+      const { error: pwErr } = await admin.auth.admin.updateUserById(orphan.id, { password, email_confirm: true });
+      if (pwErr) return json({ ok: false, message: 'Could not repair this login' }, 500);
+    }
+    invited = { user: orphan } as typeof invited;
   }
-  const userId = invited.user.id;
+  const userId = invited!.user.id;
 
   // 6. Profile. The auth trigger may already have created it; upsert is idempotent.
   const { error: profileUpsertErr } = await admin.from('profiles').upsert(

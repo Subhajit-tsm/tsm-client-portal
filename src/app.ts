@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
-  listClients, setRole, setNewPassword, deleteLogin, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
+  listClients, setRole, setNewPassword, deleteLogin, resetPassword, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -1294,6 +1294,8 @@ function roleBlock(p: Person) {
 function clientOptions(selected: string) {
   return clientList().map((c) => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
 }
+const resetBlock = (p: Person) => p.user_id === state.me?.id ? '' : `<div class="field"><label>Password</label><p class="hint">Passwords cannot be read back. Make a new one and pass it on.</p>
+      <button type="button" class="btn btn-quiet press" data-genpw>Generate new password</button> <button type="button" class="btn btn-quiet press" data-genlink>Make a reset link</button></div>`;
 function modalHTML() {
   if (!state.modal) return '';
   const { kind, arg } = state.modal;
@@ -1310,17 +1312,18 @@ function modalHTML() {
         <p class="hint" id="modalNote">${esc(inviteNote(state.draft.clientId ? 1 : 0))}</p></div>
       </div>
       <p class="hint" id="grantNote"><b>${esc(grantText('client', state.draft.clientId))}</b></p>
-      <p class="hint" id="adminNote" hidden>Admins see only the clients you assign them after the invite. Super admins see every client and manage admins: only invite someone you fully trust.</p>
+      <div class="field" id="adminLimit" hidden><label for="alimit">Client limit for this admin</label><input id="alimit" name="alimit" type="number" min="0" inputmode="numeric" placeholder="Leave empty to use the default"><span class="hint">Tick the clients above to assign them now. The admin sees only those.</span></div>
+      <p class="hint" id="adminNote" hidden>Super admins see every client and manage admins: only invite someone you fully trust.</p>
       <p class="form-error" id="modalErr" role="alert"></p>
       <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Create login &amp; email</button></div>
     </form></div>`;
   }
   if (kind === 'creds') {
     const c = state.draft.creds || {};
-    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">Login created</h2><p class="sub">${esc(c.note || 'Copy these now.')} The password is shown only once and is not stored by the portal.</p></div>${close}</div>
+    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${esc(c.title || 'Login created')}</h2><p class="sub">${esc(c.note || 'Copy these now.')} ${c.link ? 'The link works once and is not stored by the portal.' : 'The password is shown only once and is not stored by the portal.'}</p></div>${close}</div>
     <div class="form"><div class="field"><label>Email</label><input value="${esc(c.email || '')}" readonly></div>
-    <div class="field"><label>Password</label><input value="${esc(c.password || '')}" readonly onfocus="this.select()"></div>
-    <div class="modal-f"><button type="button" class="btn btn-dark press" data-close>I have copied it</button></div></div></div>`;
+    <div class="field"><label>${c.link ? 'Reset link' : 'Password'}</label><input id="credval" value="${esc(c.link || c.password || '')}" readonly onfocus="this.select()"></div>
+    <div class="modal-f"><button type="button" class="btn btn-ghost press" data-copycred>Copy</button><button type="button" class="btn btn-dark press" data-close>I have copied it</button></div></div></div>`;
   }
   if (kind === 'group') {
     const g = listKnownGroups().find((x) => x.id === arg);
@@ -1339,7 +1342,7 @@ function modalHTML() {
     if (p.role !== 'client') {
       return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${esc(p.full_name || p.email)}</h2><p class="sub">${esc(p.email)} · ${ROLE_LABEL[p.role]}</p></div>${close}</div>
       <p class="hint">${p.role === 'super_admin' ? 'Super admins see every client, refresh data and manage admins.' : 'Admins see only the clients assigned to them (Admins tab).'}</p>
-      ${p.user_id === state.me?.id ? '<p class="hint">This is you. You cannot change your own role.</p>' : `<div class="form">${roleBlock(p)}${isSuper() && p.role === 'admin' ? '<button type="button" class="btn btn-quiet btn-remove press" data-removeadmin>Remove admin access</button><p class="hint">Keeps their login, email and profile. They become a client with no clients, so they see nothing.</p>' : ''}<p class="form-error" id="modalErr" role="alert"></p></div>`}
+      ${p.user_id === state.me?.id ? '<p class="hint">This is you. You cannot change your own role.</p>' : `<div class="form">${roleBlock(p)}${isSuper() && p.role === 'admin' ? '<button type="button" class="btn btn-quiet btn-remove press" data-removeadmin>Remove admin access</button><p class="hint">Keeps their login, email and profile. They become a client with no clients, so they see nothing.</p>' : ''}${isSuper() ? resetBlock(p) : ''}<p class="form-error" id="modalErr" role="alert"></p></div>`}
       <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Close</button></div></div>`;
     }
     const ids = p.client_ids ?? (p.client_id ? [p.client_id] : []);
@@ -1351,6 +1354,7 @@ function modalHTML() {
         : '<span class="hint">No clients. This login still exists but sees nothing. Invite them to a client to give access again.</span>'}</div>
       <p class="form-error" id="modalErr" role="alert"></p>
       ${ids.length ? '<button type="button" class="btn btn-quiet btn-remove press" data-removeclients>Remove ticked clients</button>' : ''}
+      ${resetBlock(p)}
       ${roleBlock(p)}
       <div class="danger-zone"><b>Danger zone</b><p class="hint">Delete login removes their sign-in, email and profile for good. They can be invited again later.</p>
         <button type="button" class="btn btn-quiet btn-remove press" data-deletelogin>Delete login…</button></div>
@@ -1624,6 +1628,15 @@ async function submitGroup(f: HTMLFormElement) {
     modalError(errMsg(e));
   }
 }
+// A new admin: set their client limit, then assign the ticked clients (the database enforces the limit).
+async function setupAdmin(userId: string, clientIds: string[], limit: string) {
+  try {
+    if (limit !== '') await setAdminLimit(userId, Math.max(0, Math.floor(Number(limit)) || 0));
+    for (const c of clientIds) await assignClient(userId, c, true);
+  } catch (e) {
+    toast(`Admin created, but: ${errMsg(e)}. Set it in the Admins tab.`, 'error');
+  }
+}
 async function submitInvite(f: HTMLFormElement) {
   const fd = new FormData(f);
   const name = String(fd.get('name') || '').trim();
@@ -1640,6 +1653,7 @@ async function submitInvite(f: HTMLFormElement) {
   modalBusy(true, 'Sending…');
   try {
     const res = await inviteUser({ email, full_name: name, client_ids: role === 'client' ? clientIds : undefined, role, portal_url: location.origin });
+    if (role === 'admin' && res?.user_id) await setupAdmin(res.user_id, clientIds, String(fd.get('alimit') || '').trim());
     if (res?.existing) {
       toast(res.message || 'Access added');
       closeModal();
@@ -1667,14 +1681,6 @@ function startSession(me: Me): Promise<void> {
   return sessionP;
 }
 async function doStartSession(me: Me) {
-  if (me.must_change_password) {
-    state.me = me;
-    state.screen = 'setpw';
-    state.authBusy = false;
-    state.authError = '';
-    render();
-    return;
-  }
   state.me = me;
   state.role = me.role === 'client' ? 'client' : 'admin';
   state.authError = '';
@@ -1856,6 +1862,23 @@ document.addEventListener('click', (e) => {
       .finally(() => { b.disabled = false; });
     return;
   }
+  if (d.genpw !== undefined || d.genlink !== undefined) {
+    const p = personById(state.modal?.arg);
+    if (!p) return;
+    const link = d.genlink !== undefined;
+    if (!link && !window.confirm(`Set a NEW password for ${p.full_name || p.email}?\n\nTheir old password stops working. The new one is shown once.`)) return;
+    b.disabled = true;
+    resetPassword(p.user_id, link ? 'link' : 'password')
+      .then((r) => { state.modal = { kind: 'creds' }; state.draft = { creds: { email: r.email || p.email, password: r.password, link: r.link, title: link ? 'Reset link' : 'New password', note: '' } }; scrim.innerHTML = modalHTML(); })
+      .catch((e) => modalError(errMsg(e)))
+      .finally(() => { b.disabled = false; });
+    return;
+  }
+  if (d.copycred !== undefined) {
+    const v = (document.getElementById('credval') as HTMLInputElement | null)?.value || '';
+    navigator.clipboard?.writeText(v).then(() => toast('Copied')).catch(() => toast('Select the text and copy it', 'error'));
+    return;
+  }
   if (d.deletelogin !== undefined) {
     const p = personById(state.modal?.arg);
     if (!p) return;
@@ -2001,9 +2024,10 @@ document.addEventListener('change', (e) => {
     return;
   }
   if (t.matches('[data-invrole]')) {
-    const isAdm = (t as HTMLSelectElement).value !== 'client';
-    (document.getElementById('clientFields') as HTMLElement).hidden = isAdm;
-    (document.getElementById('adminNote') as HTMLElement).hidden = !isAdm;
+    const v = (t as HTMLSelectElement).value;
+    (document.getElementById('clientFields') as HTMLElement).hidden = v === 'super_admin';
+    (document.getElementById('adminLimit') as HTMLElement).hidden = v !== 'admin';
+    (document.getElementById('adminNote') as HTMLElement).hidden = v !== 'super_admin';
     (document.getElementById('grantNote') as HTMLElement).innerHTML = `<b>${esc(grantText((t as HTMLSelectElement).value, state.draft.clientId))}</b>`;
     return;
   }

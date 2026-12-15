@@ -1212,6 +1212,19 @@ export async function deleteLogin(userId: string): Promise<void> {
   if (data && data.ok === false) throw new Error(data.message ?? 'Delete failed')
 }
 
+// Staff: set a new random password for a person, or make a recovery link. Shown once; nothing is stored.
+export async function resetPassword(userId: string, mode: 'password' | 'link'): Promise<{ email?: string; password?: string; link?: string }> {
+  if (isDemo()) throw demo.readOnlyError('Resetting a password')
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string; email?: string; password?: string; link?: string }>('reset-password', { body: { user_id: userId, mode } })
+  if (error) {
+    const status = (error as { context?: { status?: number } }).context?.status
+    if (status === 404) throw new Error("This needs the reset-password function, which isn't live yet.")
+    throw new Error(await functionErrorMessage(error))
+  }
+  if (data && data.ok === false) throw new Error(data.message ?? 'Reset failed')
+  return { email: data?.email, password: data?.password, link: data?.link }
+}
+
 // ---------- Meta access (which ad accounts the Meta login can read) ----------
 export type MetaAccessState = 'accessible' | 'mcp_blocked' | 'unsettled' | 'disabled' | 'unqueryable' | 'unknown'
 export interface MetaAccessRow {
