@@ -3,10 +3,10 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
-  listClients, setRole, setNewPassword, deleteLogin, listAccounts, listGroupAccounts, listAdminActions, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser,
+  listClients, setRole, setNewPassword, deleteLogin, listAccounts, listGroupAccounts, listAdminActions, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
 } from './data';
-import type { Me, AdAccount, Client, DailyRow, SyncRun, Person } from './types';
+import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
 
 /* ---------- assets & icons ---------- */
 const ASSET = {
@@ -116,7 +116,9 @@ const shortName = (a: AdAccount) => (a.name.split('· ')[1] || a.name).trim();
 const runway = (dl: number) => (dl < 1.5 ? 'about a day' : dl < 14 ? `about ${Math.round(dl)} days` : dl < 60 ? `about ${Math.round(dl / 7)} weeks` : '2 months or more');
 const greeting = () => { const h = istHour(new Date()); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 const dlt = (a: number | null, b: number | null) => (a != null && b != null && b !== 0 ? (a - b) / b : null);
-const isAdmin = () => state.role === 'admin';
+const isAdmin = () => state.role === 'admin'; // staff: super admin or admin
+const isSuper = () => state.me?.role === 'super_admin';
+const ROLE_LABEL: Record<Role, string> = { super_admin: 'Super admin', admin: 'Admin', client: 'Client' };
 
 /* ---------- state ---------- */
 const state: any = {
@@ -151,6 +153,7 @@ const state: any = {
   refreshing: false,
   cooldownUntil: 0,
   accessTab: 'people',
+  roleSettings: undefined as RoleSettings | null | undefined, // undefined = not loaded, null = migration 0011 not applied
   actions: undefined as any, // undefined = not loaded, null = log table missing, array = rows
   modal: null as { kind: string; arg?: string } | null,
   draft: null as any,
@@ -650,7 +653,7 @@ function topbar() {
   const R = rangeInfo();
   const me = state.me || { full_name: '', email: '' };
   const who = isAdmin() ? (me.full_name || 'Admin') : (me.full_name || me.email);
-  const sub = isAdmin() ? 'Admin · TSM' : clientInfo(state.clientId).name;
+  const sub = isAdmin() ? `${isSuper() ? 'Super admin' : 'Admin'} · TSM` : clientInfo(state.clientId).name;
   return `<header class="topbar">
     <button class="tb-btn tb-icon menu-btn press" data-side="open" aria-label="Open menu" aria-expanded="${state.sideOpen}" aria-controls="side">${ph('list')}</button>
     <img class="mob-logo" src="${ASSET.tsmFull}" alt="tsm.">
@@ -683,6 +686,7 @@ function refreshInner(label: string) {
     : left > 0 ? `${ph('clock-counter-clockwise')} Available in ${mins} min` : `${ph('arrows-clockwise')} ${label}`;
 }
 function refreshButton(label = 'Refresh all') {
+  if (!isSuper()) return ''; // only a super admin can start a sync (the trigger-sync function checks too)
   const left = Math.max(0, state.cooldownUntil - Date.now());
   const busy = state.refreshing || left > 0;
   return `<button class="btn btn-dark press" data-refresh data-label="${esc(label)}" ${busy ? 'disabled' : ''}>${refreshInner(label)}</button>`;
@@ -1099,13 +1103,18 @@ function bindTrend() {
 /* ---------- clients & access ---------- */
 function viewAccess() {
   // A client login with no client link has had its access removed: it is hidden here (the account itself is kept).
-  const people = state.people ? state.people.filter((p: Person) => p.role === 'tsm_admin' || p.client_id) : state.people;
+  const sup = isSuper();
+  // A client login with no client link has had its access removed. A plain admin only sees client logins.
+  const people = state.people ? state.people.filter((p: Person) => (sup ? p.role !== 'client' || p.client_id : p.role === 'client' && p.client_id)) : state.people;
   const clients = clientList();
   const accName = (id: string) => { const a = state.accounts.find((x: AdAccount) => x.id === id); return a ? shortName(a) : id; };
-  const isAdminPerson = (p: Person) => p.role === 'tsm_admin';
-  const clientName = (p: Person) => (p.client_id ? clientInfo(p.client_id).name : p.role === 'tsm_admin' ? 'TSM' : 'Not linked to a client');
-  const accChips = (p: Person) => isAdminPerson(p)
+  const isAdminPerson = (p: Person) => p.role !== 'client';
+  const roleBadge = (p: Person) => `<span class="badge ${p.role === 'super_admin' ? 'lime' : p.role === 'admin' ? 'good' : 'n'}">${ROLE_LABEL[p.role]}</span>`;
+  const clientName = (p: Person) => (p.client_id ? clientInfo(p.client_id).name : isAdminPerson(p) ? 'TSM' : 'Not linked to a client');
+  const accChips = (p: Person) => p.role === 'super_admin'
     ? '<span class="badge lime">All accounts</span>'
+    : p.role === 'admin'
+    ? (p.assigned_client_ids || []).map((id) => `<span class="badge n">${esc(clientInfo(id).name)}</span>`).join('') || '<span class="muted">No clients assigned</span>'
     : (p.account_ids || []).map((id) => `<span class="badge n">${esc(accName(id))}</span>`).join('') || '<span class="muted">None</span>';
   const actions = (p: Person) => `<button class="btn btn-ghost btn-sm press" data-modal="edit:${esc(p.user_id)}">Edit</button>`;
   const peopleTab = people === null
@@ -1113,18 +1122,18 @@ function viewAccess() {
     : `<section class="card">
     <div class="tbl-wrap desk-only"><table><thead><tr><th>Person</th><th class="l">Role</th><th class="l">Client</th><th>Can see</th><th><span class="sr">Actions</span></th></tr></thead>
     <tbody>${people.map((p) => `<tr><td><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(p.full_name || p.email))}</span><div><b>${esc(p.full_name || '—')}</b><span>${esc(p.email)}</span></div></div></td>
-      <td class="l"><span class="badge ${isAdminPerson(p) ? 'lime' : 'n'}">${isAdminPerson(p) ? 'Admin' : 'Client'}</span></td><td class="l">${esc(clientName(p))}</td><td><div class="access-chips">${accChips(p)}</div></td><td>${actions(p)}</td></tr>`).join('') || '<tr><td colspan="5"><div class="empty">No people yet.</div></td></tr>'}</tbody></table></div>
-    <div class="mcards">${people.map((p) => `<div class="mcard"><div class="mh"><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(p.full_name || p.email))}</span><div><b>${esc(p.full_name || '—')}</b><span>${isAdminPerson(p) ? 'Admin' : 'Client'} · ${esc(clientName(p))}</span></div></div></div>
+      <td class="l">${roleBadge(p)}</td><td class="l">${esc(clientName(p))}</td><td><div class="access-chips">${accChips(p)}</div></td><td>${actions(p)}</td></tr>`).join('') || '<tr><td colspan="5"><div class="empty">No people yet.</div></td></tr>'}</tbody></table></div>
+    <div class="mcards">${people.map((p) => `<div class="mcard"><div class="mh"><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(p.full_name || p.email))}</span><div><b>${esc(p.full_name || '—')}</b><span>${ROLE_LABEL[p.role]} · ${esc(clientName(p))}</span></div></div></div>
       <div class="access-chips" style="justify-content:flex-start">${accChips(p)}</div><div class="mrow">${actions(p)}</div></div>`).join('')}</div></section>`;
   const groupsHtml = `<section class="card" style="margin-bottom:12px"><div class="card-h"><div class="ttl"><div><h2>Groups</h2><p>Ad accounts that belong to one client company</p></div></div><button class="btn btn-ghost btn-sm press" data-modal="group">${ph('plus')} New group</button></div>
     <div class="rows">${listKnownGroups().map((g) => { const m = state.accounts.filter((a: AdAccount) => a.group_id === g.id); return `<div class="r" style="flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>${esc(g.name)}</b><span class="sub" style="display:block">${m.length ? m.map((a: AdAccount) => esc(a.client_name)).join(', ') : 'No accounts yet'}</span></div><span class="badge n">${m.length} ${m.length === 1 ? 'account' : 'accounts'}</span><button class="btn btn-ghost btn-sm press" data-modal="group:${esc(g.id)}">Edit</button></div>`; }).join('') || '<p class="empty-note">No groups yet.</p>'}</div></section>`;
-  const clientsTab = groupsHtml + `<section class="card"><div class="rows">${clients.map((c) => {
+  const clientsTab = (sup ? groupsHtml : '') + `<section class="card"><div class="rows">${clients.map((c) => {
     const accs = clientAccounts(c.id);
     const ppl = (people || []).filter((p) => p.client_id === c.id);
     return `<div class="r" style="flex-wrap:wrap">
     <div class="client-cell" style="flex:1;min-width:220px"><span class="mono-av" aria-hidden="true">${esc(initials(c.name))}</span><div><b>${esc(c.name)}</b><span>${accs.length} Meta ad account${accs.length === 1 ? '' : 's'}${accs.length ? ' · ' + accs.map((a) => esc(a.id)).join(', ') : ''}</span></div></div>
     ${accs[0] ? `<span class="badge ${accs[0].last_sync_ok === false ? 'bad' : accs[0].last_sync_ok ? 'good' : 'n'}" title="Last sync">${accs[0].last_sync_ok === false ? 'Sync failed' : accs[0].last_sync_ok ? 'Synced' : 'No sync yet'}${accs[0].last_sync_at ? ' · ' + esc(new Date(accs[0].last_sync_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) : ''}</span>` : ''}
-    <label class="acct-select"><span class="sr">Group for ${esc(c.name)}</span><select data-clientgroup="${esc(c.id)}"><option value="">No group</option>${listKnownGroups().map((g) => `<option value="${esc(g.id)}" ${accs[0]?.group_id === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}<option value="__new">New group…</option></select>${ph('caret-down')}</label>
+    ${sup ? `<label class="acct-select"><span class="sr">Group for ${esc(c.name)}</span><select data-clientgroup="${esc(c.id)}"><option value="">No group</option>${listKnownGroups().map((g) => `<option value="${esc(g.id)}" ${accs[0]?.group_id === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}<option value="__new">New group…</option></select>${ph('caret-down')}</label>` : ''}
     <span class="badge n">${ppl.length} ${ppl.length === 1 ? 'person' : 'people'}</span><button class="btn btn-ghost btn-sm press" data-modal="invite:${esc(c.id)}">${ph('plus')} Invite</button></div>`;
   }).join('') || '<p class="empty-note">No clients yet.</p>'}</div></section>`;
   return `<div class="view">
@@ -1132,8 +1141,30 @@ function viewAccess() {
   <div class="head"><div><h1>Clients &amp; access</h1><p class="sub">Who can sign in, and which ad accounts each person can see. Clients only ever see the accounts you tick for them.</p></div>
     <div class="head-actions"><button class="btn btn-dark press" data-modal="invite">${ph('user-plus')} Invite person</button></div></div>
   ${state.dataError ? notice(state.dataError) : ''}
-  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button></div>
-  ${state.accessTab === 'people' ? peopleTab : state.accessTab === 'activity' ? activityTab() : clientsTab}</div>`;
+  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `<button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
+  ${state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
+}
+
+function adminsTab() {
+  const rs = state.roleSettings;
+  if (rs === undefined || state.people === null) return loadingCard('Loading admins…');
+  if (rs === null) return '<p class="sub">Roles are not set up in the database yet (migration 0011).</p>';
+  const admins = (state.people || []).filter((p: Person) => p.role === 'admin');
+  const clients = clientList();
+  const num = (k: string, v: number, extra = '') => `<input class="num-in" type="number" min="0" step="1" inputmode="numeric" value="${v}" data-${k} ${extra}>`;
+  const cards = admins.map((p: Person) => {
+    const used = (p.assigned_client_ids || []).length;
+    const cap = p.max_clients ?? rs.default_max_clients;
+    return `<section class="card" style="margin-top:12px"><div class="card-h"><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(p.full_name || p.email))}</span><div><b>${esc(p.full_name || '—')}</b><span>${esc(p.email)}</span></div></div>
+      <span class="badge ${used > cap ? 'bad' : 'n'}">${used} of ${cap} clients</span></div>
+      <label class="field-inline">Client limit for this admin ${num('adminlimit', cap, `data-admin="${esc(p.user_id)}" aria-label="Client limit for ${esc(p.full_name || p.email)}"`)}<span class="hint">${p.max_clients == null ? 'Using the default.' : `<button class="link-btn press" data-resetlimit="${esc(p.user_id)}">Use the default (${rs.default_max_clients})</button>`}</span></label>
+      <div class="checks">${clients.map((c) => `<label class="check"><input type="checkbox" data-assign="${esc(p.user_id)}|${esc(c.id)}" ${(p.assigned_client_ids || []).includes(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('') || '<p class="empty-note">No clients yet.</p>'}</div></section>`;
+  }).join('');
+  return `<section class="card"><div class="card-h"><div class="ttl"><div><h2>Limits</h2><p>${admins.length} of ${rs.max_admins} admins</p></div></div></div>
+    <label class="field-inline">Most admins allowed ${num('maxadmins', rs.max_admins, 'aria-label="Most admins allowed"')}</label>
+    <label class="field-inline">Clients per admin, unless set below ${num('defmax', rs.default_max_clients, 'aria-label="Default clients per admin"')}</label>
+    <p class="hint">An admin sees only the clients ticked for them, and cannot add clients, press Refresh or change roles. Make an admin from People, then tick their clients here.</p></section>
+    ${cards || '<p class="empty-note" style="margin-top:12px">No admins yet. Open a person in People and change their role to Admin.</p>'}`;
 }
 
 function activityTab() {
@@ -1201,9 +1232,20 @@ function groupMates(cid: string): AdAccount[] {
   const gid = clientAccounts(cid).find((a) => a.group_id)?.group_id;
   return gid ? state.accounts.filter((a: AdAccount) => a.group_id === gid && a.client_id !== cid) : [];
 }
-const grantText = (role: string, cid: string) => role === 'tsm_admin'
-  ? 'Giving ADMIN access to everything'
+const grantText = (role: string, cid: string) => role === 'super_admin'
+  ? 'Giving SUPER ADMIN access to everything'
+  : role === 'admin'
+  ? 'Giving ADMIN access: only the clients you assign them later'
   : `Giving CLIENT access to ${clientInfo(cid).name}`;
+// Role picker for a super admin on a person's edit screen (not for yourself).
+function roleBlock(p: Person) {
+  if (!isSuper() || p.user_id === state.me?.id) return '';
+  const opts = (['client', 'admin', 'super_admin'] as Role[]).filter((r) => r !== p.role);
+  return `<div class="field"><label for="nrole">Change role</label><select id="nrole" data-newrole>${opts.map((r) => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}</select></div>
+    <div class="field" id="keepWrap" ${opts[0] === 'client' ? '' : 'hidden'}><label for="dcl">Client they keep</label><select id="dcl">${clientOptions(clientList()[0]?.id || '')}</select></div>
+    <button type="button" class="btn btn-quiet press" data-changerole>Change role</button>
+    <p class="hint">Admin: sees only the clients you assign. Super admin: sees everything and manages admins. Going to Client clears an admin's assigned clients.</p>`;
+}
 function clientOptions(selected: string) {
   return clientList().map((c) => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
 }
@@ -1216,14 +1258,14 @@ function modalHTML() {
     <form class="form" data-form="invite" novalidate>
       <div class="two"><div class="field"><label for="iname">Full name</label><input id="iname" name="name" placeholder="Their name" autocomplete="off" required></div>
       <div class="field"><label for="iemail">Email</label><input id="iemail" name="email" type="email" placeholder="name@company.com" autocomplete="off" required></div></div>
-      <div class="field"><label for="irole">Role</label><select id="irole" name="role" data-invrole><option value="client">Client: sees only the accounts you give them</option><option value="tsm_admin">TSM admin: sees every client and manages access (needs the updated invite function)</option></select></div>
+      <div class="field"><label for="irole">Role</label><select id="irole" name="role" data-invrole><option value="client">Client: sees only the accounts you give them</option>${isSuper() ? '<option value="admin">Admin: sees only the clients you assign them</option><option value="super_admin">Super admin: sees every client and manages admins</option>' : ''}</select></div>
       <div id="clientFields">
       <div class="field"><label for="icl">Client</label><select id="icl" data-modalclient>${clientOptions(state.draft.clientId)}</select></div>
       ${groupMates(state.draft.clientId).length ? `<label class="check"><input type="checkbox" name="wholegroup"> Also give access to the rest of this group (${groupMates(state.draft.clientId).map((x) => esc(x.name)).join(', ')})</label>` : ''}
       <p class="hint" id="modalNote">${esc(clientScopeNote(state.draft.clientId))}</p>
       </div>
       <p class="hint" id="grantNote"><b>${esc(grantText('client', state.draft.clientId))}</b></p>
-      <p class="hint" id="adminNote" hidden>This person will see every client and can invite, remove and promote other people. Only invite someone you fully trust.</p>
+      <p class="hint" id="adminNote" hidden>Admins see only the clients you assign them after the invite. Super admins see every client and manage admins: only invite someone you fully trust.</p>
       <p class="form-error" id="modalErr" role="alert"></p>
       <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Create login &amp; email</button></div>
     </form></div>`;
@@ -1249,12 +1291,11 @@ function modalHTML() {
   if (kind === 'edit') {
     const p = personById(arg);
     if (!p) return `<div class="modal" role="dialog" aria-modal="true"><div class="modal-h"><div><h2 id="mt">Person not found</h2></div>${close}</div><p class="sub">Reload the page and try again.</p></div>`;
-    if (p.role === 'tsm_admin') {
-      return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${esc(p.full_name || p.email)}</h2><p class="sub">${esc(p.email)}</p></div>${close}</div>
-      <p class="hint">Admins see every client, refresh data and manage access.</p>
-      ${p.user_id === state.me?.id ? '<p class="hint">This is you. You cannot change your own role.</p>' : `<div class="field"><label for="dcl">If you make them a client, they keep</label><select id="dcl" data-demoteclient>${clientOptions(clientList()[0]?.id || '')}</select></div>
-      <p class="form-error" id="modalErr" role="alert"></p>`}
-      <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Close</button>${p.user_id === state.me?.id ? '' : '<button type="button" class="btn btn-quiet btn-remove press" data-makeclient>Make client</button>'}</div></div>`;
+    if (p.role !== 'client') {
+      return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${esc(p.full_name || p.email)}</h2><p class="sub">${esc(p.email)} · ${ROLE_LABEL[p.role]}</p></div>${close}</div>
+      <p class="hint">${p.role === 'super_admin' ? 'Super admins see every client, refresh data and manage admins.' : 'Admins see only the clients assigned to them (Admins tab).'}</p>
+      ${p.user_id === state.me?.id ? '<p class="hint">This is you. You cannot change your own role.</p>' : `<div class="form">${roleBlock(p)}<p class="form-error" id="modalErr" role="alert"></p></div>`}
+      <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Close</button></div></div>`;
     }
     return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">Edit access</h2><p class="sub">${esc(p.email)}</p></div>${close}</div>
     <div class="form">
@@ -1262,7 +1303,8 @@ function modalHTML() {
       <p class="form-error" id="modalErr" role="alert"></p>
       <label class="check"><input type="checkbox" id="alsoDelete"> Also delete their login so this email can be invited again</label>
       <p class="confirm-note" id="removeNote" hidden>They lose access right away.</p>
-      <div class="modal-f"><button type="button" class="btn btn-quiet press" data-makeadmin>Make admin</button><button type="button" class="btn btn-quiet btn-remove press" data-remove>Remove access</button><button type="button" class="btn btn-dark press" data-close>Done</button></div>
+      ${roleBlock(p)}
+      <div class="modal-f"><button type="button" class="btn btn-quiet btn-remove press" data-remove>Remove access</button><button type="button" class="btn btn-dark press" data-close>Done</button></div>
     </div></div>`;
   }
   return '';
@@ -1550,7 +1592,8 @@ async function submitInvite(f: HTMLFormElement) {
   const name = String(fd.get('name') || '').trim();
   const email = String(fd.get('email') || '').trim();
   const clientId = state.draft.clientId;
-  const role = String(fd.get('role') || 'client') === 'tsm_admin' ? 'tsm_admin' : 'client';
+  const picked = String(fd.get('role') || 'client');
+  const role: Role = isSuper() && (picked === 'admin' || picked === 'super_admin') ? picked : 'client';
   if (!name) return modalError('Add their full name.');
   if (!/^\S+@\S+\.\S+$/.test(email)) return modalError('Enter a valid email address.');
   if (role === 'client' && !clientId) return modalError('Choose a client.');
@@ -1593,7 +1636,7 @@ async function doStartSession(me: Me) {
     return;
   }
   state.me = me;
-  state.role = me.role === 'tsm_admin' ? 'admin' : 'client';
+  state.role = me.role === 'client' ? 'client' : 'admin';
   state.authError = '';
   state.authBusy = false;
   state.screen = 'boot';
@@ -1730,19 +1773,21 @@ document.addEventListener('click', (e) => {
     openModal(kind, arg);
     return;
   }
-  if (d.makeadmin !== undefined || d.makeclient !== undefined) {
+  if (d.changerole !== undefined) {
     const p = personById(state.modal?.arg);
     if (!p) return;
-    const toAdmin = d.makeadmin !== undefined;
-    const demoteTo = (document.getElementById('dcl') as HTMLSelectElement | null)?.value || '';
-    if (!toAdmin && !demoteTo) return modalError('Pick the client they keep.');
-    const msg = toAdmin
-      ? `Make ${p.full_name || p.email} an admin? They will see every client and can manage access.`
-      : `Make ${p.full_name || p.email} a client? They lose admin rights and see only ${clientInfo(demoteTo).name}.`;
+    const role = (document.getElementById('nrole') as HTMLSelectElement | null)?.value as Role | undefined;
+    if (!role) return;
+    const keep = (document.getElementById('dcl') as HTMLSelectElement | null)?.value || '';
+    if (role === 'client' && !keep) return modalError('Pick the client they keep.');
+    const who = p.full_name || p.email;
+    const msg = role === 'client' ? `Make ${who} a client? They lose staff access and see only ${clientInfo(keep).name}.`
+      : role === 'admin' ? `Make ${who} an admin? They will see only the clients you assign them.`
+      : `Make ${who} a super admin? They will see every client and manage admins.`;
     if (!window.confirm(msg)) return;
     b.disabled = true;
-    setRole(p.user_id, toAdmin ? 'tsm_admin' : 'client', toAdmin ? undefined : demoteTo)
-      .then(async () => { toast(toAdmin ? 'Now an admin' : 'Now a client'); closeModal(); await ensurePeople(true); })
+    setRole(p.user_id, role, role === 'client' ? keep : undefined)
+      .then(async () => { toast(`Now ${role === 'client' ? 'a client' : role === 'admin' ? 'an admin' : 'a super admin'}`); closeModal(); await ensurePeople(true); })
       .catch((e) => modalError(errMsg(e)))
       .finally(() => { b.disabled = false; });
     return;
@@ -1771,6 +1816,7 @@ document.addEventListener('click', (e) => {
     sendPasswordReset(state.me.email).then(() => toast('Reset link sent to your email.')).catch((err) => toast(errMsg(err), 'error'));
     return;
   }
+  if (d.resetlimit) { setAdminLimit(d.resetlimit, null).then(() => ensurePeople(true)).catch((e) => toast(errMsg(e), 'error')); return; }
   if (d.retry !== undefined) { ensureData(true); if (state.view === 'access') ensurePeople(true); return; }
   if (d.collapse !== undefined) {
     state.collapsed = !state.collapsed;
@@ -1816,6 +1862,7 @@ document.addEventListener('click', (e) => {
   }
   if (d.tab) {
     state.accessTab = d.tab;
+    if (d.tab === 'admins' && state.roleSettings === undefined) getRoleSettings().then((r) => { state.roleSettings = r; render(); }).catch(() => { state.roleSettings = null; render(); });
     if (d.tab === 'activity' && state.actions === undefined) listAdminActions().then((r) => { state.actions = r; render(); }).catch(() => { state.actions = null; render(); });
     render(`[data-tab="${d.tab}"]`);
     return;
@@ -1864,11 +1911,33 @@ document.addEventListener('change', (e) => {
     afterNavigate();
     return;
   }
+  if (t.matches('[data-newrole]')) {
+    (document.getElementById('keepWrap') as HTMLElement).hidden = (t as HTMLSelectElement).value !== 'client';
+    return;
+  }
+  if (t.matches('[data-maxadmins],[data-defmax],[data-adminlimit]')) {
+    const inp = t as HTMLInputElement;
+    const v = Math.max(0, Math.floor(Number(inp.value)));
+    if (!Number.isFinite(v) || inp.value === '') { render(); return; }
+    const job = inp.matches('[data-maxadmins]') ? setRoleSettings({ max_admins: v }).then(async () => { state.roleSettings = await getRoleSettings(); })
+      : inp.matches('[data-defmax]') ? setRoleSettings({ default_max_clients: v }).then(async () => { state.roleSettings = await getRoleSettings(); })
+      : setAdminLimit(inp.dataset.admin || '', v);
+    job.then(() => ensurePeople(true)).then(() => toast('Limit saved')).catch((e) => { toast(errMsg(e), 'error'); render(); });
+    return;
+  }
+  if (t.matches('[data-assign]')) {
+    const box = t as HTMLInputElement;
+    const [adminId, clientId] = (box.dataset.assign || '').split('|');
+    assignClient(adminId, clientId, box.checked)
+      .then(() => ensurePeople(true))
+      .catch((e) => { toast(errMsg(e), 'error'); ensurePeople(true); });
+    return;
+  }
   if (t.matches('[data-invrole]')) {
-    const isAdm = (t as HTMLSelectElement).value === 'tsm_admin';
+    const isAdm = (t as HTMLSelectElement).value !== 'client';
     (document.getElementById('clientFields') as HTMLElement).hidden = isAdm;
     (document.getElementById('adminNote') as HTMLElement).hidden = !isAdm;
-    (document.getElementById('grantNote') as HTMLElement).innerHTML = `<b>${esc(grantText(isAdm ? 'tsm_admin' : 'client', state.draft.clientId))}</b>`;
+    (document.getElementById('grantNote') as HTMLElement).innerHTML = `<b>${esc(grantText((t as HTMLSelectElement).value, state.draft.clientId))}</b>`;
     return;
   }
   if (t.matches('[data-modalclient]')) {

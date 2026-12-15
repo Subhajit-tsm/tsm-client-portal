@@ -511,3 +511,6 @@ details.how ul{margin:4px 0 0;padding-left:20px;line-height:1.7}
 .btn:disabled,.btn[disabled]{cursor:default}
 .check input:disabled{opacity:.5}
 .sr-only-ready{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+.field-inline{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 0;font-size:14px}
+.num-in{width:84px;min-height:44px;border:1px solid var(--line);border-radius:12px;padding:0 10px;background:var(--card);font:inherit}

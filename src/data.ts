@@ -1,4 +1,4 @@
-import type { AdAccount, Client, DailyRow, Me, Person, ResultType, Role, SyncRun } from './types'
+import type { AdAccount, Client, DailyRow, Me, Person, ResultType, Role, RoleSettings, SyncRun } from './types'
 import { supabase, supabaseConfigured } from './supabase'
 import * as demo from './demo'
 
@@ -120,8 +120,9 @@ function optStr(v: unknown): string | null {
 }
 
 function asRole(v: unknown): Role {
-  if (v === 'tsm_admin' || v === 'client') return v
-  throw new Error(`Unknown role "${String(v)}" on profile. Expected tsm_admin or client.`)
+  if (v === 'super_admin' || v === 'admin' || v === 'client') return v
+  if (v === 'tsm_admin') return 'super_admin' // the role name before migration 0011
+  throw new Error(`Unknown role "${String(v)}" on profile. Expected super_admin, admin or client.`)
 }
 
 function asStatus(v: unknown): 'active' | 'paused' {
@@ -944,10 +945,18 @@ export async function listPeople(): Promise<Person[]> {
   if (isDemo()) return demo.listPeople()
   const sb = db()
   const idx = await clientIndex(true)
-  const [profilesRes, accessRes] = await Promise.all([
+  const [profilesRes, accessRes, assignRes, limitRes] = await Promise.all([
     sb.from('profiles').select('id,email,full_name,role').order('full_name', { ascending: true }),
     sb.from('client_users').select('user_id,client_id'),
+    sb.from('admin_clients').select('admin_id,client_id'), // migration 0011; missing before it, so errors are ignored
+    sb.from('admin_limits').select('admin_id,max_clients'),
   ])
+  const assigned = new Map<string, string[]>()
+  for (const a of (assignRes.error ? [] : (assignRes.data ?? [])) as { admin_id: string; client_id: string }[]) {
+    assigned.set(a.admin_id, [...(assigned.get(a.admin_id) ?? []), a.client_id])
+  }
+  const limits = new Map<string, number>()
+  for (const l of (limitRes.error ? [] : (limitRes.data ?? [])) as { admin_id: string; max_clients: number }[]) limits.set(l.admin_id, l.max_clients)
   if (profilesRes.error) fail('Could not load people', profilesRes.error)
   if (accessRes.error) fail('Could not load account access', accessRes.error)
 
@@ -971,6 +980,8 @@ export async function listPeople(): Promise<Person[]> {
       role: asRole(p.role),
       client_id: clientIds[0] ?? null,
       account_ids: accountIds,
+      assigned_client_ids: assigned.get(p.id) ?? [],
+      max_clients: limits.get(p.id) ?? null,
     }
   })
 }
@@ -996,7 +1007,7 @@ export async function inviteUser(input: {
   email: string
   full_name: string
   client_id?: string
-  role?: 'client' | 'tsm_admin'
+  role?: Role
   portal_url?: string
 }): Promise<{ user_id?: string; email?: string; password?: string; email_sent?: boolean; note?: string }> {
   if (isDemo()) throw demo.readOnlyError('Inviting users')
@@ -1008,13 +1019,13 @@ export async function inviteUser(input: {
   const OLD_FN = "Admin invites need the updated invite-user function, which isn't live yet. Invite as a client for now."
   if (error) {
     const msg = await functionErrorMessage(error)
-    if (input.role === 'tsm_admin' && /client_id must be a UUID/i.test(msg)) throw new Error(OLD_FN)
+    if (input.role !== 'client' && /client_id must be a UUID/i.test(msg)) throw new Error(OLD_FN)
     if (/already has a login/i.test(msg)) throw new Error(msg)
     throw new Error(`Invite failed: ${msg}`)
   }
   if (data && (data.ok === false || data.error)) {
     const msg = (data.error ?? (data as { message?: string }).message ?? 'unknown error')
-    if (input.role === 'tsm_admin' && /client_id must be a UUID/i.test(msg)) throw new Error(OLD_FN)
+    if (input.role !== 'client' && /client_id must be a UUID/i.test(msg)) throw new Error(OLD_FN)
     if (/already has a login/i.test(msg)) throw new Error(msg)
     throw new Error(`Invite failed: ${msg}`)
   }
@@ -1105,19 +1116,50 @@ export async function grantClients(userId: string, clientIds: string[]): Promise
   }
 }
 
-// Admin: promote a person to TSM admin, or demote an admin to client (clientId = the client they keep).
-// Runs through the set-role Edge Function, which checks the caller is an admin and protects the last admin.
-export async function setRole(userId: string, role: 'tsm_admin' | 'client', clientId?: string): Promise<void> {
+// Super admin: change a person's role (clientId = the client they keep when they become a client).
+// Runs the set_user_role database function, which checks the caller is a super admin, never removes the last
+// super admin, respects the admin limit, clears an admin's client list on demotion, and logs the change.
+export async function setRole(userId: string, role: Role, clientId?: string): Promise<void> {
   if (isDemo()) throw demo.readOnlyError('Changing roles')
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string }>('set-role', {
-    body: { user_id: userId, role, client_id: clientId },
-  })
+  const { error } = await db().rpc('set_user_role', { p_user: userId, p_role: role, p_keep_client: clientId ?? null })
   if (error) {
-    const status = (error as { context?: { status?: number } }).context?.status
-    if (status === 404 || /not found/i.test(error.message)) throw new Error("Changing roles needs the set-role function, which isn't live yet.")
-    throw new Error(`Role change failed: ${await functionErrorMessage(error)}`)
+    if (/set_user_role/.test(error.message) && /(not find|does not exist)/i.test(error.message)) throw new Error("Changing roles needs database migration 0011, which isn't applied yet.")
+    throw new Error(`Role change failed: ${error.message}`)
   }
-  if (data && data.ok === false) throw new Error(`Role change failed: ${data.message ?? 'unknown error'}`)
+}
+
+// ---------- super admin: admin limits and client assignment (tables from migration 0011) ----------
+
+export async function getRoleSettings(): Promise<RoleSettings | null> {
+  if (isDemo()) return demo.getRoleSettings()
+  const { data, error } = await db().from('app_settings').select('max_admins,default_max_clients').maybeSingle()
+  if (error || !data) return null
+  return data as RoleSettings
+}
+
+export async function setRoleSettings(patch: Partial<RoleSettings>): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Changing limits')
+  const { error } = await db().from('app_settings').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', true)
+  if (error) fail('Could not save the limit', error)
+}
+
+// max = null removes the admin's own limit, so the default applies.
+export async function setAdminLimit(adminId: string, max: number | null): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Changing limits')
+  const q = max === null
+    ? db().from('admin_limits').delete().eq('admin_id', adminId)
+    : db().from('admin_limits').upsert({ admin_id: adminId, max_clients: max, updated_at: new Date().toISOString() }, { onConflict: 'admin_id' })
+  const { error } = await q
+  if (error) fail('Could not save the limit', error)
+}
+
+export async function assignClient(adminId: string, clientId: string, on: boolean): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Assigning clients')
+  const q = on
+    ? db().from('admin_clients').insert({ admin_id: adminId, client_id: clientId })
+    : db().from('admin_clients').delete().eq('admin_id', adminId).eq('client_id', clientId)
+  const { error } = await q
+  if (error) throw new Error(error.message) // the database says why, e.g. "This admin is limited to 3 clients"
 }
 
 // Admin: delete a person's login so the email can be invited again (delete-user Edge Function).

@@ -76,7 +76,11 @@ const CAMPAIGN_WEIGHT = [1.0, 0.7, 1.3, 0.5, 0.9]
 const PEOPLE: Person[] = [
   {
     user_id: ADMIN_ID, email: 'demo.admin@example.com', full_name: 'Demo Admin',
-    role: 'tsm_admin', client_id: null, account_ids: [],
+    role: 'super_admin', client_id: null, account_ids: [],
+  },
+  {
+    user_id: 'demo-admin-2', email: 'demo.admin2@example.com', full_name: 'Demo Admin Two',
+    role: 'admin', client_id: null, account_ids: [], assigned_client_ids: ['demo-client-a', 'demo-client-b'], max_clients: null,
   },
   {
     user_id: CLIENT_A_ID, email: 'demo.client.a@example.com', full_name: 'Demo Contact A',
@@ -153,7 +157,7 @@ function currentPerson(): Person {
 }
 
 function isAdminView(): boolean {
-  return currentPerson().role === 'tsm_admin'
+  return currentPerson().role === 'super_admin'
 }
 
 function visibleAccountIds(): string[] {
@@ -237,6 +241,10 @@ export function listSyncRuns(limit: number): SyncRun[] {
 
 export function triggerRefresh(): { ok: boolean; message: string; run_id?: string } {
   return { ok: false, message: 'DEMO mode: refresh is disabled. Open the live portal to request a sync.' }
+}
+
+export function getRoleSettings(): { max_admins: number; default_max_clients: number } {
+  return { max_admins: 5, default_max_clients: 10 }
 }
 
 export function listPeople(): Person[] {

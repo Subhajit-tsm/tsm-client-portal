@@ -1,7 +1,14 @@
 // Shared data contract for the TSM client portal.
 // Owned by the DATA agent. Other modules import these shapes; change them only together with every consumer.
 
-export type Role = 'tsm_admin' | 'client'
+// super_admin: everything. admin: staff who see only the clients assigned to them. client: their own client.
+export type Role = 'super_admin' | 'admin' | 'client'
+export const isStaffRole = (r: Role) => r !== 'client'
+
+export interface RoleSettings {
+  max_admins: number // how many admins may exist
+  default_max_clients: number // clients one admin may hold unless they have their own limit
+}
 export type ResultType = 'leads' | 'calls' | 'messages' | 'results'
 
 export interface Me {
@@ -57,6 +64,8 @@ export interface Person {
   role: Role
   client_id: string | null
   account_ids: string[]
+  assigned_client_ids?: string[] // admins only: clients a super admin gave them
+  max_clients?: number | null // admins only: their own client limit (null = the default)
 }
 
 export interface Client {

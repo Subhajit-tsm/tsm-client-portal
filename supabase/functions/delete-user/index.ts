@@ -1,7 +1,7 @@
-// delete-user: admin-only. Deletes a person's LOGIN so the email can be invited again.
+// delete-user: staff only. A super admin may delete any client login; an admin only logins of clients assigned to them. Deletes a person's LOGIN so the email can be invited again.
 // Body: { user_id }
 // Removes: client_users links, the profiles row and the auth user. Never touches ad data, clients or groups.
-// Refuses: yourself, and any TSM admin (demote them first with set-role). This also protects the last admin.
+// Refuses: yourself, and any admin or super admin (change their role first with set_user_role). This also protects the last admin.
 // Logs 'revoke' to admin_actions (best effort). NOT DEPLOYED until reviewed.
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -28,7 +28,8 @@ async function handle(req: Request): Promise<Response> {
   const admin = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: caller, error: callerErr } = await admin.from('profiles').select('role').eq('id', userData.user.id).maybeSingle();
   if (callerErr) return json({ ok: false, message: 'Could not verify role' }, 500);
-  if (caller?.role !== 'tsm_admin') return json({ ok: false, message: 'Admins only' }, 403);
+  const callerRole = caller?.role;
+  if (callerRole !== 'super_admin' && callerRole !== 'admin') return json({ ok: false, message: 'Admins only' }, 403);
 
   let body: { user_id?: unknown };
   try { body = await req.json(); } catch { return json({ ok: false, message: 'Body must be JSON' }, 400); }
@@ -38,7 +39,16 @@ async function handle(req: Request): Promise<Response> {
 
   const { data: prof, error: profErr } = await admin.from('profiles').select('email,role').eq('id', target).maybeSingle();
   if (profErr) return json({ ok: false, message: 'Could not load the person' }, 500);
-  if (prof?.role === 'tsm_admin') return json({ ok: false, message: 'Demote this admin to client first (Make client), then delete the login.' }, 400);
+  if (prof?.role === 'admin' || prof?.role === 'super_admin') return json({ ok: false, message: 'Make this person a client first (Change role), then delete the login.' }, 400);
+  if (callerRole === 'admin') {
+    const [{ data: theirs }, { data: mine }] = await Promise.all([
+      admin.from('client_users').select('client_id').eq('user_id', target),
+      admin.from('admin_clients').select('client_id').eq('admin_id', userData.user.id),
+    ]);
+    const mineSet = new Set((mine ?? []).map((r: { client_id: string }) => r.client_id));
+    const ids = (theirs ?? []).map((r: { client_id: string }) => r.client_id);
+    if (!ids.length || !ids.every((c: string) => mineSet.has(c))) return json({ ok: false, message: 'This person is not on your clients' }, 403);
+  }
 
   const { error: linkErr } = await admin.from('client_users').delete().eq('user_id', target);
   if (linkErr) return json({ ok: false, message: 'Could not remove access links' }, 500);

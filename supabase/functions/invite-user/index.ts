@@ -1,4 +1,6 @@
-// invite-user: admin-only. Creates a login for a person. role 'client' (default) links them to one client; role 'tsm_admin' needs no client.
+// invite-user: staff only. Creates a login for a person. role 'client' (default) links them to one client; roles 'admin' and
+// 'super_admin' need no client. A super admin may invite anyone; an admin may invite clients only for clients assigned to them
+// (admin_clients). Inviting an admin respects app_settings.max_admins. Legacy role 'tsm_admin' is treated as 'admin'.
 // Body: { email, full_name, client_id?, role?, generate_password?, portal_url? }
 // Credentials flow (generate_password: true, or portal_url sent and generate_password not false): create the user
 // with a generated password (must change it at first sign-in) and email the credentials through Resend. If the
@@ -104,7 +106,8 @@ async function handle(req: Request): Promise<Response> {
     .eq('id', userData.user.id)
     .maybeSingle();
   if (profileErr) return json({ ok: false, message: 'Could not verify role' }, 500);
-  if (profile?.role !== 'tsm_admin') return json({ ok: false, message: 'Admins only' }, 403);
+  const callerRole = profile?.role;
+  if (callerRole !== 'super_admin' && callerRole !== 'admin') return json({ ok: false, message: 'Admins only' }, 403);
 
   // 3. Validate input.
   let body: InviteBody;
@@ -117,13 +120,25 @@ async function handle(req: Request): Promise<Response> {
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
   const fullName = typeof body.full_name === 'string' ? body.full_name.trim() : '';
   const clientId = typeof body.client_id === 'string' ? body.client_id.trim() : '';
-  const role = body.role === 'tsm_admin' ? 'tsm_admin' : 'client';
+  const role = body.role === 'super_admin' ? 'super_admin' : body.role === 'admin' || body.role === 'tsm_admin' ? 'admin' : 'client';
+  if (role !== 'client' && callerRole !== 'super_admin') return json({ ok: false, message: 'Only a super admin can invite admins' }, 403);
 
   if (!EMAIL_RE.test(email)) return json({ ok: false, message: 'Valid email required' }, 400);
   if (!fullName) return json({ ok: false, message: 'Full name required' }, 400);
   if (role === 'client' && !UUID_RE.test(clientId)) return json({ ok: false, message: 'client_id must be a UUID' }, 400);
 
-  // 4. The client must exist.
+  // 4. The client must exist, and an admin must have it assigned.
+  if (role === 'client' && callerRole === 'admin') {
+    const { data: mine } = await admin.from('admin_clients').select('client_id').eq('admin_id', userData.user.id).eq('client_id', clientId).maybeSingle();
+    if (!mine) return json({ ok: false, message: 'You can only invite people to clients assigned to you' }, 403);
+  }
+  if (role === 'admin') {
+    const [{ data: set }, { count }] = await Promise.all([
+      admin.from('app_settings').select('max_admins').maybeSingle(),
+      admin.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'admin'),
+    ]);
+    if (set && (count ?? 0) >= set.max_admins) return json({ ok: false, message: `The admin limit (${set.max_admins}) is reached. Raise it first.` }, 409);
+  }
   let clientName = '';
   if (role === 'client') {
     const { data: client, error: clientErr } = await admin
@@ -174,7 +189,7 @@ async function handle(req: Request): Promise<Response> {
     );
   }
 
-  // 7. Link the user to the client (clients only; admins see everything).
+  // 7. Link the user to the client (clients only; staff are not linked).
   if (role === 'client') {
     const { data: existing, error: existingErr } = await admin
       .from('client_users')
@@ -210,7 +225,7 @@ async function handle(req: Request): Promise<Response> {
   if (logErr) console.warn('admin_actions insert skipped:', logErr.message);
 
   if (password) {
-    const access = role === 'tsm_admin' ? 'TSM admin (sees every client)' : `Client of ${clientName}`;
+    const access = role === 'super_admin' ? 'TSM super admin (sees every client)' : role === 'admin' ? 'TSM admin (sees the clients assigned to you)' : `Client of ${clientName}`;
     const link = portalLink(body.portal_url);
     const failure = link ? await sendCredentials(email, fullName, access, link, password) : 'portal link not configured';
     if (!failure) return json({ ok: true, message: `Login created and emailed to ${email}`, user_id: userId, email_sent: true });

@@ -86,6 +86,12 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Open work
 
+0. **Roles (super_admin / admin / client), migration `0011_roles.sql`, NOT APPLIED.** Code is on `dev`.
+   Needs 0009 and 0010 applied first. Try it on a Supabase dev branch, then apply with approval, then deploy
+   `invite-user`, `delete-user`, `trigger-sync` (the `set-role` function is gone; roles change through the
+   `set_user_role` database function). Until applied, the portal maps the old `tsm_admin` to super admin and the
+   Admins tab says roles are not set up. Defaults chosen: only a super admin adds clients and presses Refresh.
+
 1. **Paste agent prompt v17 into Claude Console** (`supabase/AGENT-SYSTEM-PROMPT-v17.md`; it includes everything in v16). v17 adds step 3b: each run sends every campaign's current status to `sync_campaign_status()`, so the portal's Active/Paused/Closed labels are current for idle campaigns too. Until it runs, the portal falls back to the status stored on daily rows and shows "No recent spend" for idle campaigns stored as active. Prompt v16 (`supabase/AGENT-SYSTEM-PROMPT-v16.md`) It passes
    `p_meta_ad_account_id` so the database rejects rows written under the wrong client. v15 keeps
    working until then. Also confirm in Console that the live agent is v15/v16 and the deployment
