@@ -4,7 +4,7 @@ Prepared by Sam
 
 A web portal where Thinksurf Media (TSM) clients see how much they spent on Meta Ads and what results they got, for any date range. TSM staff see every client and manage access. Phase 1 covers Meta Ads only.
 
-Live site: [https://tsm-client-portal.subhajit-ghosh.workers.dev](https://tsm-client-portal-staging.subhajit-ghosh.workers.dev/)
+Live site: https://tsm-client-portal.subhajit-ghosh.workers.dev (staging: https://tsm-client-portal-staging.subhajit-ghosh.workers.dev)
 
 Other documents: `WHITEBOARD.md` (one-page picture of the whole system), `CLAUDE.md` (rules and current state, read first), `HANDOFF.md` (earlier session summary), `PLAN.md` (original plan), `DEPLOY.md` (go-live steps), `supabase/AGENT-WRITE-CONTRACT.md` (what the sync agent writes).
 
@@ -34,14 +34,17 @@ Rule that governs everything: the spend shown must match Meta Ads Manager. Nothi
 
 ## 2. Who can do what
 
-| | Client | TSM admin |
-|---|---|---|
-| See their own ad account results | Yes | Yes |
-| See every client and the home overview | No | Yes |
-| Pick any date range and compare with the previous period | Yes | Yes |
-| Invite people, grant or revoke access (Clients and access page) | No | Yes |
-| Start an extra data refresh (Refresh now) | No | Yes |
-| See the sync log and today's syncs | No | Yes |
+| | Client | Admin | Super admin |
+|---|---|---|---|
+| See their own ad account results | Yes | Yes (assigned clients) | Yes (all) |
+| See every client and the home overview | No | Assigned clients | Yes |
+| Pick any date range and compare with the previous period | Yes | Yes | Yes |
+| Invite client logins, add or remove client access | No | For assigned clients | Yes |
+| Invite admins, set the admin limit, assign clients to admins | No | No | Yes |
+| Reset a password, resend login email | No | Own clients' logins | Anyone but self |
+| Start an extra data refresh (Refresh now) | No | No | Yes |
+| Meta access tab, Admins tab, Activity, mark Lost client | No | No | Yes |
+| See the "Auto sync" box | No | Yes | Yes |
 
 Access is enforced in the database (row-level security), not only by hiding screens. Sign-ups are meant to be invite-only (turned off in Supabase Auth settings, `DEPLOY.md` step 2; confirm it is off on the live project).
 
@@ -71,7 +74,7 @@ Access is enforced in the database (row-level security), not only by hiding scre
 - Available funds card. It is blank for postpaid accounts, and the Meta connection currently provides no balances.
 - Status line that says when the account last updated, or that the latest update did not come through.
 
-**Clients and access** (admin): list of clients and their people, invite a person by email (they get a link to set a password), change or revoke access. A person belongs to one client.
+**Clients and access** (staff): People, Clients, and for super admins Meta access, Admins and Activity tabs. Invite a person with a tick list of clients (one login can see several clients). The portal creates the login with a generated password and emails it from Gmail; if the email fails, the password is shown once so you can pass it on. No forced password change at first sign-in. Edit person: change access, remove access (keeps the login) or delete the login, Generate new password, Make a reset link, Resend email. A login left half-created by an earlier failed invite is repaired instead of blocking.
 
 **Settings**
 - Profile and sign-in details.
@@ -153,7 +156,7 @@ The dashboard adds up stored rows. It cannot show a number that is not in the da
 
 ## 6. Stack
 
-Vite 6 and vanilla TypeScript (no framework). Supabase: Postgres with row-level security, Auth, and Edge Functions (`trigger-sync`, `invite-user`). Hosting on Cloudflare Workers (static assets, `npm run deploy`). The sync agent is a Claude Managed Agent (deployment `depl_01KrEMenWk7UQPycoAuvLm7Z`), instructions in `supabase/AGENT-SYSTEM-PROMPT-v16.md`.
+Vite 6 and vanilla TypeScript (no framework). Libraries (from `package.json`): `@supabase/supabase-js` ^2 (runtime); `vite` ^6.4, `typescript` ^5.9, `@cloudflare/vite-plugin` ^1.72, `wrangler` ^4.171 (build and deploy only). Edge Functions use `npm:@supabase/supabase-js@2` and `npm:nodemailer@6.9.16`. Supabase: Postgres with row-level security, Auth, and Edge Functions (`invite-user`, `reset-password`, `delete-user`, `trigger-sync`; shared code in `supabase/functions/_shared/`). Email goes through Gmail SMTP. Hosting on Cloudflare Workers (static assets, `npm run deploy`). The sync agent is a Claude Managed Agent (deployment `depl_01KrEMenWk7UQPycoAuvLm7Z`), instructions in `supabase/AGENT-SYSTEM-PROMPT-v16.md`.
 
 ## 7. Local development
 
@@ -170,7 +173,7 @@ Demo mode uses synthetic sample data. Every name and number in it is invented an
 - `http://localhost:5173/?demo=1&as=client`: demo, client view
 
 Demo mode turns on automatically if `VITE_SUPABASE_URL` or `VITE_SUPABASE_ANON_KEY` is missing.
-Real mode needs `.env.local` (see `DEPLOY.md`, step 6).
+Real mode needs `.env.local` with `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (anon key only; see `.env.example` and `DEPLOY.md`, step 6).
 
 Check before calling a change done: `npm run build` (it type-checks), then open the demo URL. For real data, compare a dashboard figure with a SQL sum over `meta_daily_insights` for the same client and dates.
 
@@ -187,8 +190,8 @@ src/                 Frontend (Vite + TypeScript)
   types.ts            Shared data shapes
   supabase.ts         Supabase client (refuses a service-role key in the browser)
 supabase/
-  migrations/         Schema, RLS, views, write guards (0001 to 0007)
-  functions/          Edge Functions: trigger-sync, invite-user
+  migrations/         Schema, RLS, views, write guards, roles (0001 to 0014; see CHANGELOG for which are applied)
+  functions/          Edge Functions: invite-user, reset-password, delete-user, trigger-sync, _shared (cors, mail)
   tests/              RLS tests (rls_test.sql)
   seed/               first_admin.sql (run once to make the first admin)
   AGENT-SYSTEM-PROMPT-v*.md   Sync agent instructions (latest: v16)
@@ -207,3 +210,46 @@ DEPLOY.md            Ordered go-live checklist
 - Spend must match Meta Ads Manager. Never estimate or fill in numbers.
 - Database changes are new numbered files in `supabase/migrations/`, shown and approved before they are applied to the live project.
 - Work on a branch and open a pull request. Never commit straight to `main`.
+
+---
+
+## 9. Staging and live (kept separate)
+
+| | Live | Staging |
+|---|---|---|
+| Worker name | `tsm-client-portal` | `tsm-client-portal-staging` |
+| Config | top level of `wrangler.jsonc` | `env.staging` in `wrangler.jsonc` |
+| Build env file | `.env.production` (Vite `production` mode) | `.env.staging` (Vite `staging` mode) |
+| Build | `npm run build:live` | `npm run build:staging` |
+| Deploy | `npm run deploy:live` (alias `npm run deploy`) | `npm run deploy:staging` |
+
+Both env files hold the same two values, `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (the public anon key only, never a service-role key). Both are gitignored (`.env.*`). `.env.local` also works for either mode. Deploying needs `npx wrangler login` once.
+
+**Important: staging and live currently point at the same Supabase project (`cxxjvmazwbuiyluchqte`).** Only the front end is separate. Staging reads and writes real data, and the Edge Functions, auth users and database are shared. A second Supabase project would be needed for a truly separate staging; until then, test with care. More in `docs/STAGING.md`.
+
+Edge Functions are deployed to Supabase (not Cloudflare). Secrets live in Supabase (Edge Functions > Secrets): `PORTAL_URL`, `SMTP_USER`, `SMTP_PASS` (Gmail app password), optional `SMTP_FROM`, `ANTHROPIC_API_KEY` (Refresh button). Never commit secrets.
+
+## 10. Changelog
+
+**15 Dec 2026**
+- Lost client: a super admin can mark accounts Lost or Active (single, or tick several and bulk mark) in Meta access and Clients; lost accounts are listed apart with counts in Meta Ads and Meta access. Only super admins see it. Migration `0014_client_status.sql` (new table, super-admin-only RLS) is written but not applied; until it is, nothing shows as lost.
+- Client sidebar: Projects > Meta Ads (expandable, lists the login's accounts, plus All accounts when there are two or more), Google Ads and SEO marked Soon. Per-account list and standalone All accounts item removed from the sidebar; the dashboard dropdown keeps the combined All accounts option.
+- Combined All accounts campaign table and cards show the account name beside each campaign.
+- A client login that loads with fewer than two accounts re-reads the list once after about 2.5 seconds.
+- Removed the line about changing the password from Settings from the invite and reset emails.
+
+**14 to 15 Dec 2026**
+- Multi-client logins: one login can see several clients, with a combined All accounts view (adds only accounts in the same currency and says so otherwise; nothing stored).
+- Auto sync box hidden from client logins.
+- Gmail SMTP for login emails (`invite-user`, `reset-password`); the real Gmail reply is shown if sending fails. Resend is only a fallback. Secrets are cleaned of quotes and spaces.
+- No forced password change at first sign-in.
+- New functions: `reset-password` (generate new password, reset link, resend email), `delete-user`; `invite-user` takes several clients and repairs orphan logins.
+- Group managers were built (migration 0012) and then removed (migration 0013).
+
+**Earlier in December 2026**
+- Status header dropdown; Home layout fixes (balance columns, sync log shows 5 runs with a show-older control).
+- Roles: super admin, admin, client (migration 0011). Admin limit, assign clients to admins, Admins tab, Activity log (migration 0010). Remove access versus delete login.
+- Meta access tab: every ad account the Meta login can see and its state, with Add to portal.
+- Campaign status badges (migration 0008), client groups (0009), dates in IST, per-account daily rows (0007), UI audit.
+
+Migrations 0011 (roles) and 0013 (drop group managers) are applied on the live project, as is 0012 (group managers, later dropped by 0013). 0014 (lost client) is written but not applied. The applied list is the Supabase migration history; the repo files are the source.

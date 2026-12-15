@@ -1244,6 +1244,33 @@ export async function resetPassword(userId: string, mode: 'password' | 'link', s
   return { email: data?.email, password: data?.password, link: data?.link, email_sent: data?.email_sent, note: data?.note }
 }
 
+// ---------- lost clients (super admin only; table client_status, migration 0014) ----------
+// Every account is active unless a row says 'lost'. A missing table, or any read error, means none are lost.
+let lostIds = new Set<string>()
+export const isLost = (clientId: string | null | undefined): boolean => !!clientId && lostIds.has(clientId)
+export async function loadLost(): Promise<void> {
+  lostIds = new Set()
+  if (isDemo()) return
+  const { data, error } = await db().from('client_status').select('client_id').eq('status', 'lost')
+  if (!error) lostIds = new Set(((data ?? []) as { client_id: string }[]).map((r) => r.client_id))
+}
+export async function setClientsLost(clientIds: string[], lost: boolean): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Marking a lost client')
+  if (!clientIds.length) return
+  const sb = db()
+  const { data: s } = await sb.auth.getSession()
+  const by = s.session?.user.id ?? null
+  const { error } = await sb.from('client_status').upsert(
+    clientIds.map((client_id) => ({ client_id, status: lost ? 'lost' : 'active', set_by: by, set_at: new Date().toISOString() })),
+    { onConflict: 'client_id' },
+  )
+  if (error) {
+    if (/client_status|does not exist|schema cache/i.test(error.message)) throw new Error('Lost-client marking needs database migration 0014, which has not been applied yet.')
+    fail('Could not save', error)
+  }
+  for (const id of clientIds) lost ? lostIds.add(id) : lostIds.delete(id)
+}
+
 // ---------- Meta access (which ad accounts the Meta login can read) ----------
 export type MetaAccessState = 'accessible' | 'mcp_blocked' | 'unsettled' | 'disabled' | 'unqueryable' | 'unknown'
 export interface MetaAccessRow {

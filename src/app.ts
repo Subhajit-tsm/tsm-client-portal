@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
-  listClients, setRole, setNewPassword, deleteLogin, resetPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
+  listClients, setRole, setNewPassword, deleteLogin, resetPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -160,6 +160,7 @@ const state: any = {
   metaAccess: undefined as MetaAccessRow[] | null | undefined, // undefined = not loaded, null = table missing
   maFilter: 'all',
   maQ: '',
+  maSel: [] as string[], // client ids ticked in the Meta access tab (lost-client bulk marking)
   actions: undefined as any, // undefined = not loaded, null = log table missing, array = rows
   modal: null as { kind: string; arg?: string } | null,
   draft: null as any,
@@ -863,6 +864,10 @@ function metaList() {
   if (state.filter === 'low' && showFunds) list = list.filter((r) => r.low.length);
   if (state.filter === 'failed') list = list.filter((r) => r.failed);
   metaShown = list.length;
+  const lostCount = isSuper() ? list.filter((r) => isLost(r.c.id)).length : 0;
+  if (lostCount) list = [...list.filter((r) => !isLost(r.c.id)), ...list.filter((r) => isLost(r.c.id))];
+  const lostBadge = (r: any) => (isSuper() && isLost(r.c.id) ? ' <span class="badge bad">Lost client</span>' : '');
+  const sepRow = (r: any, i: number) => (lostCount && isLost(r.c.id) && i === list.length - lostCount ? `<tr><td colspan="${showFunds ? 8 : 7}" class="sub"><b>Lost clients (${lostCount})</b></td></tr>` : '');
   const resCell = (r: any) => r.res.map((x: any) => `${num(x.n)} ${x.n === 1 ? x.one : x.p}`).join('<br>') || '—';
   const cplCell = (r: any) => r.res.map((x: any) => `${inr2(x.cpr, r.cur)} / ${x.s}`).join('<br>') || '—';
   const fundsCell = (r: any) => r.balTxt == null ? '<span class="muted">Balance not available</span>'
@@ -873,11 +878,12 @@ function metaList() {
   const pending = !list.every((r) => r.ready);
   const loading = pending && state.dataError ? '<p class="empty-note" style="padding:0 0 12px" role="status">Couldn\'t load the latest numbers. Retry above.</p>'
     : pending ? '<p class="note" style="margin:0 0 12px">Loading numbers…</p>' : '';
-  return `${loading}<div class="tbl-wrap desk-only"><table class="clients-tbl"><thead><tr><th>Client</th><th class="col-acc">Ad accounts</th><th>Spend</th><th>Results</th><th>Cost per result</th>${showFunds ? '<th>Funds</th>' : ''}<th>Last update</th><th><span class="sr">Open</span></th></tr></thead>
-    <tbody>${list.length ? list.map((r) => `<tr class="row-link" data-open="${esc(r.c.id)}"><td><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(r.c.name))}</span><div><button class="row-main" data-open="${esc(r.c.id)}" aria-label="Open ${esc(r.c.name)} dashboard"><b>${esc(r.c.name)}</b></button><span>${r.c.industry ? esc(r.c.industry) + ' · ' : ''}${r.types.map((t: string) => NOUN[t]?.P || t).join(' · ')}</span></div></div></td>
+  const split = lostCount ? `<p class="sub" style="margin:0 0 12px"><b>${list.length - lostCount}</b> active · <b>${lostCount}</b> lost</p>` : '';
+  return `${loading}${split}<div class="tbl-wrap desk-only"><table class="clients-tbl"><thead><tr><th>Client</th><th class="col-acc">Ad accounts</th><th>Spend</th><th>Results</th><th>Cost per result</th>${showFunds ? '<th>Funds</th>' : ''}<th>Last update</th><th><span class="sr">Open</span></th></tr></thead>
+    <tbody>${list.length ? list.map((r, i) => `${sepRow(r, i)}<tr class="row-link" data-open="${esc(r.c.id)}"><td><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(r.c.name))}</span><div><button class="row-main" data-open="${esc(r.c.id)}" aria-label="Open ${esc(r.c.name)} dashboard"><b>${esc(r.c.name)}</b>${lostBadge(r)}</button><span>${r.c.industry ? esc(r.c.industry) + ' · ' : ''}${r.types.map((t: string) => NOUN[t]?.P || t).join(' · ')}</span></div></div></td>
       <td class="col-acc">${r.accs.length}</td><td>${r.spendTxt}</td><td>${resCell(r)}</td><td>${cplCell(r)}</td>${showFunds ? `<td>${fundsCell(r)}</td>` : ''}<td>${syncCell(r)}</td><td class="muted">${ph('caret-right')}</td></tr>`).join('')
       : `<tr><td colspan="${showFunds ? 8 : 7}">${empty}</td></tr>`}</tbody></table></div>
-    <div class="mcards">${list.length ? list.map((r) => `<button class="mcard row-link press" data-open="${esc(r.c.id)}"><span class="mh"><span class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(r.c.name))}</span><span class="cc-text"><b>${esc(r.c.name)}</b><span>${r.c.industry ? esc(r.c.industry) + ' · ' : ''}${r.accs.length} ${pl(r.accs.length, 'account', 'accounts')}</span></span></span>${ph('caret-right')}</span>
+    <div class="mcards">${list.length ? list.map((r) => `<button class="mcard row-link press" data-open="${esc(r.c.id)}"><span class="mh"><span class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(r.c.name))}</span><span class="cc-text"><b>${esc(r.c.name)}</b><span>${r.c.industry ? esc(r.c.industry) + ' · ' : ''}${r.accs.length} ${pl(r.accs.length, 'account', 'accounts')}${lostBadge(r)}</span></span></span>${ph('caret-right')}</span>
       <span class="mgrid"><span><span>Spend</span><b>${r.spendTxt}</b></span><span><span>Results</span><b>${resCell(r)}</b></span><span><span>Cost per result</span><b>${cplCell(r)}</b></span>${showFunds ? `<span><span>Funds</span><b>${r.balTxt == null ? 'Balance not available' : r.balTxt}</b></span>` : ''}</span>
       ${r.low.length || r.failed ? `<span class="mrow">${r.low.length && showFunds ? '<span class="badge care">Low funds</span>' : ''}${r.failed ? '<span class="badge care">Couldn\'t update</span>' : ''}</span>` : ''}</button>`).join('') : empty}</div>`;
 }
@@ -1157,6 +1163,7 @@ function viewAccess() {
     return `<div class="r" style="flex-wrap:wrap">
     <div class="client-cell" style="flex:1;min-width:220px"><span class="mono-av" aria-hidden="true">${esc(initials(c.name))}</span><div><b>${esc(c.name)}</b><span>${accs.length} Meta ad account${accs.length === 1 ? '' : 's'}${accs.length ? ' · ' + accs.map((a) => esc(a.id)).join(', ') : ''}</span></div></div>
     ${accs[0] ? `<span class="badge ${accs[0].last_sync_ok === false ? 'bad' : accs[0].last_sync_ok ? 'good' : 'n'}" title="Last sync">${accs[0].last_sync_ok === false ? 'Sync failed' : accs[0].last_sync_ok ? 'Synced' : 'No sync yet'}${accs[0].last_sync_at ? ' · ' + esc(new Date(accs[0].last_sync_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) : ''}</span>` : ''}
+    ${sup ? `${isLost(c.id) ? '<span class="badge bad">Lost client</span>' : ''}<button class="btn btn-ghost btn-sm press" data-lostone="${esc(c.id)}|${isLost(c.id) ? '0' : '1'}">${isLost(c.id) ? 'Mark active' : 'Mark lost'}</button>` : ''}
     ${canGroups() ? `<label class="acct-select"><span class="sr">Group for ${esc(c.name)}</span><select data-clientgroup="${esc(c.id)}"><option value="">No group</option>${listKnownGroups().map((g) => `<option value="${esc(g.id)}" ${accs[0]?.group_id === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}<option value="__new">New group…</option></select>${ph('caret-down')}</label>` : ''}
     <span class="badge n">${ppl.length} ${ppl.length === 1 ? 'person' : 'people'}</span><button class="btn btn-ghost btn-sm press" data-modal="invite:${esc(c.id)}">${ph('plus')} Invite</button></div>`;
   }).join('') || '<p class="empty-note">No clients yet.</p>'}</div></section>`;
@@ -1198,27 +1205,31 @@ const MA_STATES: Record<string, { label: string; cls: string }> = {
   disabled: { label: 'Disabled', cls: 'bad' },
   unqueryable: { label: 'Not queryable', cls: 'care' },
   unknown: { label: 'Unknown', cls: 'n' },
+  lost: { label: 'Lost client', cls: 'bad' }, // super admin marking (client_status), not a Meta state
 };
+const stOf = (r: MetaAccessRow): string => (r.client_id && isLost(r.client_id) ? 'lost' : r.access_state);
 function metaAccessTab() {
   const rows = state.metaAccess;
   if (rows === undefined) return '<p class="sub" role="status">Loading…</p>';
   if (rows === null) return '<p class="sub">The Meta access list is not available yet.</p>';
   if (!rows.length) return '<p class="sub">No accounts checked yet. The list fills after the next sync run.</p>';
-  const acc = rows.filter((r) => r.access_state === 'accessible').length;
-  const blocked = rows.filter((r) => ['mcp_blocked', 'unsettled', 'unqueryable', 'disabled'].includes(r.access_state)).length;
+  const acc = rows.filter((r) => stOf(r) === 'accessible').length;
+  const lostN = rows.filter((r) => stOf(r) === 'lost').length;
+  const blocked = rows.filter((r) => ['mcp_blocked', 'unsettled', 'unqueryable', 'disabled'].includes(stOf(r))).length;
   const notIn = rows.filter((r) => !r.client_id || !r.portal_enabled).length;
   const q = state.maQ.trim().toLowerCase();
-  const list = rows.filter((r) => (state.maFilter === 'all' || r.access_state === state.maFilter) && (!q || `${r.name || ''} ${r.meta_ad_account_id}`.toLowerCase().includes(q)));
-  const chips = [['all', 'All', rows.length], ...Object.entries(MA_STATES).map(([k, v]) => [k, v.label, rows.filter((r) => r.access_state === k).length])].filter((c) => c[0] === 'all' || c[2] || state.maFilter === c[0]);
+  const list = rows.filter((r) => (state.maFilter === 'all' || stOf(r) === state.maFilter) && (!q || `${r.name || ''} ${r.meta_ad_account_id}`.toLowerCase().includes(q)));
+  const chips = [['all', 'All', rows.length], ...Object.entries(MA_STATES).map(([k, v]) => [k, v.label, rows.filter((r) => stOf(r) === k).length])].filter((c) => c[0] === 'all' || c[2] || state.maFilter === c[0]);
   const ago = (t: string | null) => (t ? new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
   return `<section class="card">
-    <p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> accounts seen · <b>${acc}</b> accessible · <b>${blocked}</b> blocked, unsettled, disabled or not queryable · <b>${notIn}</b> not in portal</p>
+    <p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> accounts seen · <b>${acc}</b> active and accessible · <b>${lostN}</b> lost clients · <b>${blocked}</b> blocked, unsettled, disabled or not queryable · <b>${notIn}</b> not in portal</p>
     <div class="chips" role="group" aria-label="Filter by state">${chips.map(([k, l, n]) => `<button class="press" data-mafilter="${k}" aria-pressed="${state.maFilter === k}">${l} (${n})</button>`).join('')}</div>
+    ${state.maSel.length ? `<div class="chips" style="margin-top:12px"><b>${state.maSel.length} selected</b> <button class="btn btn-ghost btn-sm press" data-bulklost="1">Mark as lost</button> <button class="btn btn-ghost btn-sm press" data-bulklost="0">Mark as active</button> <button class="btn btn-ghost btn-sm press" data-maselall="0">Clear</button></div>` : ''}
     <label class="field" style="margin:12px 0"><span class="sr">Search accounts</span><input type="search" data-maq placeholder="Search by name or ad account ID" value="${esc(state.maQ)}"></label>
-    ${list.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Ad account ID</th><th>State</th><th>90-day spend</th><th>Last checked</th><th>In portal</th></tr></thead><tbody>${list.map((r) => {
-      const st = MA_STATES[r.access_state] || MA_STATES.unknown;
+    ${list.length ? `<div class="tbl-wrap"><table><thead><tr><th><input type="checkbox" data-maselall="1" aria-label="Select all shown" ${list.filter((r) => r.client_id).length && list.filter((r) => r.client_id).every((r) => state.maSel.includes(r.client_id as string)) ? 'checked' : ''}> Account</th><th>Ad account ID</th><th>State</th><th>90-day spend</th><th>Last checked</th><th>In portal</th></tr></thead><tbody>${list.map((r) => {
+      const st = MA_STATES[stOf(r)] || MA_STATES.unknown;
       const inPortal = !!r.client_id && r.portal_enabled;
-      return `<tr><td><b style="font-weight:500">${esc(r.name || '—')}</b></td><td class="mono">${esc(r.meta_ad_account_id)}</td>
+      return `<tr><td>${r.client_id ? `<input type="checkbox" data-masel="${esc(r.client_id)}" aria-label="Select ${esc(r.name || r.meta_ad_account_id)}" ${state.maSel.includes(r.client_id) ? 'checked' : ''}> ` : ''}<b style="font-weight:500">${esc(r.name || '—')}</b></td><td class="mono">${esc(r.meta_ad_account_id)}</td>
       <td><span class="badge ${st.cls}">${st.label}</span>${r.state_note ? `<div class="sub" style="font-size:12px;margin-top:2px">${esc(r.state_note)}</div>` : ''}</td>
       <td>${r.spend_90d == null ? '—' : inr(r.spend_90d, r.currency || 'INR')}</td><td>${esc(ago(r.checked_at))}</td>
       <td>${inPortal ? '<span class="badge good">Yes</span>' : r.access_state === 'accessible' ? `<button class="btn btn-ghost btn-sm press" data-addportal="${esc(r.meta_ad_account_id)}">${ph('plus')} Add to portal</button>` : '<span class="badge n">No</span>'}</td></tr>`;
@@ -1698,6 +1709,7 @@ async function doStartSession(me: Me) {
   state.me = me;
   state.role = me.role === 'client' ? 'client' : 'admin';
   setMineMode(me.role === 'client');
+  if (me.role === 'super_admin') await loadLost(); // lost-client marking: super admin only
   state.authError = '';
   state.authBusy = false;
   state.screen = 'boot';
@@ -1961,6 +1973,22 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.mafilter) { state.maFilter = d.mafilter; render(); return; }
+  if (d.masel) { state.maSel = state.maSel.includes(d.masel) ? state.maSel.filter((x: string) => x !== d.masel) : [...state.maSel, d.masel]; render(); return; }
+  if (d.maselall) {
+    const q = state.maQ.trim().toLowerCase();
+    const shown = (state.metaAccess || []).filter((r: MetaAccessRow) => r.client_id && (state.maFilter === 'all' || stOf(r) === state.maFilter) && (!q || `${r.name || ''} ${r.meta_ad_account_id}`.toLowerCase().includes(q))).map((r: MetaAccessRow) => r.client_id as string);
+    state.maSel = d.maselall === '1' && !shown.every((x: string) => state.maSel.includes(x)) ? [...new Set([...state.maSel, ...shown])] : d.maselall === '1' ? state.maSel.filter((x: string) => !shown.includes(x)) : [];
+    render(); return;
+  }
+  if (d.bulklost || d.lostone) {
+    const ids: string[] = d.lostone ? [d.lostone.split('|')[0]] : state.maSel;
+    const lost = (d.lostone ? d.lostone.split('|')[1] : d.bulklost) === '1';
+    (b as HTMLButtonElement).disabled = true;
+    setClientsLost(ids, lost)
+      .then(() => { toast(`${ids.length} ${ids.length === 1 ? 'account' : 'accounts'} marked ${lost ? 'lost' : 'active'}`); if (d.bulklost) state.maSel = []; render(); })
+      .catch((e) => { toast(errMsg(e), 'error'); (b as HTMLButtonElement).disabled = false; });
+    return;
+  }
   if (d.addportal) {
     const row = state.metaAccess?.find((r: MetaAccessRow) => r.meta_ad_account_id === d.addportal);
     if (!row) return;

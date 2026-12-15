@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "npm run build && wrangler dev",
-    "deploy": "npm run build && wrangler deploy",
+    "build:live": "tsc --noEmit && vite build --mode production",
+    "deploy": "npm run deploy:live",
+    "deploy:live": "npm run build:live && wrangler deploy",
     "build:staging": "tsc --noEmit && vite build --mode staging",
     "deploy:staging": "npm run build:staging && wrangler deploy --env staging",
     "preview:upload": "npm run build:staging && wrangler versions upload --env staging"
