@@ -44,7 +44,8 @@ async function handle(req: Request): Promise<Response> {
     .eq('id', user.id)
     .maybeSingle();
   if (profileErr) return json({ ok: false, message: 'Could not verify role' }, 500);
-  if (profile?.role !== 'super_admin' && profile?.role !== 'admin') return json({ ok: false, message: 'Admins only' }, 403);
+  if (!['super_admin', 'admin', 'tsm_admin'].includes(String(profile?.role))) // tsm_admin: legacy role name, treated as staff
+    return json({ ok: false, message: 'Admins only' }, 403);
 
   // 3. Cooldown: reject if a refresh was requested in the last 10 minutes.
   // Failed requests do not count, so a failed attempt can be retried at once.
