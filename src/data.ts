@@ -1213,16 +1213,16 @@ export async function deleteLogin(userId: string): Promise<void> {
 }
 
 // Staff: set a new random password for a person, or make a recovery link. Shown once; nothing is stored.
-export async function resetPassword(userId: string, mode: 'password' | 'link'): Promise<{ email?: string; password?: string; link?: string }> {
+export async function resetPassword(userId: string, mode: 'password' | 'link', send = false): Promise<{ email?: string; password?: string; link?: string; email_sent?: boolean; note?: string }> {
   if (isDemo()) throw demo.readOnlyError('Resetting a password')
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string; email?: string; password?: string; link?: string }>('reset-password', { body: { user_id: userId, mode } })
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string; email?: string; password?: string; link?: string; email_sent?: boolean; note?: string }>('reset-password', { body: { user_id: userId, mode, send, portal_url: location.origin } })
   if (error) {
     const status = (error as { context?: { status?: number } }).context?.status
     if (status === 404) throw new Error("This needs the reset-password function, which isn't live yet.")
     throw new Error(await functionErrorMessage(error))
   }
   if (data && data.ok === false) throw new Error(data.message ?? 'Reset failed')
-  return { email: data?.email, password: data?.password, link: data?.link }
+  return { email: data?.email, password: data?.password, link: data?.link, email_sent: data?.email_sent, note: data?.note }
 }
 
 // ---------- Meta access (which ad accounts the Meta login can read) ----------

@@ -1,11 +1,14 @@
 // reset-password: staff only. Sets a NEW random password for a person, or makes a recovery link, and returns it once.
 // Existing passwords cannot be read back and are never stored or logged.
-// Body: { user_id, mode?: 'password' | 'link' }  (default 'password')
+// Body: { user_id, mode?: 'password' | 'link', send?: boolean, portal_url? }  (mode default 'password')
+// send: true also emails the new password (or link) to the person (Gmail SMTP, see _shared/mail.ts). If the email fails the
+// password/link is still returned once so the admin can pass it on.
 // Scope: a super admin may reset anyone except themselves; an admin only client logins whose clients are ALL assigned to them.
 // Logs 'grant' with detail.kind = 'password_reset' to admin_actions (best effort, never the password or link).
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders, json } from '../_shared/cors.ts';
+import { sendCredentials, sendMail } from '../_shared/mail.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -38,14 +41,14 @@ async function handle(req: Request): Promise<Response> {
   const callerRole = caller?.role;
   if (callerRole !== 'super_admin' && callerRole !== 'admin') return json({ ok: false, message: 'Admins only' }, 403);
 
-  let body: { user_id?: unknown; mode?: unknown };
+  let body: { user_id?: unknown; mode?: unknown; send?: unknown; portal_url?: unknown };
   try { body = await req.json(); } catch { return json({ ok: false, message: 'Body must be JSON' }, 400); }
   const target = typeof body.user_id === 'string' ? body.user_id.trim() : '';
   if (!UUID_RE.test(target)) return json({ ok: false, message: 'user_id must be a UUID' }, 400);
   if (target === userData.user.id) return json({ ok: false, message: 'Change your own password from Settings' }, 400);
   const mode = body.mode === 'link' ? 'link' : 'password';
 
-  const { data: prof, error: profErr } = await admin.from('profiles').select('email,role').eq('id', target).maybeSingle();
+  const { data: prof, error: profErr } = await admin.from('profiles').select('email,full_name,role').eq('id', target).maybeSingle();
   if (profErr || !prof) return json({ ok: false, message: 'Could not find that person' }, 404);
   if (callerRole === 'admin') {
     if (prof.role !== 'client') return json({ ok: false, message: 'Only a super admin can reset an admin' }, 403);
@@ -70,16 +73,30 @@ async function handle(req: Request): Promise<Response> {
     link = data.properties.action_link;
   }
 
+  let emailed = false;
+  let note: string | undefined;
+  if (body.send === true) {
+    let site = PORTAL_URL;
+    if (!site && typeof body.portal_url === 'string') {
+      try { const u = new URL(body.portal_url); if (u.protocol === 'https:' && u.hostname.endsWith('.workers.dev')) site = u.origin; } catch { /* ignore */ }
+    }
+    const failure = password
+      ? (site ? await sendCredentials(prof.email, prof.full_name || prof.email, 'Your tsm. client portal', site, password) : 'portal link not configured')
+      : await sendMail(prof.email, 'Reset your tsm. client portal password', `<p>Use this link to set a new password:</p><p><a href="${link}">${link}</a></p>`);
+    emailed = !failure;
+    if (failure) note = `email not sent: ${failure}`;
+  }
+
   const { error: logErr } = await admin.from('admin_actions').insert({
     actor_id: userData.user.id,
     actor_email: userData.user.email ?? null,
     action: 'grant',
     target_email: prof.email,
-    detail: { kind: 'password_reset', mode },
+    detail: { kind: 'password_reset', mode, emailed },
   });
   if (logErr) console.warn('admin_actions insert skipped:', logErr.message);
 
-  return json({ ok: true, email: prof.email, password, link, message: mode === 'password' ? 'New password set. Shown once.' : 'Reset link made.' });
+  return json({ ok: true, email: prof.email, password, link, email_sent: emailed, note, message: emailed ? `Emailed to ${prof.email}.` : mode === 'password' ? 'New password set. Shown once.' : 'Reset link made.' });
 }
 
 Deno.serve(async (req) => {

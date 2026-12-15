@@ -1295,7 +1295,7 @@ function clientOptions(selected: string) {
   return clientList().map((c) => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
 }
 const resetBlock = (p: Person) => p.user_id === state.me?.id ? '' : `<div class="field"><label>Password</label><p class="hint">Passwords cannot be read back. Make a new one and pass it on.</p>
-      <button type="button" class="btn btn-quiet press" data-genpw>Generate new password</button> <button type="button" class="btn btn-quiet press" data-genlink>Make a reset link</button></div>`;
+      <button type="button" class="btn btn-quiet press" data-genpw>Generate new password</button> <button type="button" class="btn btn-quiet press" data-genlink>Make a reset link</button> <button type="button" class="btn btn-quiet press" data-resend>Resend email</button></div>`;
 function modalHTML() {
   if (!state.modal) return '';
   const { kind, arg } = state.modal;
@@ -1862,14 +1862,20 @@ document.addEventListener('click', (e) => {
       .finally(() => { b.disabled = false; });
     return;
   }
-  if (d.genpw !== undefined || d.genlink !== undefined) {
+  if (d.genpw !== undefined || d.genlink !== undefined || d.resend !== undefined) {
     const p = personById(state.modal?.arg);
     if (!p) return;
     const link = d.genlink !== undefined;
+    const send = d.resend !== undefined;
     if (!link && !window.confirm(`Set a NEW password for ${p.full_name || p.email}?\n\nTheir old password stops working. The new one is shown once.`)) return;
     b.disabled = true;
-    resetPassword(p.user_id, link ? 'link' : 'password')
-      .then((r) => { state.modal = { kind: 'creds' }; state.draft = { creds: { email: r.email || p.email, password: r.password, link: r.link, title: link ? 'Reset link' : 'New password', note: '' } }; scrim.innerHTML = modalHTML(); })
+    resetPassword(p.user_id, link ? 'link' : 'password', send)
+      .then((r) => {
+        if (send && r.email_sent) { toast(`New password emailed to ${p.email}`); return; }
+        state.modal = { kind: 'creds' };
+        state.draft = { creds: { email: r.email || p.email, password: r.password, link: r.link, title: link ? 'Reset link' : 'New password', note: r.note ? r.note.charAt(0).toUpperCase() + r.note.slice(1) + '.' : '' } };
+        scrim.innerHTML = modalHTML();
+      })
       .catch((e) => modalError(errMsg(e)))
       .finally(() => { b.disabled = false; });
     return;

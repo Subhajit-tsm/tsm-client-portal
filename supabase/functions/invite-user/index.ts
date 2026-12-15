@@ -10,18 +10,17 @@
 // A client invite may carry several client ids (client_ids): one login, one email, access to all of them.
 // If the email already belongs to a CLIENT login, no new user is made: the listed clients are added to that login.
 // Writes: auth user, profiles (upsert), client_users(user_id, client_id) for clients, admin_actions (best effort).
-// Secrets: PORTAL_URL (sign-in link in the email, CORS origin), RESEND_API_KEY, EMAIL_FROM (for example "TSM <portal@yourdomain.com>").
+// Secrets: PORTAL_URL (sign-in link in the email, CORS origin), SMTP_USER + SMTP_PASS (Gmail app password; see _shared/mail.ts).
 // The password is never logged and never stored.
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders, json } from '../_shared/cors.ts';
+import { sendCredentials } from '../_shared/mail.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const PORTAL_URL = Deno.env.get('PORTAL_URL') ?? '';
-const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') ?? '';
-const EMAIL_FROM = Deno.env.get('EMAIL_FROM') ?? '';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,8 +42,6 @@ function generatePassword(): string {
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
 }
 
-const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
 // Sign-in link for the email: the PORTAL_URL secret, else the URL the portal sent if it is an https workers.dev site.
 function portalLink(requested: unknown): string {
   if (PORTAL_URL) return PORTAL_URL;
@@ -54,35 +51,6 @@ function portalLink(requested: unknown): string {
     return u.protocol === 'https:' && u.hostname.endsWith('.workers.dev') ? u.origin : '';
   } catch {
     return '';
-  }
-}
-
-// Sends the credentials email. Returns null on success, or a short reason on failure. Never logs the password.
-async function sendCredentials(to: string, name: string, access: string, link: string, password: string): Promise<string | null> {
-  if (!RESEND_API_KEY || !EMAIL_FROM) return 'sender not configured';
-  const html = `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#1a1a1a">
-<h2 style="margin:0 0 12px">Your tsm. client portal login</h2>
-<p>Hi ${esc(name)}, your login is ready.</p>
-<table style="border-collapse:collapse;margin:12px 0">
-<tr><td style="padding:4px 12px 4px 0;color:#666">Sign in</td><td><a href="${esc(link)}">${esc(link)}</a></td></tr>
-<tr><td style="padding:4px 12px 4px 0;color:#666">Email</td><td>${esc(to)}</td></tr>
-<tr><td style="padding:4px 12px 4px 0;color:#666">Password</td><td><code style="font-size:15px">${esc(password)}</code></td></tr>
-<tr><td style="padding:4px 12px 4px 0;color:#666">Access</td><td>${esc(access)}</td></tr>
-</table>
-<p>You will be asked to choose a new password the first time you sign in.</p>
-<p style="color:#888;font-size:12px">Thinksurf Media</p></div>`;
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: EMAIL_FROM, to: [to], subject: 'Your tsm. client portal login', html }),
-    });
-    if (res.ok) return null;
-    const detail = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 200);
-    console.warn('resend rejected', res.status, detail);
-    return `sender returned ${res.status}${detail ? ': ' + detail : ''}`;
-  } catch {
-    return 'sender unreachable';
   }
 }
 
