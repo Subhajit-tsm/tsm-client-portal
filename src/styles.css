@@ -179,6 +179,9 @@ h2{margin:0;font-size:18px;line-height:1.3;letter-spacing:-.01em;font-weight:600
 
 /* layout grids */
 .grid-main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:16px;align-items:start}
+.grid-main.client-main{align-items:stretch}
+.grid-main.client-main>.stack>.card:first-child{flex:1;display:flex;flex-direction:column}
+.grid-main.client-main>.stack>.card:first-child>.trend{flex:1;display:flex;flex-direction:column;justify-content:center}
 .stack{display:flex;flex-direction:column;gap:16px;min-width:0}
 .grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
 

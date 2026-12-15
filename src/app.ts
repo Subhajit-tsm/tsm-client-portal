@@ -980,18 +980,20 @@ function viewClient() {
 
   ${empty ? emptyRangeCard(a.id) : ''}
 
-  <section class="grid-main">
+  <section class="grid-main client-main">
+    <div class="stack">
     <div class="card"><div class="card-h"><div class="ttl">${i3d('chart', 32)}<div><h2>Performance trend</h2><p>Daily · ${R.label}</p></div></div>
       <div class="card-tools"><div class="seg" role="group" aria-label="Metric">${[['leads', n.P], ['spend', 'Spend'], ['cpl', 'Cost / ' + n.s]].map(([k, l]) => `<button class="press" data-metric="${k}" aria-pressed="${state.metric === k}">${l}</button>`).join('')}</div>
         <div class="pop-anchor"><button class="icon-btn press" data-date="chart" aria-haspopup="dialog" aria-expanded="${state.dateOpen === 'chart'}" aria-controls="pop-chart" aria-label="Change date range" title="Change date range">${ph('calendar-blank')}</button>${datePop('chart')}</div></div></div>
       ${empty ? '' : !isDemo() && !dailyMode() && data.length <= 1 ? '<p class="empty-note">Trend appears once daily data is synced</p>' : trendData.length ? `<div class="trend">${trendSVG(trendData, cur, n)}<div class="tip" aria-hidden="true"></div></div>` : '<p class="empty-note">No results on these days yet, so there is no cost per result to chart.</p>'}</div>
+      ${kindRows.length > 1 ? typeCard : ''}
+    </div>
     <div class="stack">
       ${a.balance == null ? '' : `<div class="card"><div class="card-h" style="margin-bottom:8px"><div class="ttl">${i3d('funds', 32)}<div><h2>Available funds</h2><p>Meta ad account balance</p></div></div></div>
         ${fundsBlock}
       </div>`}
       <div class="card"><div class="card-h"><div class="ttl">${i3d('bars', 32)}<div><h2>Spend by campaign</h2><p>Share of ${inr(t.spend, cur)}</p></div></div></div>
         ${spendSplit(allCamps, t.spend, cur)}</div>
-      ${kindRows.length > 1 ? typeCard : ''}
     </div>
   </section>
 
@@ -1024,7 +1026,7 @@ function smooth(p: number[][]) {
   }
   return d;
 }
-const tg = () => (isPhone() ? { W: 360, H: 240, L: 48, R: 8, T: 12, B: 28, labels: 4 } : { W: 720, H: 260, L: 60, R: 16, T: 16, B: 32, labels: 6 });
+const tg = () => (isPhone() ? { W: 360, H: 240, L: 48, R: 8, T: 12, B: 28, labels: 4 } : { W: 720, H: 340, L: 60, R: 16, T: 16, B: 32, labels: 6 });
 const trendVals = (data: any[], m: string) => data.map((x) => (m === 'spend' ? x.spend : m === 'cpl' ? x.cpr : x.results));
 const axisLabel = (v: number, m: string, cur: string) => (m === 'leads' ? num(v) : cur === 'INR' ? '₹' + compact(v) : cur + ' ' + compact(v));
 // One point's value as the tooltip and the text table show it.
