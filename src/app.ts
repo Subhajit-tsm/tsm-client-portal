@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
-  listClients, setRole, setNewPassword, deleteLogin, listAccounts, listGroupAccounts, listAdminActions, listMetaAccess, addToPortal, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
+  listClients, setRole, setNewPassword, deleteLogin, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, setGroupManager, canManageGroups, listMetaAccess, addToPortal, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -118,6 +118,7 @@ const greeting = () => { const h = istHour(new Date()); return h < 12 ? 'Good mo
 const dlt = (a: number | null, b: number | null) => (a != null && b != null && b !== 0 ? (a - b) / b : null);
 const isAdmin = () => state.role === 'admin'; // staff: super admin or admin
 const isSuper = () => state.me?.role === 'super_admin';
+const canGroups = () => isSuper() || state.canGroups;
 const ROLE_LABEL: Record<Role, string> = { super_admin: 'Super admin', admin: 'Admin', client: 'Client' };
 
 /* ---------- state ---------- */
@@ -153,6 +154,7 @@ const state: any = {
   refreshing: false,
   cooldownUntil: 0,
   accessTab: 'people',
+  canGroups: false, // an admin allowed to manage groups (a super admin always can)
   roleSettings: undefined as RoleSettings | null | undefined, // undefined = not loaded, null = migration 0011 not applied
   metaAccess: undefined as MetaAccessRow[] | null | undefined, // undefined = not loaded, null = table missing
   maFilter: 'all',
@@ -1112,13 +1114,13 @@ function bindTrend() {
 function viewAccess() {
   // A client login with no client link has had its access removed: it is hidden here (the account itself is kept).
   const sup = isSuper();
-  // A client login with no client link has had its access removed. A plain admin only sees client logins.
-  const people = state.people ? state.people.filter((p: Person) => (sup ? p.role !== 'client' || p.client_id : p.role === 'client' && p.client_id)) : state.people;
+  // A super admin sees everyone, including logins with no access left. A plain admin only sees client logins on their clients.
+  const people = state.people ? state.people.filter((p: Person) => (sup ? true : p.role === 'client' && p.client_id)) : state.people;
   const clients = clientList();
   const accName = (id: string) => { const a = state.accounts.find((x: AdAccount) => x.id === id); return a ? shortName(a) : id; };
   const isAdminPerson = (p: Person) => p.role !== 'client';
   const roleBadge = (p: Person) => `<span class="badge ${p.role === 'super_admin' ? 'lime' : p.role === 'admin' ? 'good' : 'n'}">${ROLE_LABEL[p.role]}</span>`;
-  const clientName = (p: Person) => (p.client_id ? clientInfo(p.client_id).name : isAdminPerson(p) ? 'TSM' : 'Not linked to a client');
+  const clientName = (p: Person) => (p.client_id ? clientInfo(p.client_id).name : isAdminPerson(p) ? 'TSM' : 'No access');
   const accChips = (p: Person) => p.role === 'super_admin'
     ? '<span class="badge lime">All accounts</span>'
     : p.role === 'admin'
@@ -1135,13 +1137,13 @@ function viewAccess() {
       <div class="access-chips" style="justify-content:flex-start">${accChips(p)}</div><div class="mrow">${actions(p)}</div></div>`).join('')}</div></section>`;
   const groupsHtml = `<section class="card" style="margin-bottom:12px"><div class="card-h"><div class="ttl"><div><h2>Groups</h2><p>Ad accounts that belong to one client company</p></div></div><button class="btn btn-ghost btn-sm press" data-modal="group">${ph('plus')} New group</button></div>
     <div class="rows">${listKnownGroups().map((g) => { const m = state.accounts.filter((a: AdAccount) => a.group_id === g.id); return `<div class="r" style="flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>${esc(g.name)}</b><span class="sub" style="display:block">${m.length ? m.map((a: AdAccount) => esc(a.client_name)).join(', ') : 'No accounts yet'}</span></div><span class="badge n">${m.length} ${m.length === 1 ? 'account' : 'accounts'}</span><button class="btn btn-ghost btn-sm press" data-modal="group:${esc(g.id)}">Edit</button></div>`; }).join('') || '<p class="empty-note">No groups yet.</p>'}</div></section>`;
-  const clientsTab = (sup ? groupsHtml : '') + `<section class="card"><div class="rows">${clients.map((c) => {
+  const clientsTab = (canGroups() ? groupsHtml : '') + `<section class="card"><div class="rows">${clients.map((c) => {
     const accs = clientAccounts(c.id);
     const ppl = (people || []).filter((p) => p.client_id === c.id);
     return `<div class="r" style="flex-wrap:wrap">
     <div class="client-cell" style="flex:1;min-width:220px"><span class="mono-av" aria-hidden="true">${esc(initials(c.name))}</span><div><b>${esc(c.name)}</b><span>${accs.length} Meta ad account${accs.length === 1 ? '' : 's'}${accs.length ? ' · ' + accs.map((a) => esc(a.id)).join(', ') : ''}</span></div></div>
     ${accs[0] ? `<span class="badge ${accs[0].last_sync_ok === false ? 'bad' : accs[0].last_sync_ok ? 'good' : 'n'}" title="Last sync">${accs[0].last_sync_ok === false ? 'Sync failed' : accs[0].last_sync_ok ? 'Synced' : 'No sync yet'}${accs[0].last_sync_at ? ' · ' + esc(new Date(accs[0].last_sync_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) : ''}</span>` : ''}
-    ${sup ? `<label class="acct-select"><span class="sr">Group for ${esc(c.name)}</span><select data-clientgroup="${esc(c.id)}"><option value="">No group</option>${listKnownGroups().map((g) => `<option value="${esc(g.id)}" ${accs[0]?.group_id === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}<option value="__new">New group…</option></select>${ph('caret-down')}</label>` : ''}
+    ${canGroups() ? `<label class="acct-select"><span class="sr">Group for ${esc(c.name)}</span><select data-clientgroup="${esc(c.id)}"><option value="">No group</option>${listKnownGroups().map((g) => `<option value="${esc(g.id)}" ${accs[0]?.group_id === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}<option value="__new">New group…</option></select>${ph('caret-down')}</label>` : ''}
     <span class="badge n">${ppl.length} ${ppl.length === 1 ? 'person' : 'people'}</span><button class="btn btn-ghost btn-sm press" data-modal="invite:${esc(c.id)}">${ph('plus')} Invite</button></div>`;
   }).join('') || '<p class="empty-note">No clients yet.</p>'}</div></section>`;
   return `<div class="view">
@@ -1166,6 +1168,7 @@ function adminsTab() {
     return `<section class="card" style="margin-top:12px"><div class="card-h"><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(p.full_name || p.email))}</span><div><b>${esc(p.full_name || '—')}</b><span>${esc(p.email)}</span></div></div>
       <span class="badge ${used > cap ? 'bad' : 'n'}">${used} of ${cap} clients</span></div>
       <label class="field-inline">Client limit for this admin ${num('adminlimit', cap, `data-admin="${esc(p.user_id)}" aria-label="Client limit for ${esc(p.full_name || p.email)}"`)}<span class="hint">${p.max_clients == null ? 'Using the default.' : `<button class="link-btn press" data-resetlimit="${esc(p.user_id)}">Use the default (${rs.default_max_clients})</button>`}</span></label>
+      <label class="check" style="margin-top:8px"><input type="checkbox" data-grpmgr="${esc(p.user_id)}" ${p.can_manage_groups ? 'checked' : ''}> Can manage client groups (only among the clients ticked below)</label>
       <div class="checks">${clients.map((c) => `<label class="check"><input type="checkbox" data-assign="${esc(p.user_id)}|${esc(c.id)}" ${(p.assigned_client_ids || []).includes(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('') || '<p class="empty-note">No clients yet.</p>'}</div></section>`;
   }).join('');
   return `<section class="card"><div class="card-h"><div class="ttl"><div><h2>Limits</h2><p>${admins.length} of ${rs.max_admins} admins</p></div></div></div>
@@ -1269,22 +1272,23 @@ function clientScopeNote(clientId: string) {
   if (!accs.length) return 'This client has no Meta ad account yet, so there is nothing to show them.';
   return `They see this client's Meta ad account only: ${accs.map((a) => `${a.name} (${a.id})`).join(', ')}.`;
 }
+const inviteNote = (n: number) => n ? `${n} ${n === 1 ? 'client' : 'clients'} ticked. They see only those clients' Meta ad accounts. If this email already has a login, the access is added to it.` : 'Tick at least one client.';
 // Other accounts in the same group as this client, for the "whole group" invite option.
 function groupMates(cid: string): AdAccount[] {
   const gid = clientAccounts(cid).find((a) => a.group_id)?.group_id;
   return gid ? state.accounts.filter((a: AdAccount) => a.group_id === gid && a.client_id !== cid) : [];
 }
-const grantText = (role: string, cid: string) => role === 'super_admin'
+const grantText = (role: string, _cid: string) => role === 'super_admin'
   ? 'Giving SUPER ADMIN access to everything'
   : role === 'admin'
   ? 'Giving ADMIN access: only the clients you assign them later'
-  : `Giving CLIENT access to ${clientInfo(cid).name}`;
+  : 'Giving CLIENT access to the clients you tick above';
 // Role picker for a super admin on a person's edit screen (not for yourself).
 function roleBlock(p: Person) {
   if (!isSuper() || p.user_id === state.me?.id) return '';
   const opts = (['client', 'admin', 'super_admin'] as Role[]).filter((r) => r !== p.role);
   return `<div class="field"><label for="nrole">Change role</label><select id="nrole" data-newrole>${opts.map((r) => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}</select></div>
-    <div class="field" id="keepWrap" ${opts[0] === 'client' ? '' : 'hidden'}><label for="dcl">Client they keep</label><select id="dcl">${clientOptions(clientList()[0]?.id || '')}</select></div>
+    <div class="field" id="keepWrap" ${opts[0] === 'client' ? '' : 'hidden'}><label for="dcl">Client they keep</label><select id="dcl"><option value="">No client (keep the login only)</option>${clientOptions('')}</select></div>
     <button type="button" class="btn btn-quiet press" data-changerole>Change role</button>
     <p class="hint">Admin: sees only the clients you assign. Super admin: sees everything and manages admins. Going to Client clears an admin's assigned clients.</p>`;
 }
@@ -1302,9 +1306,9 @@ function modalHTML() {
       <div class="field"><label for="iemail">Email</label><input id="iemail" name="email" type="email" placeholder="name@company.com" autocomplete="off" required></div></div>
       <div class="field"><label for="irole">Role</label><select id="irole" name="role" data-invrole><option value="client">Client: sees only the accounts you give them</option>${isSuper() ? '<option value="admin">Admin: sees only the clients you assign them</option><option value="super_admin">Super admin: sees every client and manages admins</option>' : ''}</select></div>
       <div id="clientFields">
-      <div class="field"><label for="icl">Client</label><select id="icl" data-modalclient>${clientOptions(state.draft.clientId)}</select></div>
-      ${groupMates(state.draft.clientId).length ? `<label class="check"><input type="checkbox" name="wholegroup"> Also give access to the rest of this group (${groupMates(state.draft.clientId).map((x) => esc(x.name)).join(', ')})</label>` : ''}
-      <p class="hint" id="modalNote">${esc(clientScopeNote(state.draft.clientId))}</p>
+      <div class="field"><label for="icsearch">Clients</label><input id="icsearch" type="search" placeholder="Search clients…" data-icsearch autocomplete="off">
+        <div class="checks pick-list" id="iclist">${clientList().map((c) => `<label class="check" data-name="${esc(c.name.toLowerCase())}"><input type="checkbox" name="ic" value="${esc(c.id)}" ${c.id === state.draft.clientId ? 'checked' : ''}> ${esc(c.name)}</label>`).join('') || '<p class="empty-note">No clients yet.</p>'}</div>
+        <p class="hint" id="modalNote">${esc(inviteNote(state.draft.clientId ? 1 : 0))}</p></div>
       </div>
       <p class="hint" id="grantNote"><b>${esc(grantText('client', state.draft.clientId))}</b></p>
       <p class="hint" id="adminNote" hidden>Admins see only the clients you assign them after the invite. Super admins see every client and manage admins: only invite someone you fully trust.</p>
@@ -1336,17 +1340,22 @@ function modalHTML() {
     if (p.role !== 'client') {
       return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${esc(p.full_name || p.email)}</h2><p class="sub">${esc(p.email)} · ${ROLE_LABEL[p.role]}</p></div>${close}</div>
       <p class="hint">${p.role === 'super_admin' ? 'Super admins see every client, refresh data and manage admins.' : 'Admins see only the clients assigned to them (Admins tab).'}</p>
-      ${p.user_id === state.me?.id ? '<p class="hint">This is you. You cannot change your own role.</p>' : `<div class="form">${roleBlock(p)}<p class="form-error" id="modalErr" role="alert"></p></div>`}
+      ${p.user_id === state.me?.id ? '<p class="hint">This is you. You cannot change your own role.</p>' : `<div class="form">${roleBlock(p)}${isSuper() && p.role === 'admin' ? '<button type="button" class="btn btn-quiet btn-remove press" data-removeadmin>Remove admin access</button><p class="hint">Keeps their login, email and profile. They become a client with no clients, so they see nothing.</p>' : ''}<p class="form-error" id="modalErr" role="alert"></p></div>`}
       <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Close</button></div></div>`;
     }
+    const ids = p.client_ids ?? (p.client_id ? [p.client_id] : []);
     return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">Edit access</h2><p class="sub">${esc(p.email)}</p></div>${close}</div>
     <div class="form">
-      <div class="field"><label for="ecl">Client</label><input id="ecl" value="${esc(clientInfo(p.client_id).name)}" disabled><span class="hint">Access is per client: ${esc(clientScopeNote(p.client_id))} Clients can't be moved between companies. Invite them again instead.</span></div>
+      <div class="field"><label>Clients this person can see</label>
+        ${ids.length ? `<div class="checks">${ids.map((id) => `<label class="check"><input type="checkbox" name="rc" value="${esc(id)}"> ${esc(clientInfo(id).name)}</label>`).join('')}</div>
+        <span class="hint">Tick the clients to remove. Their login and email stay, and they stay in People even with none left.</span>`
+        : '<span class="hint">No clients. This login still exists but sees nothing. Invite them to a client to give access again.</span>'}</div>
       <p class="form-error" id="modalErr" role="alert"></p>
-      <label class="check"><input type="checkbox" id="alsoDelete"> Also delete their login so this email can be invited again</label>
-      <p class="confirm-note" id="removeNote" hidden>They lose access right away.</p>
+      ${ids.length ? '<button type="button" class="btn btn-quiet btn-remove press" data-removeclients>Remove ticked clients</button>' : ''}
       ${roleBlock(p)}
-      <div class="modal-f"><button type="button" class="btn btn-quiet btn-remove press" data-remove>Remove access</button><button type="button" class="btn btn-dark press" data-close>Done</button></div>
+      <div class="danger-zone"><b>Danger zone</b><p class="hint">Delete login removes their sign-in, email and profile for good. They can be invited again later.</p>
+        <button type="button" class="btn btn-quiet btn-remove press" data-deletelogin>Delete login…</button></div>
+      <div class="modal-f"><button type="button" class="btn btn-dark press" data-close>Done</button></div>
     </div></div>`;
   }
   return '';
@@ -1488,9 +1497,7 @@ function openModal(kind: string, arg?: string) {
 function refreshModal() {
   if (!state.modal) return;
   const note = document.getElementById('modalNote');
-  if (note) note.textContent = clientScopeNote(state.draft.clientId);
-  const grant = document.getElementById('grantNote');
-  if (grant) grant.innerHTML = `<b>${esc(grantText('client', state.draft.clientId))}</b>`;
+  if (note) note.textContent = inviteNote(document.querySelectorAll('input[name=ic]:checked').length);
 }
 function closeModal() {
   if (!state.modal) return;
@@ -1594,17 +1601,6 @@ async function doRefresh() {
   }
   if (result?.ok) ensureSync();
 }
-async function doRevoke(userId: string, name: string, deleteToo = false) {
-  try {
-    await revokeUser(userId);
-    if (deleteToo) await deleteLogin(userId);
-    toast(`Access removed for ${name}`);
-    closeModal();
-    await ensurePeople(true);
-  } catch (e) {
-    modalError(errMsg(e));
-  }
-}
 async function submitGroup(f: HTMLFormElement) {
   const fd = new FormData(f);
   const name = String(fd.get('gname') || '').trim();
@@ -1633,19 +1629,22 @@ async function submitInvite(f: HTMLFormElement) {
   const fd = new FormData(f);
   const name = String(fd.get('name') || '').trim();
   const email = String(fd.get('email') || '').trim();
-  const clientId = state.draft.clientId;
+  const clientIds = fd.getAll('ic').map(String);
   const picked = String(fd.get('role') || 'client');
   const role: Role = isSuper() && (picked === 'admin' || picked === 'super_admin') ? picked : 'client';
   if (!name) return modalError('Add their full name.');
   if (!/^\S+@\S+\.\S+$/.test(email)) return modalError('Enter a valid email address.');
-  if (role === 'client' && !clientId) return modalError('Choose a client.');
-  if (role === 'client' && !clientAccounts(clientId).length) return modalError('This client has no Meta ad account yet.');
+  if (role === 'client' && !clientIds.length) return modalError('Tick at least one client.');
+  const noAcc = role === 'client' ? clientIds.filter((c) => !clientAccounts(c).length) : [];
+  if (noAcc.length) return modalError(`No Meta ad account yet for: ${noAcc.map((c) => clientInfo(c).name).join(', ')}.`);
   modalError('');
   modalBusy(true, 'Sending…');
   try {
-    const res = await inviteUser({ email, full_name: name, client_id: role === 'client' ? clientId : undefined, role, portal_url: location.origin });
-    if (role === 'client' && fd.get('wholegroup') && res?.user_id) await grantClients(res.user_id, groupMates(clientId).map((x) => x.client_id));
-    if (res?.password) {
+    const res = await inviteUser({ email, full_name: name, client_ids: role === 'client' ? clientIds : undefined, role, portal_url: location.origin });
+    if (res?.existing) {
+      toast(res.message || 'Access added');
+      closeModal();
+    } else if (res?.password) {
       state.modal = { kind: 'creds' };
       state.draft = { creds: { email: res.email || email, password: res.password, note: res.note ? res.note.charAt(0).toUpperCase() + res.note.slice(1) + '.' : '' } };
       scrim.innerHTML = modalHTML();
@@ -1692,6 +1691,7 @@ async function doStartSession(me: Me) {
     state.groupAccts = listGroupAccounts(state.accounts);
     state.clients = clients || [];
     state.syncRuns = isAdmin() ? await listSyncRuns(50).catch(() => []) : [];
+    state.canGroups = isAdmin() && !isSuper() ? await canManageGroups().catch(() => false) : false;
     state.bootError = null;
   } catch (e) {
     state.bootError = errMsg(e);
@@ -1821,36 +1821,51 @@ document.addEventListener('click', (e) => {
     const role = (document.getElementById('nrole') as HTMLSelectElement | null)?.value as Role | undefined;
     if (!role) return;
     const keep = (document.getElementById('dcl') as HTMLSelectElement | null)?.value || '';
-    if (role === 'client' && !keep) return modalError('Pick the client they keep.');
     const who = p.full_name || p.email;
-    const msg = role === 'client' ? `Make ${who} a client? They lose staff access and see only ${clientInfo(keep).name}.`
+    const msg = role === 'client' ? (keep ? `Make ${who} a client? They lose staff access and see only ${clientInfo(keep).name}.` : `Make ${who} a client with no clients? They keep their login but see nothing.`)
       : role === 'admin' ? `Make ${who} an admin? They will see only the clients you assign them.`
       : `Make ${who} a super admin? They will see every client and manage admins.`;
     if (!window.confirm(msg)) return;
     b.disabled = true;
-    setRole(p.user_id, role, role === 'client' ? keep : undefined)
+    setRole(p.user_id, role, role === 'client' && keep ? keep : undefined)
       .then(async () => { toast(`Now ${role === 'client' ? 'a client' : role === 'admin' ? 'an admin' : 'a super admin'}`); closeModal(); await ensurePeople(true); })
       .catch((e) => modalError(errMsg(e)))
       .finally(() => { b.disabled = false; });
     return;
   }
-  if (d.remove !== undefined) {
+  if (d.removeclients !== undefined) {
     const p = personById(state.modal?.arg);
     if (!p) return;
-    if (b.dataset.armed) {
-      b.disabled = true;
-      doRevoke(p.user_id, p.full_name || p.email, !!(document.getElementById('alsoDelete') as HTMLInputElement | null)?.checked).finally(() => { b.disabled = false; });
-      return;
-    }
-    b.dataset.armed = '1';
-    b.textContent = `Yes, remove ${(p.full_name || 'them').split(' ')[0]}`;
-    (document.getElementById('removeNote') as HTMLElement).hidden = false;
-    setTimeout(() => {
-      if (!b.isConnected) return;
-      delete b.dataset.armed;
-      b.textContent = 'Remove access';
-      (document.getElementById('removeNote') as HTMLElement).hidden = true;
-    }, 4000);
+    const ids = [...document.querySelectorAll<HTMLInputElement>('input[name=rc]:checked')].map((x) => x.value);
+    if (!ids.length) return modalError('Tick the clients to remove.');
+    if (!window.confirm(`Remove ${ids.map((c) => clientInfo(c).name).join(', ')} from ${p.full_name || p.email}? Their login stays.`)) return;
+    b.disabled = true;
+    removeClientAccess(p.user_id, ids)
+      .then(async () => { toast('Client access removed'); closeModal(); await ensurePeople(true); })
+      .catch((e) => modalError(errMsg(e)))
+      .finally(() => { b.disabled = false; });
+    return;
+  }
+  if (d.removeadmin !== undefined) {
+    const p = personById(state.modal?.arg);
+    if (!p) return;
+    if (!window.confirm(`Remove admin access for ${p.full_name || p.email}? They keep their login and email but will see no clients.`)) return;
+    b.disabled = true;
+    setRole(p.user_id, 'client')
+      .then(async () => { toast('Admin access removed'); closeModal(); await ensurePeople(true); })
+      .catch((e) => modalError(errMsg(e)))
+      .finally(() => { b.disabled = false; });
+    return;
+  }
+  if (d.deletelogin !== undefined) {
+    const p = personById(state.modal?.arg);
+    if (!p) return;
+    if (!window.confirm(`DELETE the login for ${p.full_name || p.email}?\n\nThis removes their sign-in, email and profile for good. It cannot be undone (you can invite them again).`)) return;
+    b.disabled = true;
+    deleteLogin(p.user_id)
+      .then(async () => { toast(`Login deleted for ${p.full_name || p.email}`); closeModal(); await ensurePeople(true); })
+      .catch((e) => modalError(errMsg(e)))
+      .finally(() => { b.disabled = false; });
     return;
   }
   if (d.reset !== undefined) {
@@ -1993,9 +2008,10 @@ document.addEventListener('change', (e) => {
     (document.getElementById('grantNote') as HTMLElement).innerHTML = `<b>${esc(grantText((t as HTMLSelectElement).value, state.draft.clientId))}</b>`;
     return;
   }
-  if (t.matches('[data-modalclient]')) {
-    state.draft.clientId = (t as HTMLSelectElement).value;
-    refreshModal();
+  if (t.matches('input[name=ic]')) { refreshModal(); return; }
+  if (t.matches('[data-grpmgr]')) {
+    const box = t as HTMLInputElement;
+    setGroupManager(box.dataset.grpmgr || '', box.checked).then(() => ensurePeople(true)).then(() => toast('Permission saved')).catch((e) => { toast(errMsg(e), 'error'); ensurePeople(true); });
     return;
   }
   if (t.matches('[data-defrange]')) {
@@ -2008,6 +2024,11 @@ document.addEventListener('change', (e) => {
 
 document.addEventListener('input', (e) => {
   const t = e.target as HTMLInputElement;
+  if (t.matches('[data-icsearch]')) {
+    const q = t.value.trim().toLowerCase();
+    document.querySelectorAll<HTMLElement>('#iclist [data-name]').forEach((l) => { l.hidden = !!q && !(l.dataset.name || '').includes(q); });
+    return;
+  }
   if (t.matches('[data-loginemail]')) { state.loginEmail = t.value; return; }
   if (t.matches('[data-maq]')) { state.maQ = t.value; render('[data-maq]'); return; }
   if (t.matches('[data-msearch]')) {

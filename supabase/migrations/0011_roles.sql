@@ -11,6 +11,7 @@
 -- hold (admin_limits.max_clients, else app_settings.default_max_clients), and which clients each admin has.
 -- Role changes go only through set_user_role(): super admin only, never demotes the last super admin,
 -- respects max_admins, clears an admin's assignments when they become a client, and writes admin_actions.
+-- p_keep_client is optional: a null means the person keeps their login and profile but sees no client.
 
 begin;
 
@@ -208,9 +209,6 @@ begin
       raise exception 'The admin limit (%) is reached. Raise it first.', cap using errcode = 'check_violation';
     end if;
   end if;
-  if p_role = 'client' and p_keep_client is null then
-    raise exception 'Pick the client this person keeps' using errcode = 'invalid_parameter_value';
-  end if;
 
   if p_role = 'client' then
     delete from public.admin_clients where admin_id = p_user;
@@ -225,7 +223,7 @@ begin
 
   update public.profiles set role = p_role where id = p_user;   -- last-super-admin trigger fires here
 
-  if p_role = 'client' then
+  if p_role = 'client' and p_keep_client is not null then
     insert into public.client_users (user_id, client_id) values (p_user, p_keep_client) on conflict do nothing;
   end if;
 

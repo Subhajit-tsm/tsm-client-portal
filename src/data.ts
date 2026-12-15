@@ -949,12 +949,14 @@ export async function listPeople(): Promise<Person[]> {
   if (isDemo()) return demo.listPeople()
   const sb = db()
   const idx = await clientIndex(true)
-  const [profilesRes, accessRes, assignRes, limitRes] = await Promise.all([
+  const [profilesRes, accessRes, assignRes, limitRes, permRes] = await Promise.all([
     sb.from('profiles').select('id,email,full_name,role').order('full_name', { ascending: true }),
     sb.from('client_users').select('user_id,client_id'),
     sb.from('admin_clients').select('admin_id,client_id'), // migration 0011; missing before it, so errors are ignored
     sb.from('admin_limits').select('admin_id,max_clients'),
+    sb.from('admin_permissions').select('admin_id,can_manage_groups'), // migration 0012; errors ignored before it
   ])
+  const groupMgr = new Set(((permRes.error ? [] : (permRes.data ?? [])) as { admin_id: string; can_manage_groups: boolean }[]).filter((r) => r.can_manage_groups).map((r) => r.admin_id))
   const assigned = new Map<string, string[]>()
   for (const a of (assignRes.error ? [] : (assignRes.data ?? [])) as { admin_id: string; client_id: string }[]) {
     assigned.set(a.admin_id, [...(assigned.get(a.admin_id) ?? []), a.client_id])
@@ -983,6 +985,8 @@ export async function listPeople(): Promise<Person[]> {
       full_name: p.full_name ?? '',
       role: asRole(p.role),
       client_id: clientIds[0] ?? null,
+      client_ids: clientIds,
+      can_manage_groups: groupMgr.has(p.id),
       account_ids: accountIds,
       assigned_client_ids: assigned.get(p.id) ?? [],
       max_clients: limits.get(p.id) ?? null,
@@ -1011,14 +1015,15 @@ export async function inviteUser(input: {
   email: string
   full_name: string
   client_id?: string
+  client_ids?: string[] // several clients for one person, one invite and one email
   role?: Role
   portal_url?: string
-}): Promise<{ user_id?: string; email?: string; password?: string; email_sent?: boolean; note?: string }> {
+}): Promise<{ user_id?: string; email?: string; password?: string; email_sent?: boolean; note?: string; existing?: boolean; message?: string }> {
   if (isDemo()) throw demo.readOnlyError('Inviting users')
   const email = input.email.trim()
   if (!email) throw new Error('Email is required.')
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; error?: string; user_id?: string; email?: string; password?: string; email_sent?: boolean; note?: string }>('invite-user', {
-    body: { email, full_name: input.full_name, client_id: input.client_id, role: input.role ?? 'client', portal_url: input.portal_url },
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; error?: string; user_id?: string; email?: string; password?: string; email_sent?: boolean; note?: string; existing?: boolean; message?: string }>('invite-user', {
+    body: { email, full_name: input.full_name, client_id: input.client_id, client_ids: input.client_ids, role: input.role ?? 'client', portal_url: input.portal_url },
   })
   const OLD_FN = "Admin invites need the updated invite-user function, which isn't live yet. Invite as a client for now."
   if (error) {
@@ -1033,7 +1038,7 @@ export async function inviteUser(input: {
     if (/already has a login/i.test(msg)) throw new Error(msg)
     throw new Error(`Invite failed: ${msg}`)
   }
-  return { user_id: data?.user_id, email: data?.email, password: data?.password, email_sent: data?.email_sent, note: data?.note }
+  return { user_id: data?.user_id, email: data?.email, password: data?.password, email_sent: data?.email_sent, note: data?.note, existing: data?.existing, message: data?.message }
 }
 
 // Replaces a user's access with exactly one client (grants are per client). Adds the grant first, then
@@ -1063,11 +1068,33 @@ export async function setAccess(userId: string, clientId: string): Promise<void>
   }
 }
 
-// Removes every access grant for a user, so they can no longer see any client data.
+// Removes every access grant for a user, so they can no longer see any client data. Keeps the login.
 export async function revokeUser(userId: string): Promise<void> {
   if (isDemo()) throw demo.readOnlyError('Revoking access')
   const { error } = await db().from('client_users').delete().eq('user_id', userId)
   if (error) fail('Could not revoke access', error)
+}
+
+// Removes access to the chosen clients only. The login, profile and email stay; a person with no clients left stays listed.
+export async function removeClientAccess(userId: string, clientIds: string[]): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Removing access')
+  if (!clientIds.length) return
+  const { error } = await db().from('client_users').delete().eq('user_id', userId).in('client_id', clientIds)
+  if (error) fail('Could not remove access', error)
+}
+
+// Super admin: allow or stop an admin from managing client groups (migration 0012).
+export async function setGroupManager(adminId: string, on: boolean): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Changing permissions')
+  const { error } = await db().from('admin_permissions').upsert({ admin_id: adminId, can_manage_groups: on, updated_at: new Date().toISOString() }, { onConflict: 'admin_id' })
+  if (error) fail('Could not save the permission (is migration 0012 applied?)', error)
+}
+
+// Can the signed-in person create and edit groups? A super admin always can; an admin only with the permission.
+export async function canManageGroups(): Promise<boolean> {
+  if (isDemo()) return true
+  const { data, error } = await db().rpc('can_manage_groups')
+  return !error && data === true
 }
 
 // Admin activity log (table admin_actions, migration 0010). Returns null when the table is not there yet
@@ -1101,8 +1128,14 @@ export async function setClientGroup(clientId: string, name: string | null): Pro
       gid = (ins.data as { id: string }).id
     }
   }
-  const { error: upErr } = await sb.from('clients').update({ group_id: gid }).eq('id', clientId)
-  if (upErr) fail('Could not change the client group', upErr)
+  // Migration 0012's set_client_group() lets an admin with the group permission move clients they can access.
+  // Before it exists, fall back to the direct update, which only a super admin is allowed.
+  const rpc = await sb.rpc('set_client_group', { p_client: clientId, p_group: gid })
+  if (rpc.error) {
+    if (!/(could not find|does not exist|schema cache)/i.test(rpc.error.message)) fail('Could not change the client group', rpc.error)
+    const { error: upErr } = await sb.from('clients').update({ group_id: gid }).eq('id', clientId)
+    if (upErr) fail('Could not change the client group', upErr)
+  }
   indexCache = null
 }
 

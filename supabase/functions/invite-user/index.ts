@@ -1,12 +1,14 @@
 // invite-user: staff only. Creates a login for a person. role 'client' (default) links them to one client; roles 'admin' and
 // 'super_admin' need no client. A super admin may invite anyone; an admin may invite clients only for clients assigned to them
 // (admin_clients). Inviting an admin respects app_settings.max_admins. Legacy role 'tsm_admin' is treated as 'admin'.
-// Body: { email, full_name, client_id?, role?, generate_password?, portal_url? }
+// Body: { email, full_name, client_id? | client_ids?, role?, generate_password?, portal_url? }
 // Credentials flow (generate_password: true, or portal_url sent and generate_password not false): create the user
 // with a generated password (must change it at first sign-in) and email the credentials through Resend. If the
 // sender is not configured or the send fails, the login is still created and the password is returned once in
 // the response so the admin can pass it on.
 // Otherwise (older portal, or generate_password: false): Supabase emails an invite link, no password.
+// A client invite may carry several client ids (client_ids): one login, one email, access to all of them.
+// If the email already belongs to a CLIENT login, no new user is made: the listed clients are added to that login.
 // Writes: auth user, profiles (upsert), client_users(user_id, client_id) for clients, admin_actions (best effort).
 // Secrets: PORTAL_URL (sign-in link in the email, CORS origin), RESEND_API_KEY, EMAIL_FROM (for example "TSM <portal@yourdomain.com>").
 // The password is never logged and never stored.
@@ -27,7 +29,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 type InviteBody = {
   email?: unknown;
   full_name?: unknown;
-  client_id?: unknown;
+  client_id?: unknown; // one client (older callers)
+  client_ids?: unknown; // several clients for one person
   role?: unknown;
   generate_password?: unknown; // true = credentials flow; false = invite link; unset = credentials only if portal_url is sent
   portal_url?: unknown; // sign-in link for the email when PORTAL_URL is not set (https, *.workers.dev only)
@@ -119,18 +122,22 @@ async function handle(req: Request): Promise<Response> {
 
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
   const fullName = typeof body.full_name === 'string' ? body.full_name.trim() : '';
-  const clientId = typeof body.client_id === 'string' ? body.client_id.trim() : '';
+  const rawIds = [...(Array.isArray(body.client_ids) ? body.client_ids : []), body.client_id]
+    .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+    .map((v) => v.trim());
+  const clientIds = [...new Set(rawIds)];
   const role = body.role === 'super_admin' ? 'super_admin' : body.role === 'admin' || body.role === 'tsm_admin' ? 'admin' : 'client';
   if (role !== 'client' && callerRole !== 'super_admin') return json({ ok: false, message: 'Only a super admin can invite admins' }, 403);
 
   if (!EMAIL_RE.test(email)) return json({ ok: false, message: 'Valid email required' }, 400);
   if (!fullName) return json({ ok: false, message: 'Full name required' }, 400);
-  if (role === 'client' && !UUID_RE.test(clientId)) return json({ ok: false, message: 'client_id must be a UUID' }, 400);
+  if (role === 'client' && (!clientIds.length || !clientIds.every((c) => UUID_RE.test(c)))) return json({ ok: false, message: 'client_id must be a UUID' }, 400);
+  if (clientIds.length > 50) return json({ ok: false, message: 'At most 50 clients per invite' }, 400);
 
   // 4. The client must exist, and an admin must have it assigned.
   if (role === 'client' && callerRole === 'admin') {
-    const { data: mine } = await admin.from('admin_clients').select('client_id').eq('admin_id', userData.user.id).eq('client_id', clientId).maybeSingle();
-    if (!mine) return json({ ok: false, message: 'You can only invite people to clients assigned to you' }, 403);
+    const { data: mine } = await admin.from('admin_clients').select('client_id').eq('admin_id', userData.user.id).in('client_id', clientIds);
+    if ((mine ?? []).length !== clientIds.length) return json({ ok: false, message: 'You can only invite people to clients assigned to you' }, 403);
   }
   if (role === 'admin') {
     const [{ data: set }, { count }] = await Promise.all([
@@ -141,14 +148,34 @@ async function handle(req: Request): Promise<Response> {
   }
   let clientName = '';
   if (role === 'client') {
-    const { data: client, error: clientErr } = await admin
-      .from('clients')
-      .select('id,name')
-      .eq('id', clientId)
-      .maybeSingle();
+    const { data: found, error: clientErr } = await admin.from('clients').select('id,name').in('id', clientIds);
     if (clientErr) return json({ ok: false, message: 'Could not check client' }, 500);
-    if (!client) return json({ ok: false, message: 'Unknown client_id' }, 400);
-    clientName = String(client.name ?? '');
+    if ((found ?? []).length !== clientIds.length) return json({ ok: false, message: 'Unknown client_id' }, 400);
+    clientName = (found ?? []).map((c: { name: string | null }) => String(c.name ?? '')).join(', ');
+
+    // The email already has a client login: add the listed clients to it instead of failing.
+    const { data: existingProfile } = await admin.from('profiles').select('id,role').ilike('email', email).maybeSingle();
+    if (existingProfile) {
+      if (existingProfile.role !== 'client') {
+        return json({ ok: false, code: 'email_is_staff', message: 'This email belongs to an admin. Change their role from People first.' }, 409);
+      }
+      const { data: have } = await admin.from('client_users').select('client_id').eq('user_id', existingProfile.id);
+      const haveSet = new Set((have ?? []).map((r: { client_id: string }) => r.client_id));
+      const toAdd = clientIds.filter((c) => !haveSet.has(c)).map((client_id) => ({ user_id: existingProfile.id, client_id }));
+      if (toAdd.length) {
+        const { error: addErr } = await admin.from('client_users').insert(toAdd);
+        if (addErr) return json({ ok: false, message: 'Could not add the access' }, 500);
+      }
+      const { error: logErr } = await admin.from('admin_actions').insert({
+        actor_id: userData.user.id, actor_email: userData.user.email ?? null, action: 'grant', target_email: email,
+        client_id: clientIds[0], detail: { client_ids: clientIds, existing_login: true },
+      });
+      if (logErr) console.warn('admin_actions insert skipped:', logErr.message);
+      return json({
+        ok: true, existing: true, user_id: existingProfile.id,
+        message: toAdd.length ? `${email} already had a login. Added ${toAdd.length} ${toAdd.length === 1 ? 'client' : 'clients'}.` : `${email} already has access to all of these clients.`,
+      });
+    }
   }
 
   // 5. Send the invite. Fails if the email already has an account.
@@ -191,24 +218,14 @@ async function handle(req: Request): Promise<Response> {
 
   // 7. Link the user to the client (clients only; staff are not linked).
   if (role === 'client') {
-    const { data: existing, error: existingErr } = await admin
-      .from('client_users')
-      .select('user_id')
-      .eq('user_id', userId)
-      .eq('client_id', clientId)
-      .maybeSingle();
-    if (existingErr) {
-      return json({ ok: false, message: 'Invite sent but access check failed.', user_id: userId }, 500);
-    }
-    if (!existing) {
-      const { error: linkErr } = await admin
-        .from('client_users')
-        .insert({ user_id: userId, client_id: clientId });
+    const { data: have, error: haveErr } = await admin.from('client_users').select('client_id').eq('user_id', userId);
+    if (haveErr) return json({ ok: false, message: 'Invite sent but access check failed.', user_id: userId }, 500);
+    const haveSet = new Set((have ?? []).map((r: { client_id: string }) => r.client_id));
+    const toAdd = clientIds.filter((c) => !haveSet.has(c)).map((client_id) => ({ user_id: userId, client_id }));
+    if (toAdd.length) {
+      const { error: linkErr } = await admin.from('client_users').insert(toAdd);
       if (linkErr) {
-        return json(
-          { ok: false, message: 'Invite sent but client link failed. Contact the admin to finish setup.', user_id: userId },
-          500,
-        );
+        return json({ ok: false, message: 'Invite sent but client link failed. Contact the admin to finish setup.', user_id: userId }, 500);
       }
     }
   }
@@ -219,8 +236,8 @@ async function handle(req: Request): Promise<Response> {
     actor_email: userData.user.email ?? null,
     action: 'invite',
     target_email: email,
-    client_id: role === 'client' ? clientId : null,
-    detail: { role, generated_password: password !== null },
+    client_id: role === 'client' ? clientIds[0] : null,
+    detail: { role, client_ids: role === 'client' ? clientIds : [], generated_password: password !== null },
   });
   if (logErr) console.warn('admin_actions insert skipped:', logErr.message);
 
