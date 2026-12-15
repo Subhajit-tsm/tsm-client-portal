@@ -758,10 +758,26 @@ export async function listAccounts(): Promise<AdAccount[]> {
     groupMembers.set(a.group_id, [...(groupMembers.get(a.group_id) ?? []), a.id])
     groupNames.set(a.group_id, gnames.get(a.group_id) ?? 'Group')
   }
+  registerMine(list)
   return list
 }
 
 // One "All accounts" pseudo-account per group that has 2+ visible members. Display only.
+// A client login with several clients gets one combined "All accounts" view of everything it can see.
+// Only accounts in the most common currency are added together; the label says so when others exist.
+let mineMode = false
+export const setMineMode = (on: boolean) => { mineMode = on }
+function registerMine(list: AdAccount[]) {
+  if (!mineMode || new Set(list.map((a) => a.client_id)).size < 2) return
+  const cnt = new Map<string, number>()
+  for (const a of list) cnt.set(a.currency, (cnt.get(a.currency) ?? 0) + 1)
+  const cur = [...cnt.entries()].sort((x, y) => y[1] - x[1])[0][0]
+  const same = list.filter((a) => a.currency === cur)
+  if (same.length < 2) return
+  groupMembers.set('mine', same.map((a) => a.id))
+  groupNames.set('mine', cnt.size > 1 ? `${cur} accounts only, other currencies are not added` : 'all your accounts')
+}
+
 export function listGroupAccounts(accounts: AdAccount[]): AdAccount[] {
   const out: AdAccount[] = []
   for (const [gid, ids] of groupMembers) {

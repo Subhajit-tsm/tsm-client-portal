@@ -5,9 +5,11 @@
 
 import nodemailer from 'npm:nodemailer@6.9.16';
 
-const SMTP_USER = Deno.env.get('SMTP_USER') ?? '';
-const SMTP_PASS = Deno.env.get('SMTP_PASS') ?? '';
-const SMTP_FROM = Deno.env.get('SMTP_FROM') ?? ''; // optional verified 'Send mail as' alias in that Gmail
+// Pasted secrets often carry quotes or the spaces Google shows in app passwords ("abcd efgh ijkl mnop"): clean them.
+const unquote = (v: string) => v.trim().replace(/^["']+|["']+$/g, '').trim();
+const SMTP_USER = unquote(Deno.env.get('SMTP_USER') ?? '');
+const SMTP_PASS = unquote(Deno.env.get('SMTP_PASS') ?? '').replace(/\s+/g, '');
+const SMTP_FROM = unquote(Deno.env.get('SMTP_FROM') ?? ''); // optional verified 'Send mail as' alias in that Gmail
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') ?? '';
 const EMAIL_FROM = Deno.env.get('EMAIL_FROM') ?? '';
 
@@ -23,11 +25,14 @@ export async function sendMail(to: string, subject: string, html: string): Promi
       await transport.sendMail({ from: `TSM <${SMTP_FROM || SMTP_USER}>`, to, subject, html });
       return null;
     } catch (e) {
-      const code = (e as { code?: string }).code ?? 'unknown';
-      console.warn('smtp send failed:', code);
-      if (code === 'EAUTH') return 'Gmail rejected the sign-in. Check SMTP_USER and that SMTP_PASS is an app password';
+      const err = e as { code?: string; responseCode?: number; response?: string };
+      const code = err.code ?? 'unknown';
+      // The server's own reply (for example "535-5.7.8 Username and Password not accepted"); it never contains our secrets.
+      const reply = String(err.response ?? '').replace(/\s+/g, ' ').slice(0, 200);
+      console.warn('smtp send failed:', code, err.responseCode ?? '', reply);
+      if (code === 'EAUTH') return `Gmail rejected the sign-in (${err.responseCode ?? 'auth'}${reply ? ': ' + reply : ''})`;
       if (code === 'ECONNECTION' || code === 'ETIMEDOUT' || code === 'ESOCKET') return 'could not reach the Gmail mail server';
-      return `Gmail could not send the email (${code})`;
+      return `Gmail could not send the email (${code}${err.responseCode ? ' ' + err.responseCode : ''}${reply ? ': ' + reply : ''})`;
     }
   }
   if (RESEND_API_KEY && EMAIL_FROM) {

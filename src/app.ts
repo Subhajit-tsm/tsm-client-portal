@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
-  listClients, setRole, setNewPassword, deleteLogin, resetPassword, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
+  listClients, setRole, setNewPassword, deleteLogin, resetPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -194,6 +194,7 @@ const allAccts = (): AdAccount[] => [...state.accounts, ...state.groupAccts];
 // Accounts the dropdown offers for a client: its group's combined view first, then every member account.
 // A client outside any group just sees its own accounts.
 const dropdownAccounts = (cid: string): AdAccount[] => {
+  if (!isAdmin()) return [...state.groupAccts.filter((g: AdAccount) => g.group_id === 'mine'), ...state.accounts];
   const own = clientAccounts(cid);
   const gid = own.find((a) => a.group_id)?.group_id;
   if (!gid) return own;
@@ -606,6 +607,7 @@ function datePop(where: string) {
 
 /* ---------- sidebar ---------- */
 function syncCard() {
+  if (!isAdmin()) return '';
   const slots = todaySlots();
   let summary = '';
   if (isAdmin()) {
@@ -642,12 +644,12 @@ function sidebar() {
       <button class="nav-item press" data-signout title="Sign out">${i3d('door', 24)}<span class="lbl">Sign out</span></button>
     </nav>${syncCard()}</aside>`;
   }
-  const accs = clientAccounts(state.clientId || '');
+  const accs = dropdownAccounts(state.clientId || '');
   return `<aside ${attrs}>${top}
     <nav class="nav" aria-label="Main">
       <button class="nav-item press ${state.view === 'client' ? 'active' : ''}" data-go="client" title="Dashboard">${i3d('chart', 24)}<span class="lbl">Dashboard</span></button>
       ${accs.length > 1 ? `<div class="nav-label">Your ad accounts</div><div class="nav-sep"></div>
-      ${accs.map((a) => `<button class="nav-item press" data-acct="${esc(a.id)}" title="${esc(a.name)}" aria-current="${a.id === currentAccount()?.id && state.view === 'client'}">${brand('meta')}<span class="lbl">${esc(shortName(a))}</span></button>`).join('')}` : ''}
+      ${accs.map((a) => `<button class="nav-item press" data-acct="${esc(a.id)}" title="${esc(a.is_group ? 'All accounts' : a.name)}" aria-current="${a.id === currentAccount()?.id && state.view === 'client'}">${brand('meta')}<span class="lbl">${a.is_group ? 'All accounts' : esc(a.client_name || shortName(a))}</span></button>`).join('')}` : ''}
       <div class="nav-label">Account</div><div class="nav-sep"></div>
       <button class="nav-item press ${state.view === 'settings' ? 'active' : ''}" data-go="settings" title="Settings">${i3d('gear', 24)}<span class="lbl">Settings</span></button>
       <button class="nav-item press" data-signout title="Sign out">${i3d('door', 24)}<span class="lbl">Sign out</span></button>
@@ -1683,6 +1685,7 @@ function startSession(me: Me): Promise<void> {
 async function doStartSession(me: Me) {
   state.me = me;
   state.role = me.role === 'client' ? 'client' : 'admin';
+  setMineMode(me.role === 'client');
   state.authError = '';
   state.authBusy = false;
   state.screen = 'boot';
@@ -1707,7 +1710,7 @@ async function doStartSession(me: Me) {
     state.accountId = null;
   } else {
     state.view = 'client';
-    const first = state.accounts[0];
+    const first = state.groupAccts.find((g: AdAccount) => g.group_id === 'mine') || state.accounts[0];
     if (first) setAccount(first.id);
   }
   state.people = null;
