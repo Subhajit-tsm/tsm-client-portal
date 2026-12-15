@@ -775,6 +775,7 @@ function viewHome() {
   </section>
 
   <section class="grid-main">
+    <div class="stack">
     <div class="card"><div class="card-h"><div class="ttl">${i3d(look.length ? 'bell' : 'done', 32)}<div><h2>Needs a look</h2><p>${look.length ? 'Only what needs action. Everything else is fine.' : 'All clear.'}</p></div></div></div>
       <div class="look">${look.length ? look.map((x) => `<button class="look-item press" data-open="${esc(x.id)}" data-acc="${esc(x.acc)}">${i3d(x.ic, 32)}<span class="t"><b>${esc(x.t)}</b><span>${esc(x.s)}</span></span><span class="badge care">${x.b}</span>${ph('caret-right', 'go')}</button>`).join('')
         : `<div class="calm-empty">${i3d('done', 28)} Nothing needs attention right now.</div>`}</div>
@@ -783,6 +784,10 @@ function viewHome() {
         <li><b>Couldn't update</b>: the latest scheduled or manual sync failed for that ad account.</li>
         <li>Items clear on their own once the next sync succeeds or funds are topped up.</li></ul></details>
     </div>
+      <div class="card sync-log"><div class="card-h"><div class="ttl">${i3d('sync', 32)}<div><h2>Sync log</h2><p>Latest runs, newest first</p></div></div></div>
+        <div class="rows">${state.syncRuns.slice(0, 5).map((r: SyncRun) => `<div class="r"><div class="t"><b>${fmtDT(r.started_at)} · ${r.trigger === 'manual' ? 'Manual' : 'Scheduled'}</b><span>${esc(r.requested_by_email || 'Scheduled run')}${r.note ? ' · ' + esc(r.note) : ''}</span></div><span class="badge ${r.status === 'ok' ? 'good' : r.status === 'failed' ? 'care' : 'n'}">${r.status === 'ok' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</span></div>`).join('') || '<p class="muted">No runs recorded yet.</p>'}</div>
+        ${state.syncRuns.length > 5 ? `<details class="how"><summary class="press">Show ${state.syncRuns.length - 5} older ${pl(state.syncRuns.length - 5, 'run', 'runs')}</summary><div class="rows">${state.syncRuns.slice(5).map((r: SyncRun) => `<div class="r"><div class="t"><b>${fmtDT(r.started_at)} · ${r.trigger === 'manual' ? 'Manual' : 'Scheduled'}</b><span>${esc(r.requested_by_email || 'Scheduled run')}${r.note ? ' · ' + esc(r.note) : ''}</span></div><span class="badge ${r.status === 'ok' ? 'good' : r.status === 'failed' ? 'care' : 'n'}">${r.status === 'ok' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</span></div>`).join('')}</div></details>` : ''}</div>
+    </div>
     <div class="stack">
       <div class="card"><div class="card-h"><div class="ttl">${i3d('calendar', 32)}<div><h2>Today's syncs</h2><p>Scheduled agent runs, IST</p></div></div></div>
         <div class="sync-today">
@@ -790,8 +795,6 @@ function viewHome() {
         </div></div>
       <div class="card"><div class="card-h"><div class="ttl">${i3d('bars', 32)}<div><h2>Top spenders</h2><p>${esc(R.label)}</p></div></div><button class="link press" data-go="meta">All clients ${ph('caret-right')}</button></div>
         <div class="rows">${top.length ? top.map((r) => `<button class="r row-link press" data-open="${esc(r.a.client_id)}" data-acc="${esc(r.a.id)}"><span class="t"><b>${esc(r.a.name)}</b><span>${esc(headlineLine(r.t, r.H, r.a.currency))}</span></span><b class="num" style="font-weight:500">${inr(r.t.spend, r.a.currency)}</b></button>`).join('') : '<p class="muted">No spend in this range.</p>'}</div></div>
-      <div class="card"><div class="card-h"><div class="ttl">${i3d('sync', 32)}<div><h2>Sync log</h2><p>Latest runs, newest first</p></div></div></div>
-        <div class="rows">${state.syncRuns.slice(0, 6).map((r: SyncRun) => `<div class="r"><div class="t"><b>${fmtDT(r.started_at)} · ${r.trigger === 'manual' ? 'Manual' : 'Scheduled'}</b><span>${esc(r.requested_by_email || 'Scheduled run')}${r.note ? ' · ' + esc(r.note) : ''}</span></div><span class="badge ${r.status === 'ok' ? 'good' : r.status === 'failed' ? 'care' : 'n'}">${r.status === 'ok' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</span></div>`).join('') || '<p class="muted">No runs recorded yet.</p>'}</div></div>
     </div>
   </section></div>`;
 }

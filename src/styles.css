@@ -517,3 +517,5 @@ details.how ul{margin:4px 0 0;padding-left:20px;line-height:1.7}
 
 .field-inline{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 0;font-size:14px}
 .num-in{width:84px;min-height:44px;border:1px solid var(--line);border-radius:12px;padding:0 10px;background:var(--card);font:inherit}
+.sync-log .r .t span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.sync-log details.how{margin-top:8px}
