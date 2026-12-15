@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
-  listClients, setRole, setNewPassword, deleteLogin, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, setGroupManager, canManageGroups, listMetaAccess, addToPortal, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
+  listClients, setRole, setNewPassword, deleteLogin, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -1168,7 +1168,6 @@ function adminsTab() {
     return `<section class="card" style="margin-top:12px"><div class="card-h"><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(p.full_name || p.email))}</span><div><b>${esc(p.full_name || '—')}</b><span>${esc(p.email)}</span></div></div>
       <span class="badge ${used > cap ? 'bad' : 'n'}">${used} of ${cap} clients</span></div>
       <label class="field-inline">Client limit for this admin ${num('adminlimit', cap, `data-admin="${esc(p.user_id)}" aria-label="Client limit for ${esc(p.full_name || p.email)}"`)}<span class="hint">${p.max_clients == null ? 'Using the default.' : `<button class="link-btn press" data-resetlimit="${esc(p.user_id)}">Use the default (${rs.default_max_clients})</button>`}</span></label>
-      <label class="check" style="margin-top:8px"><input type="checkbox" data-grpmgr="${esc(p.user_id)}" ${p.can_manage_groups ? 'checked' : ''}> Can manage client groups (only among the clients ticked below)</label>
       <div class="checks">${clients.map((c) => `<label class="check"><input type="checkbox" data-assign="${esc(p.user_id)}|${esc(c.id)}" ${(p.assigned_client_ids || []).includes(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('') || '<p class="empty-note">No clients yet.</p>'}</div></section>`;
   }).join('');
   return `<section class="card"><div class="card-h"><div class="ttl"><div><h2>Limits</h2><p>${admins.length} of ${rs.max_admins} admins</p></div></div></div>
@@ -1691,7 +1690,7 @@ async function doStartSession(me: Me) {
     state.groupAccts = listGroupAccounts(state.accounts);
     state.clients = clients || [];
     state.syncRuns = isAdmin() ? await listSyncRuns(50).catch(() => []) : [];
-    state.canGroups = isAdmin() && !isSuper() ? await canManageGroups().catch(() => false) : false;
+    state.canGroups = false;
     state.bootError = null;
   } catch (e) {
     state.bootError = errMsg(e);
@@ -2009,11 +2008,6 @@ document.addEventListener('change', (e) => {
     return;
   }
   if (t.matches('input[name=ic]')) { refreshModal(); return; }
-  if (t.matches('[data-grpmgr]')) {
-    const box = t as HTMLInputElement;
-    setGroupManager(box.dataset.grpmgr || '', box.checked).then(() => ensurePeople(true)).then(() => toast('Permission saved')).catch((e) => { toast(errMsg(e), 'error'); ensurePeople(true); });
-    return;
-  }
   if (t.matches('[data-defrange]')) {
     const k = (t as HTMLSelectElement).value;
     store.set('tsm.defaultRange', k);
