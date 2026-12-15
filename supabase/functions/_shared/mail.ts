@@ -66,7 +66,6 @@ export function sendCredentials(to: string, name: string, access: string, link: 
 <tr><td style="padding:4px 12px 4px 0;color:#666">Password</td><td><code style="font-size:15px">${esc(password)}</code></td></tr>
 <tr><td style="padding:4px 12px 4px 0;color:#666">Access</td><td>${esc(access)}</td></tr>
 </table>
-<p>You can change your password any time from Settings.</p>
 <p style="color:#888;font-size:12px">Thinksurf Media</p></div>`;
   return sendMail(to, 'Your tsm. client portal login', html);
 }

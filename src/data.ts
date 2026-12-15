@@ -696,6 +696,7 @@ async function clientResultType(cid: string): Promise<ResultType> {
   return kinds.size === 1 ? [...kinds][0] : 'results'
 }
 
+const acctNames = new Map<string, string>() // portal account id -> client name, for the combined view
 export async function listAccounts(): Promise<AdAccount[]> {
   if (isDemo()) return demo.listAccounts()
   const sb = db()
@@ -758,6 +759,8 @@ export async function listAccounts(): Promise<AdAccount[]> {
     groupMembers.set(a.group_id, [...(groupMembers.get(a.group_id) ?? []), a.id])
     groupNames.set(a.group_id, gnames.get(a.group_id) ?? 'Group')
   }
+  acctNames.clear()
+  for (const a of list) acctNames.set(a.id, a.client_name)
   registerMine(list)
   return list
 }
@@ -853,7 +856,7 @@ export async function getSnapshotInfo(accountId: string): Promise<SnapshotInfo |
 export async function getDaily(accountId: string, from: string, to: string): Promise<DailyRow[]> {
   checkRange(from, to)
   if (!isDemo() && isGroupAcct(accountId)) {
-    return (await Promise.all(membersOf(accountId).map((id) => getDaily(id, from, to)))).flat()
+    return (await Promise.all(membersOf(accountId).map(async (id) => (await getDaily(id, from, to)).map((r) => ({ ...r, account_name: acctNames.get(id) }))))).flat()
   }
   if (isDemo()) {
     if (!ACCOUNT_ID.test(accountId)) throw new Error(`Invalid ad account id "${accountId}".`)

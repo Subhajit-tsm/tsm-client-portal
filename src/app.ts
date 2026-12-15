@@ -148,6 +148,7 @@ const state: any = {
   filter: 'all',
   campFilter: 'all', // campaign status filter on a client page: all | active | paused | notactive | archived | deleted
   projOpen: true,
+  metaOpen: true,
   dateOpen: null as string | null,
   sideOpen: false,
   collapsed: false,
@@ -488,11 +489,13 @@ const stateBadge = (accId: string, c: any) => { const s = campaignState(accId, c
 
 // One row per campaign. Its kind is its outcome kind with the most results, else its largest kind,
 // so every campaign count is labelled with what Meta counted.
+// In the combined view, say which account a campaign belongs to (campaign names can repeat across accounts).
+const acctTag = (a: AdAccount, x: any) => (a.is_group && x.account ? ` <span style="color:var(--muted,#888);font-size:12px">(${esc(x.account)})</span>` : '');
 function campaignsOf(rows: DailyRow[] = []) {
   const m = new Map<string, any>();
   for (const r of rows) {
     let x = m.get(r.campaign_id);
-    if (!x) { x = { id: r.campaign_id, name: r.campaign_name, status: '', spend: 0, clicks: 0, impr: 0, kinds: new Map<string, any>() }; m.set(r.campaign_id, x); }
+    if (!x) { x = { id: r.campaign_id, name: r.campaign_name, account: r.account_name || '', status: '', spend: 0, clicks: 0, impr: 0, kinds: new Map<string, any>() }; m.set(r.campaign_id, x); }
     x.name = r.campaign_name || x.name;
     if (r.campaign_status) x.status = String(r.campaign_status).toUpperCase();
     const s = Number(r.spend) || 0;
@@ -509,7 +512,7 @@ function campaignsOf(rows: DailyRow[] = []) {
     .map((x) => {
       const kinds = [...x.kinds.values()].sort((a: any, b: any) => b.results - a.results);
       const main: any = kinds.find((k: any) => k.isOutcome) || kinds[0];
-      return { id: x.id, name: x.name, status: x.status, spend: x.spend, clicks: x.clicks, impr: x.impr, main, results: main.results, cost: main.results > 0 ? main.spend / main.results : null };
+      return { id: x.id, name: x.name, account: x.account, status: x.status, spend: x.spend, clicks: x.clicks, impr: x.impr, main, results: main.results, cost: main.results > 0 ? main.spend / main.results : null };
     })
     .sort((a, b) => b.spend - a.spend);
 }
@@ -644,12 +647,21 @@ function sidebar() {
       <button class="nav-item press" data-signout title="Sign out">${i3d('door', 24)}<span class="lbl">Sign out</span></button>
     </nav>${syncCard()}</aside>`;
   }
-  const accs = dropdownAccounts(state.clientId || '');
+  const accs = dropdownAccounts('');
+  const projOpen = state.projOpen || r;
+  const metaOpen = state.metaOpen || r;
   return `<aside ${attrs}>${top}
     <nav class="nav" aria-label="Main">
       <button class="nav-item press ${state.view === 'client' ? 'active' : ''}" data-go="client" title="Dashboard">${i3d('chart', 24)}<span class="lbl">Dashboard</span></button>
-      ${accs.length > 1 ? `<div class="nav-label">Your ad accounts</div><div class="nav-sep"></div>
-      ${accs.map((a) => `<button class="nav-item press" data-acct="${esc(a.id)}" title="${esc(a.is_group ? 'All accounts' : a.name)}" aria-current="${a.id === currentAccount()?.id && state.view === 'client'}">${brand('meta')}<span class="lbl">${a.is_group ? 'All accounts' : esc(a.client_name || shortName(a))}</span></button>`).join('')}` : ''}
+      <button class="nav-item press" data-toggle="proj" aria-expanded="${projOpen}" aria-controls="subnav-proj" title="Projects">${i3d('folder', 24)}<span class="lbl">Projects</span>${ph('caret-down', 'caret')}</button>
+      <div class="subnav" id="subnav-proj" ${projOpen ? '' : 'hidden'}>
+        <button class="nav-item press" data-toggle="meta" aria-expanded="${metaOpen}" aria-controls="subnav-meta" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${accs.filter((x) => !x.is_group).length}</span>${ph('caret-down', 'caret')}</button>
+        <div class="subnav" id="subnav-meta" ${metaOpen ? '' : 'hidden'}>
+          ${accs.map((x) => `<button class="nav-item press" data-acct="${esc(x.id)}" title="${esc(x.is_group ? 'All accounts' : x.name)}" aria-current="${x.id === currentAccount()?.id && state.view === 'client'}"><span class="lbl">${x.is_group ? 'All accounts' : esc(x.client_name || shortName(x))}</span></button>`).join('')}
+        </div>
+        <span class="nav-item is-soon" title="Google Ads, coming soon">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
+        <span class="nav-item is-soon" title="SEO, coming soon">${brand('seo', true)}<span class="lbl">SEO</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
+      </div>
       <div class="nav-label">Account</div><div class="nav-sep"></div>
       <button class="nav-item press ${state.view === 'settings' ? 'active' : ''}" data-go="settings" title="Settings">${i3d('gear', 24)}<span class="lbl">Settings</span></button>
       <button class="nav-item press" data-signout title="Sign out">${i3d('door', 24)}<span class="lbl">Sign out</span></button>
@@ -1009,8 +1021,8 @@ function viewClient() {
 
   <section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Campaign breakdown</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}${state.campFilter !== 'all' ? ` of ${allCamps.length}` : ''} · ${esc(R.label)}</p></div></div></div>
     ${camps.length ? `<div class="tbl-wrap desk-only"><table><thead><tr><th>Campaign name</th><th class="l"><label class="camp-th">Status ${campSel}</label></th><th>Spend</th><th>Results</th><th>Cost per result</th><th>Clicks</th><th><abbr title="Times your ads were shown on screen">Impressions</abbr></th><th><abbr title="Click-through rate: clicks ÷ impressions">CTR</abbr></th></tr></thead>
-    <tbody>${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b></td><td>${stateBadge(a.id, x).trim() || '—'}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
-    <div class="mob-filter">${campSel}</div><div class="mcards">${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<div class="mcard"><div class="mh"><b>${esc(x.name)}</b>${stateBadge(a.id, x)}</div><div class="mgrid">
+    <tbody>${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b>${acctTag(a, x)}</td><td>${stateBadge(a.id, x).trim() || '—'}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="mob-filter">${campSel}</div><div class="mcards">${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<div class="mcard"><div class="mh"><b>${esc(x.name)}</b>${acctTag(a, x)}${stateBadge(a.id, x)}</div><div class="mgrid">
       <div><span>Spend</span><b>${inr(x.spend, cur)}</b></div><div><span>Results</span><b>${resultLabel(x)}</b></div>
       <div><span>Cost per result</span><b>${x.cost != null ? inr2(x.cost, cur) : '—'}</b></div><div><span>Clicks</span><b>${num(x.clicks)}</b></div>
       <div><span>Impressions</span><b>${num(x.impr)}</b></div><div><span>CTR</span><b>${pct(ctr)}</b></div></div></div>`; }).join('')}</div>
@@ -1712,6 +1724,13 @@ async function doStartSession(me: Me) {
     state.view = 'client';
     const first = state.groupAccts.find((g: AdAccount) => g.group_id === 'mine') || state.accounts[0];
     if (first) setAccount(first.id);
+    // A list that was still loading at sign-in: look once more shortly after, so every account and the switcher appear without a refresh.
+    if (state.accounts.length < 2) setTimeout(async () => {
+      try {
+        const again = await listAccounts();
+        if (again.length > state.accounts.length && state.me?.id === me.id) { state.accounts = again; state.groupAccts = listGroupAccounts(again); render(); ensureData(); }
+      } catch { /* the next sign-in or reload retries */ }
+    }, 2500);
   }
   state.people = null;
   state.screen = 'app';
@@ -1914,8 +1933,9 @@ document.addEventListener('click', (e) => {
   }
   if (d.side) { setSide(d.side === 'open'); return; }
   if (d.go) { if (d.go === 'meta' && !isAdmin()) return; navigate(d.go); return; }
+  if (d.toggle === 'meta') { state.metaOpen = !state.metaOpen; render('[data-toggle="meta"]'); return; }
   if (d.toggle === 'proj') {
-    if (rail()) { navigate('meta'); return; }
+    if (rail() && isAdmin()) { navigate('meta'); return; }
     state.projOpen = !state.projOpen;
     render('[data-toggle="proj"]');
     return;

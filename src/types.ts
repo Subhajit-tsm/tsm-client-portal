@@ -45,6 +45,7 @@ export interface DailyRow {
   clicks: number
   impressions: number
   campaign_status?: string | null // Meta status when the row was last written (ACTIVE, PAUSED, ARCHIVED, DELETED)
+  account_name?: string // set only on rows of a combined "All accounts" view: which account the campaign belongs to
 }
 
 export interface SyncRun {
