@@ -1,4 +1,4 @@
-// trigger-sync: super-admin-only "refresh now" for the Meta Ads data.
+// trigger-sync: staff-only (admin and super admin) "refresh now" for the Meta Ads data.
 // Logs the request in portal_refresh_log (NOT sync_runs; the agent owns sync_runs), then starts
 // one extra run of the Claude Managed Agent deployment. The agent writes account_metrics,
 // campaign_metrics and sync_runs, and marks the newest portal_refresh_log row 'done' after its run.
@@ -44,7 +44,7 @@ async function handle(req: Request): Promise<Response> {
     .eq('id', user.id)
     .maybeSingle();
   if (profileErr) return json({ ok: false, message: 'Could not verify role' }, 500);
-  if (profile?.role !== 'super_admin') return json({ ok: false, message: 'Super admins only' }, 403);
+  if (profile?.role !== 'super_admin' && profile?.role !== 'admin') return json({ ok: false, message: 'Admins only' }, 403);
 
   // 3. Cooldown: reject if a refresh was requested in the last 10 minutes.
   // Failed requests do not count, so a failed attempt can be retried at once.

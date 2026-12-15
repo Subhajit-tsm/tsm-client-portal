@@ -706,7 +706,7 @@ function refreshInner(label: string) {
     : left > 0 ? `${ph('clock-counter-clockwise')} Available in ${mins} min` : `${ph('arrows-clockwise')} ${label}`;
 }
 function refreshButton(label = 'Refresh all') {
-  if (!isSuper()) return ''; // only a super admin can start a sync (the trigger-sync function checks too)
+  if (!isAdmin()) return ''; // staff (admin and super admin) can start a sync (the trigger-sync function checks too)
   const left = Math.max(0, state.cooldownUntil - Date.now());
   const busy = state.refreshing || left > 0;
   return `<button class="btn btn-dark press" data-refresh data-label="${esc(label)}" ${busy ? 'disabled' : ''}>${refreshInner(label)}</button>`;
