@@ -451,6 +451,37 @@ export async function getCampaignStatuses(accountId: string): Promise<Map<string
   return out
 }
 
+// Campaign objectives from campaign_status.objective. That column may not exist yet: any error gives an empty map
+// (and is remembered, so the query is not repeated), and the portal shows '-'.
+let objectiveColumnMissing = false
+export async function getCampaignObjectives(accountId: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  if (isDemo() || objectiveColumnMissing) return out
+  if (isGroupAcct(accountId)) {
+    for (const m of await Promise.all(membersOf(accountId).map(getCampaignObjectives))) m.forEach((v, k) => out.set(k, v))
+    return out
+  }
+  try {
+    const cid = await resolveClientId(accountId)
+    const acct = await accountOf(cid)
+    for (let offset = 0; ; ) {
+      const { data, error } = await db()
+        .from('campaign_status')
+        .select('campaign_id,objective')
+        .eq('client_id', cid)
+        .eq('meta_ad_account_id', acct)
+        .order('campaign_id', { ascending: true })
+        .range(offset, offset + DAILY_PAGE - 1)
+      if (error) { objectiveColumnMissing = true; return new Map() }
+      const rows = (data ?? []) as { campaign_id: string; objective: string | null }[]
+      if (rows.length === 0) break
+      offset += rows.length
+      for (const r of rows) if (r.objective) out.set(String(r.campaign_id), String(r.objective))
+    }
+  } catch { /* no objective data: show '-' */ }
+  return out
+}
+
 // Campaigns that had a daily row in the 7 days up to `lastDay`, with the status Meta reported when that
 // row was last written. A campaign missing here has had no spend this week, so its stored status is old.
 export async function getRecentCampaignStatus(accountId: string, lastDay: string): Promise<Map<string, string>> {
