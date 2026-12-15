@@ -606,7 +606,7 @@ export async function listClients(): Promise<Client[]> {
 // recorded per row in result_action. Only some kinds are outcomes (leads, sales, conversations...).
 // Reach, profile visits, link clicks and video views are not outcomes: they are shown on their own
 // and never added into the headline total.
-export type ResultKey = 'lead' | 'registration' | 'purchase' | 'custom' | 'conversation' | 'call' | 'profile_visit' | 'reach' | 'link_click' | 'video_view' | 'result'
+export type ResultKey = 'lead' | 'registration' | 'purchase' | 'custom' | 'conversation' | 'call' | 'profile_visit' | 'reach' | 'link_click' | 'video_view' | 'engagement' | 'page_view' | 'result'
 export interface ResultKind {
   key: ResultKey
   label: string // singular, e.g. 'Registration'
@@ -625,16 +625,20 @@ const RESULT_KINDS: Record<ResultKey, ResultKind> = {
   reach: { key: 'reach', label: 'Reach', plural: 'people reached', isOutcome: false, nonAdditive: true },
   link_click: { key: 'link_click', label: 'Link click', plural: 'link clicks', isOutcome: false, nonAdditive: false },
   video_view: { key: 'video_view', label: 'Video view', plural: 'video views', isOutcome: false, nonAdditive: false },
+  engagement: { key: 'engagement', label: 'Engagement', plural: 'engagements', isOutcome: false, nonAdditive: false },
+  page_view: { key: 'page_view', label: 'Page view', plural: 'page views', isOutcome: false, nonAdditive: false },
   result: { key: 'result', label: 'Result', plural: 'results', isOutcome: false, nonAdditive: false },
 }
 
 // Maps a Meta result_action to its kind. Null, 'mixed' and anything unknown fall to the generic 'result'.
 export function resultKind(action: string | null | undefined): ResultKind {
   const a = String(action ?? '').trim().toLowerCase()
-  if (a === 'reach') return RESULT_KINDS.reach
-  if (a === 'total_profile_visits') return RESULT_KINDS.profile_visit
+  if (a === 'reach' || a === 'estimated_ad_recallers') return RESULT_KINDS.reach
+  if (a === 'total_profile_visits' || a === 'profile_visit_view') return RESULT_KINDS.profile_visit
   if (a === 'link_click') return RESULT_KINDS.link_click
-  if (a.startsWith('video_view')) return RESULT_KINDS.video_view
+  if (a.startsWith('video_view') || a.startsWith('video_thruplay') || a.startsWith('video_p')) return RESULT_KINDS.video_view
+  if (a === 'post_engagement' || a === 'post_interaction_gross' || a === 'like' || a === 'page_engagement') return RESULT_KINDS.engagement
+  if (a === 'omni_landing_page_view' || a === 'landing_page_view' || a === 'page_visit_view') return RESULT_KINDS.page_view
   if (a.includes('messaging')) return RESULT_KINDS.conversation
   if (a.includes('call')) return RESULT_KINDS.call
   if (a.startsWith('offsite_conversion.custom.')) return RESULT_KINDS.custom
@@ -1173,4 +1177,47 @@ export async function deleteLogin(userId: string): Promise<void> {
     throw new Error(await functionErrorMessage(error))
   }
   if (data && data.ok === false) throw new Error(data.message ?? 'Delete failed')
+}
+
+// ---------- Meta access (which ad accounts the Meta login can read) ----------
+export type MetaAccessState = 'accessible' | 'mcp_blocked' | 'unsettled' | 'disabled' | 'unqueryable' | 'unknown'
+export interface MetaAccessRow {
+  meta_ad_account_id: string
+  name: string | null
+  access_state: MetaAccessState
+  state_note: string | null
+  currency: string | null
+  timezone: string | null
+  spend_90d: number | null
+  checked_at: string | null
+  client_id: string | null // set when the account is already a client
+  portal_enabled: boolean
+}
+// Admin only. Returns null when the table is missing or not readable.
+export async function listMetaAccess(): Promise<MetaAccessRow[] | null> {
+  if (isDemo()) return []
+  const sb = db()
+  const [a, c] = await Promise.all([
+    sb.from('meta_account_access').select('meta_ad_account_id,name,access_state,state_note,currency,timezone,spend_90d,checked_at').order('name', { ascending: true }),
+    sb.from('clients').select('id,meta_ad_account_id,portal_enabled'),
+  ])
+  if (a.error || c.error) return null
+  const byAcct = new Map(((c.data ?? []) as { id: string; meta_ad_account_id: string; portal_enabled: boolean }[]).map((x) => [String(x.meta_ad_account_id), x]))
+  return ((a.data ?? []) as any[]).map((r) => {
+    const cl = byAcct.get(String(r.meta_ad_account_id))
+    return { ...r, spend_90d: r.spend_90d == null ? null : Number(r.spend_90d), client_id: cl?.id ?? null, portal_enabled: !!cl?.portal_enabled } as MetaAccessRow
+  })
+}
+// Admin: make an accessible Meta account a portal client. The database guard may refuse; its message is shown.
+export async function addToPortal(row: { meta_ad_account_id: string; name: string | null; currency: string | null }): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Adding an account')
+  const sb = db()
+  const acct = String(row.meta_ad_account_id)
+  const { data: existing, error: e1 } = await sb.from('clients').select('id').eq('meta_ad_account_id', acct).maybeSingle()
+  if (e1) fail('Could not check clients', e1)
+  const res = existing
+    ? await sb.from('clients').update({ portal_enabled: true }).eq('id', (existing as { id: string }).id)
+    : await sb.from('clients').insert({ name: row.name || acct, meta_ad_account_id: acct, currency: row.currency, portal_enabled: true })
+  if (res.error) throw new Error(`Could not add the account: ${res.error.message}. The database may only allow this from the owner's SQL editor.`)
+  indexCache = null
 }

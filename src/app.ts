@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
-  listClients, setRole, setNewPassword, deleteLogin, listAccounts, listGroupAccounts, listAdminActions, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
+  listClients, setRole, setNewPassword, deleteLogin, listAccounts, listGroupAccounts, listAdminActions, listMetaAccess, addToPortal, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -154,6 +154,9 @@ const state: any = {
   cooldownUntil: 0,
   accessTab: 'people',
   roleSettings: undefined as RoleSettings | null | undefined, // undefined = not loaded, null = migration 0011 not applied
+  metaAccess: undefined as MetaAccessRow[] | null | undefined, // undefined = not loaded, null = table missing
+  maFilter: 'all',
+  maQ: '',
   actions: undefined as any, // undefined = not loaded, null = log table missing, array = rows
   modal: null as { kind: string; arg?: string } | null,
   draft: null as any,
@@ -1143,8 +1146,8 @@ function viewAccess() {
   <div class="head"><div><h1>Clients &amp; access</h1><p class="sub">Who can sign in, and which ad accounts each person can see. Clients only ever see the accounts you tick for them.</p></div>
     <div class="head-actions"><button class="btn btn-dark press" data-modal="invite">${ph('user-plus')} Invite person</button></div></div>
   ${state.dataError ? notice(state.dataError) : ''}
-  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `<button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
-  ${state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
+  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `<button class="press" data-tab="meta" aria-pressed="${state.accessTab === 'meta'}">Meta access</button><button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
+  ${state.accessTab === 'meta' && sup ? metaAccessTab() : state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
 }
 
 function adminsTab() {
@@ -1169,6 +1172,40 @@ function adminsTab() {
     ${cards || '<p class="empty-note" style="margin-top:12px">No admins yet. Open a person in People and change their role to Admin.</p>'}`;
 }
 
+const MA_STATES: Record<string, { label: string; cls: string }> = {
+  accessible: { label: 'Accessible', cls: 'good' },
+  mcp_blocked: { label: 'MCP blocked', cls: 'bad' },
+  unsettled: { label: 'Unsettled', cls: 'care' },
+  disabled: { label: 'Disabled', cls: 'bad' },
+  unqueryable: { label: 'Not queryable', cls: 'care' },
+  unknown: { label: 'Unknown', cls: 'n' },
+};
+function metaAccessTab() {
+  const rows = state.metaAccess;
+  if (rows === undefined) return '<p class="sub" role="status">Loading…</p>';
+  if (rows === null) return '<p class="sub">The Meta access list is not available yet.</p>';
+  if (!rows.length) return '<p class="sub">No accounts checked yet. The list fills after the next sync run.</p>';
+  const acc = rows.filter((r) => r.access_state === 'accessible').length;
+  const blocked = rows.filter((r) => ['mcp_blocked', 'unsettled', 'unqueryable', 'disabled'].includes(r.access_state)).length;
+  const notIn = rows.filter((r) => !r.client_id || !r.portal_enabled).length;
+  const q = state.maQ.trim().toLowerCase();
+  const list = rows.filter((r) => (state.maFilter === 'all' || r.access_state === state.maFilter) && (!q || `${r.name || ''} ${r.meta_ad_account_id}`.toLowerCase().includes(q)));
+  const chips = [['all', 'All', rows.length], ...Object.entries(MA_STATES).map(([k, v]) => [k, v.label, rows.filter((r) => r.access_state === k).length])].filter((c) => c[0] === 'all' || c[2] || state.maFilter === c[0]);
+  const ago = (t: string | null) => (t ? new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
+  return `<section class="card">
+    <p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> accounts seen · <b>${acc}</b> accessible · <b>${blocked}</b> blocked, unsettled, disabled or not queryable · <b>${notIn}</b> not in portal</p>
+    <div class="chips" role="group" aria-label="Filter by state">${chips.map(([k, l, n]) => `<button class="press" data-mafilter="${k}" aria-pressed="${state.maFilter === k}">${l} (${n})</button>`).join('')}</div>
+    <label class="field" style="margin:12px 0"><span class="sr">Search accounts</span><input type="search" data-maq placeholder="Search by name or ad account ID" value="${esc(state.maQ)}"></label>
+    ${list.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Ad account ID</th><th>State</th><th>90-day spend</th><th>Last checked</th><th>In portal</th></tr></thead><tbody>${list.map((r) => {
+      const st = MA_STATES[r.access_state] || MA_STATES.unknown;
+      const inPortal = !!r.client_id && r.portal_enabled;
+      return `<tr><td><b style="font-weight:500">${esc(r.name || '—')}</b></td><td class="mono">${esc(r.meta_ad_account_id)}</td>
+      <td><span class="badge ${st.cls}">${st.label}</span>${r.state_note ? `<div class="sub" style="font-size:12px;margin-top:2px">${esc(r.state_note)}</div>` : ''}</td>
+      <td>${r.spend_90d == null ? '—' : inr(r.spend_90d, r.currency || 'INR')}</td><td>${esc(ago(r.checked_at))}</td>
+      <td>${inPortal ? '<span class="badge good">Yes</span>' : r.access_state === 'accessible' ? `<button class="btn btn-ghost btn-sm press" data-addportal="${esc(r.meta_ad_account_id)}">${ph('plus')} Add to portal</button>` : '<span class="badge n">No</span>'}</td></tr>`;
+    }).join('')}</tbody></table></div>` : '<p class="empty-note">No accounts match.</p>'}
+  </section>`;
+}
 function activityTab() {
   const a = state.actions;
   if (a === undefined) return '<p class="sub" role="status">Loading…</p>';
@@ -1854,6 +1891,16 @@ document.addEventListener('click', (e) => {
     afterNavigate();
     return;
   }
+  if (d.mafilter) { state.maFilter = d.mafilter; render(); return; }
+  if (d.addportal) {
+    const row = state.metaAccess?.find((r: MetaAccessRow) => r.meta_ad_account_id === d.addportal);
+    if (!row) return;
+    (b as HTMLButtonElement).disabled = true;
+    addToPortal(row)
+      .then(async () => { toast(`${row.name || row.meta_ad_account_id} added to the portal`); state.metaAccess = await listMetaAccess(); await ensureData(true); render(); })
+      .catch((e) => { toast(errMsg(e), 'error'); (b as HTMLButtonElement).disabled = false; });
+    return;
+  }
   if (d.campfilter) { state.campFilter = d.campfilter; render(); return; }
   if (d.metric) { state.metric = d.metric; render(`[data-metric="${d.metric}"]`); return; }
   if (d.filter) {
@@ -1865,6 +1912,7 @@ document.addEventListener('click', (e) => {
   if (d.tab) {
     state.accessTab = d.tab;
     if (d.tab === 'admins' && state.roleSettings === undefined) getRoleSettings().then((r) => { state.roleSettings = r; render(); }).catch(() => { state.roleSettings = null; render(); });
+    if (d.tab === 'meta' && state.metaAccess === undefined) listMetaAccess().then((r) => { state.metaAccess = r; render(); }).catch(() => { state.metaAccess = null; render(); });
     if (d.tab === 'activity' && state.actions === undefined) listAdminActions().then((r) => { state.actions = r; render(); }).catch(() => { state.actions = null; render(); });
     render(`[data-tab="${d.tab}"]`);
     return;
@@ -1958,6 +2006,7 @@ document.addEventListener('change', (e) => {
 document.addEventListener('input', (e) => {
   const t = e.target as HTMLInputElement;
   if (t.matches('[data-loginemail]')) { state.loginEmail = t.value; return; }
+  if (t.matches('[data-maq]')) { state.maQ = t.value; render('[data-maq]'); return; }
   if (t.matches('[data-msearch]')) {
     state.q = t.value;
     refreshMetaList();
