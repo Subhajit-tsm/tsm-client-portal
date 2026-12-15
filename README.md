@@ -4,7 +4,7 @@ Prepared by Sam
 
 A web portal where Thinksurf Media (TSM) clients see how much they spent on Meta Ads and what results they got, for any date range. TSM staff see every client and manage access. Phase 1 covers Meta Ads only.
 
-Live site: https://tsm-client-portal.subhajit-ghosh.workers.dev
+Live site: [https://tsm-client-portal.subhajit-ghosh.workers.dev](https://tsm-client-portal-staging.subhajit-ghosh.workers.dev/)
 
 Other documents: `WHITEBOARD.md` (one-page picture of the whole system), `CLAUDE.md` (rules and current state, read first), `HANDOFF.md` (earlier session summary), `PLAN.md` (original plan), `DEPLOY.md` (go-live steps), `supabase/AGENT-WRITE-CONTRACT.md` (what the sync agent writes).
 
