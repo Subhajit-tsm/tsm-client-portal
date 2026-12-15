@@ -1,5 +1,5 @@
 // Shared email sender. Gmail / Google Workspace over SMTP (smtp.gmail.com:465, TLS) when the secrets
-// SMTP_USER and SMTP_PASS (an app password) are set; From is SMTP_USER. Resend (RESEND_API_KEY + EMAIL_FROM)
+// SMTP_USER and SMTP_PASS (an app password) are set; From is SMTP_USER, or the optional SMTP_FROM alias. Resend (RESEND_API_KEY + EMAIL_FROM)
 // is only a fallback when SMTP is not configured. Returns null on success, or a short readable reason.
 // Never logs or returns the secrets or the message body.
 
@@ -7,6 +7,7 @@ import nodemailer from 'npm:nodemailer@6.9.16';
 
 const SMTP_USER = Deno.env.get('SMTP_USER') ?? '';
 const SMTP_PASS = Deno.env.get('SMTP_PASS') ?? '';
+const SMTP_FROM = Deno.env.get('SMTP_FROM') ?? ''; // optional verified 'Send mail as' alias in that Gmail
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') ?? '';
 const EMAIL_FROM = Deno.env.get('EMAIL_FROM') ?? '';
 
@@ -19,7 +20,7 @@ export async function sendMail(to: string, subject: string, html: string): Promi
         secure: true,
         auth: { user: SMTP_USER, pass: SMTP_PASS },
       });
-      await transport.sendMail({ from: `TSM Client Portal <${SMTP_USER}>`, to, subject, html });
+      await transport.sendMail({ from: `TSM <${SMTP_FROM || SMTP_USER}>`, to, subject, html });
       return null;
     } catch (e) {
       const code = (e as { code?: string }).code ?? 'unknown';
