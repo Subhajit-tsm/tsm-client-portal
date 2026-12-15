@@ -4,7 +4,14 @@ Prepared by Sam
 
 A web portal where Thinksurf Media (TSM) clients see how much they spent on Meta Ads and what results they got, for any date range. TSM staff see every client and manage access. Phase 1 covers Meta Ads only.
 
-Live site: https://tsm-client-portal.subhajit-ghosh.workers.dev (staging: https://tsm-client-portal-staging.subhajit-ghosh.workers.dev)
+## Links
+
+| | URL | Worker | Deployed from | Command |
+|---|---|---|---|---|
+| **Live** | https://tsm-client-portal.subhajit-ghosh.workers.dev | `tsm-client-portal` | `main` | `npm run deploy:live` |
+| **Test (staging)** | https://tsm-client-portal-staging.subhajit-ghosh.workers.dev | `tsm-client-portal-staging` | `dev` | `npm run deploy:staging` |
+
+Both use the same Supabase project (see section 9). Local development: http://localhost:5173 (demo: add `?demo=1`).
 
 Other documents: `WHITEBOARD.md` (one-page picture of the whole system), `CLAUDE.md` (rules and current state, read first), `HANDOFF.md` (earlier session summary), `PLAN.md` (original plan), `DEPLOY.md` (go-live steps), `supabase/AGENT-WRITE-CONTRACT.md` (what the sync agent writes).
 
