@@ -4,7 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, setRole, setNewPassword, deleteLogin, resetPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
-  getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, resultKind,
+  getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
 
@@ -140,6 +140,7 @@ const state: any = {
   daily: {} as Record<string, boolean>, // account id -> has daily campaign rows (live)
   bounds: {} as Record<string, { first: string | null; last: string | null }>, // account id -> first/last data date
   boundsAt: {} as Record<string, number>,
+  cobj: {} as Record<string, Map<string, string>>, // account id -> campaign id -> objective (campaign_status.objective, if that column exists)
   cstatus: {} as Record<string, Map<string, string>>, // account id -> campaign id -> current Meta status (campaign_status table)
   recent: {} as Record<string, Map<string, string>>, // account id -> campaign id -> status, for campaigns with spend in the last 7 data days
   boundsErr: {} as Record<string, string>,
@@ -160,7 +161,6 @@ const state: any = {
   metaAccess: undefined as MetaAccessRow[] | null | undefined, // undefined = not loaded, null = table missing
   maFilter: 'all',
   maQ: '',
-  maSel: [] as string[], // client ids ticked in the Meta access tab (lost-client bulk marking)
   actions: undefined as any, // undefined = not loaded, null = log table missing, array = rows
   modal: null as { kind: string; arg?: string } | null,
   draft: null as any,
@@ -322,6 +322,7 @@ async function loadDailyFlags(force = false): Promise<boolean> {
         const lastDay = state.bounds[a.id]?.last;
         state.recent[a.id] = lastDay ? await getRecentCampaignStatus(a.id, lastDay) : new Map();
         try { state.cstatus[a.id] = await getCampaignStatuses(a.id); } catch (e) { state.cstatus[a.id] = new Map(); }
+        state.cobj[a.id] = await getCampaignObjectives(a.id);
         delete state.boundsErr[a.id];
       } catch (e) {
         console.warn('Could not read the data span:', e);
@@ -474,6 +475,11 @@ function campaignState(accId: string, c: any): { label: string; cls: string; ico
 // 'active' means running with a fresh status. A campaign stored as active but with no recent spend, or with an
 // unknown status, is neither active nor paused: it only appears under "Not active".
 type CampBucket = 'active' | 'paused' | 'archived' | 'deleted' | 'other';
+// Objective shown as 'Outcome Leads' -> 'Leads'. '-' when the agent has not stored one.
+const objLabel = (accId: string, cid: string) => {
+  const o = state.cobj[accId]?.get(cid);
+  return o ? o.replace(/^OUTCOME_/, '').toLowerCase().replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : '-';
+};
 function campaignBucket(accId: string, c: any): CampBucket {
   const current = state.cstatus[accId]?.get(c.id);
   const fresh = current || state.recent[accId]?.get(c.id);
@@ -706,7 +712,7 @@ function refreshInner(label: string) {
     : left > 0 ? `${ph('clock-counter-clockwise')} Available in ${mins} min` : `${ph('arrows-clockwise')} ${label}`;
 }
 function refreshButton(label = 'Refresh all') {
-  if (!isSuper()) return ''; // only a super admin can start a sync (the trigger-sync function checks too)
+  if (!isAdmin()) return ''; // staff (admin and super admin) can start a sync (the trigger-sync function checks too)
   const left = Math.max(0, state.cooldownUntil - Date.now());
   const busy = state.refreshing || left > 0;
   return `<button class="btn btn-dark press" data-refresh data-label="${esc(label)}" ${busy ? 'disabled' : ''}>${refreshInner(label)}</button>`;
@@ -1026,10 +1032,10 @@ function viewClient() {
   </section>
 
   <section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Campaign breakdown</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}${state.campFilter !== 'all' ? ` of ${allCamps.length}` : ''} · ${esc(R.label)}</p></div></div></div>
-    ${camps.length ? `<div class="tbl-wrap desk-only"><table><thead><tr><th>Campaign name</th><th class="l"><label class="camp-th">Status ${campSel}</label></th><th>Spend</th><th>Results</th><th>Cost per result</th><th>Clicks</th><th><abbr title="Times your ads were shown on screen">Impressions</abbr></th><th><abbr title="Click-through rate: clicks ÷ impressions">CTR</abbr></th></tr></thead>
-    <tbody>${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b>${acctTag(a, x)}</td><td>${stateBadge(a.id, x).trim() || '—'}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
+    ${camps.length ? `<div class="tbl-wrap desk-only"><table><thead><tr><th>Campaign name</th><th class="l"><label class="camp-th">Status ${campSel}</label></th><th>Objective</th><th>Spend</th><th>Results</th><th>Cost per result</th><th>Clicks</th><th><abbr title="Times your ads were shown on screen">Impressions</abbr></th><th><abbr title="Click-through rate: clicks ÷ impressions">CTR</abbr></th></tr></thead>
+    <tbody>${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b>${acctTag(a, x)}</td><td>${stateBadge(a.id, x).trim() || '—'}</td><td>${esc(objLabel(a.id, x.id))}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
     <div class="mob-filter">${campSel}</div><div class="mcards">${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<div class="mcard"><div class="mh"><b>${esc(x.name)}</b>${acctTag(a, x)}${stateBadge(a.id, x)}</div><div class="mgrid">
-      <div><span>Spend</span><b>${inr(x.spend, cur)}</b></div><div><span>Results</span><b>${resultLabel(x)}</b></div>
+      <div><span>Objective</span><b>${esc(objLabel(a.id, x.id))}</b></div><div><span>Spend</span><b>${inr(x.spend, cur)}</b></div><div><span>Results</span><b>${resultLabel(x)}</b></div>
       <div><span>Cost per result</span><b>${x.cost != null ? inr2(x.cost, cur) : '—'}</b></div><div><span>Clicks</span><b>${num(x.clicks)}</b></div>
       <div><span>Impressions</span><b>${num(x.impr)}</b></div><div><span>CTR</span><b>${pct(ctr)}</b></div></div></div>`; }).join('')}</div>
     <p class="note" style="margin:16px 0 0">Cost per result and CTR are worked out by the portal from Meta's spend, results, clicks and impressions (calc). Results are counted per type, so reach and other non-outcome types are never added into a result total.</p>` : allCamps.length ? `<div class="mob-filter" style="display:block">${campSel}</div><p class="empty-note">No ${esc((CAMP_FILTERS.find(([k]) => k === state.campFilter) || ['', ''])[1].toLowerCase())} campaigns in this range. <button class="link-btn press" data-campfilter="all">Show all</button></p>` : '<p class="empty-note">No campaigns in this range yet.</p>'}
@@ -1198,12 +1204,12 @@ function adminsTab() {
     ${cards || '<p class="empty-note" style="margin-top:12px">No admins yet. Open a person in People and change their role to Admin.</p>'}`;
 }
 
-const MA_STATES: Record<string, { label: string; cls: string }> = {
+const MA_STATES: Record<string, { label: string; cls: string; tip?: string }> = {
   accessible: { label: 'Accessible', cls: 'good' },
-  mcp_blocked: { label: 'MCP blocked', cls: 'bad' },
-  unsettled: { label: 'Unsettled', cls: 'care' },
-  disabled: { label: 'Disabled', cls: 'bad' },
-  unqueryable: { label: 'Not queryable', cls: 'care' },
+  mcp_blocked: { label: 'Active in Meta, MCP can\'t read it yet', cls: 'info', tip: 'Meta Ads MCP rollout restriction, not an account problem' },
+  unsettled: { label: 'Unsettled', cls: 'care', tip: 'Payment owed to Meta' },
+  disabled: { label: 'Disabled', cls: 'bad', tip: 'Disabled by Meta' },
+  unqueryable: { label: 'Not queryable', cls: 'n', tip: 'Meta returned no data for this account' },
   unknown: { label: 'Unknown', cls: 'n' },
   lost: { label: 'Lost client', cls: 'bad' }, // super admin marking (client_status), not a Meta state
 };
@@ -1215,22 +1221,22 @@ function metaAccessTab() {
   if (!rows.length) return '<p class="sub">No accounts checked yet. The list fills after the next sync run.</p>';
   const acc = rows.filter((r) => stOf(r) === 'accessible').length;
   const lostN = rows.filter((r) => stOf(r) === 'lost').length;
-  const blocked = rows.filter((r) => ['mcp_blocked', 'unsettled', 'unqueryable', 'disabled'].includes(stOf(r))).length;
+  const blocked = rows.filter((r) => ['unsettled', 'unqueryable', 'disabled'].includes(stOf(r))).length;
+  const mcpN = rows.filter((r) => stOf(r) === 'mcp_blocked').length;
   const notIn = rows.filter((r) => !r.client_id || !r.portal_enabled).length;
   const q = state.maQ.trim().toLowerCase();
   const list = rows.filter((r) => (state.maFilter === 'all' || stOf(r) === state.maFilter) && (!q || `${r.name || ''} ${r.meta_ad_account_id}`.toLowerCase().includes(q)));
   const chips = [['all', 'All', rows.length], ...Object.entries(MA_STATES).map(([k, v]) => [k, v.label, rows.filter((r) => stOf(r) === k).length])].filter((c) => c[0] === 'all' || c[2] || state.maFilter === c[0]);
   const ago = (t: string | null) => (t ? new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
   return `<section class="card">
-    <p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> accounts seen · <b>${acc}</b> ${lostEnabled ? 'active and accessible' : 'accessible'}${lostEnabled ? ` · <b>${lostN}</b> lost clients` : ''} · <b>${blocked}</b> blocked, unsettled, disabled or not queryable · <b>${notIn}</b> not in portal</p>
+    <p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> accounts seen · <b>${acc}</b> ${lostEnabled ? 'active and accessible' : 'accessible'}${lostEnabled ? ` · <b>${lostN}</b> lost clients` : ''} · <b>${blocked}</b> with an account problem (unsettled, disabled or not queryable) · <b>${mcpN}</b> MCP-restricted · <b>${notIn}</b> not in portal</p>
     <div class="chips" role="group" aria-label="Filter by state">${chips.map(([k, l, n]) => `<button class="press" data-mafilter="${k}" aria-pressed="${state.maFilter === k}">${l} (${n})</button>`).join('')}</div>
-    ${lostEnabled && state.maSel.length ? `<div class="chips" style="margin-top:12px"><b>${state.maSel.length} selected</b> <button class="btn btn-ghost btn-sm press" data-bulklost="1">Mark as lost</button> <button class="btn btn-ghost btn-sm press" data-bulklost="0">Mark as active</button> <button class="btn btn-ghost btn-sm press" data-maselall="0">Clear</button></div>` : ''}
     <label class="field" style="margin:12px 0"><span class="sr">Search accounts</span><input type="search" data-maq placeholder="Search by name or ad account ID" value="${esc(state.maQ)}"></label>
-    ${list.length ? `<div class="tbl-wrap"><table><thead><tr><th>${lostEnabled ? `<input type="checkbox" data-maselall="1" aria-label="Select all shown" ${list.filter((r) => r.client_id).length && list.filter((r) => r.client_id).every((r) => state.maSel.includes(r.client_id as string)) ? 'checked' : ''}> ` : ''}Account</th><th>Ad account ID</th><th>State</th><th>90-day spend</th><th>Last checked</th><th>In portal</th></tr></thead><tbody>${list.map((r) => {
+    ${list.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Ad account ID</th><th>State</th><th>90-day spend</th><th>Last checked</th><th>In portal</th></tr></thead><tbody>${list.map((r) => {
       const st = MA_STATES[stOf(r)] || MA_STATES.unknown;
       const inPortal = !!r.client_id && r.portal_enabled;
-      return `<tr><td>${lostEnabled && r.client_id ? `<input type="checkbox" data-masel="${esc(r.client_id)}" aria-label="Select ${esc(r.name || r.meta_ad_account_id)}" ${state.maSel.includes(r.client_id) ? 'checked' : ''}> ` : ''}<b style="font-weight:500">${esc(r.name || '—')}</b></td><td class="mono">${esc(r.meta_ad_account_id)}</td>
-      <td><span class="badge ${st.cls}">${st.label}</span>${r.state_note ? `<div class="sub" style="font-size:12px;margin-top:2px">${esc(r.state_note)}</div>` : ''}</td>
+      return `<tr><td><b style="font-weight:500">${esc(r.name || '—')}</b></td><td class="mono">${esc(r.meta_ad_account_id)}</td>
+      <td><span class="badge ${st.cls}" ${st.tip ? `title="${esc(st.tip)}"` : ''}>${esc(st.label)}</span>${r.state_note ? `<div class="sub" style="font-size:12px;margin-top:2px">${esc(r.state_note)}</div>` : ''}</td>
       <td>${r.spend_90d == null ? '—' : inr(r.spend_90d, r.currency || 'INR')}</td><td>${esc(ago(r.checked_at))}</td>
       <td>${inPortal ? '<span class="badge good">Yes</span>' : r.access_state === 'accessible' ? `<button class="btn btn-ghost btn-sm press" data-addportal="${esc(r.meta_ad_account_id)}">${ph('plus')} Add to portal</button>` : '<span class="badge n">No</span>'}</td></tr>`;
     }).join('')}</tbody></table></div>` : '<p class="empty-note">No accounts match.</p>'}
@@ -1973,19 +1979,12 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.mafilter) { state.maFilter = d.mafilter; render(); return; }
-  if (d.masel) { state.maSel = state.maSel.includes(d.masel) ? state.maSel.filter((x: string) => x !== d.masel) : [...state.maSel, d.masel]; render(); return; }
-  if (d.maselall) {
-    const q = state.maQ.trim().toLowerCase();
-    const shown = (state.metaAccess || []).filter((r: MetaAccessRow) => r.client_id && (state.maFilter === 'all' || stOf(r) === state.maFilter) && (!q || `${r.name || ''} ${r.meta_ad_account_id}`.toLowerCase().includes(q))).map((r: MetaAccessRow) => r.client_id as string);
-    state.maSel = d.maselall === '1' && !shown.every((x: string) => state.maSel.includes(x)) ? [...new Set([...state.maSel, ...shown])] : d.maselall === '1' ? state.maSel.filter((x: string) => !shown.includes(x)) : [];
-    render(); return;
-  }
-  if (d.bulklost || d.lostone) {
-    const ids: string[] = d.lostone ? [d.lostone.split('|')[0]] : state.maSel;
-    const lost = (d.lostone ? d.lostone.split('|')[1] : d.bulklost) === '1';
+  if (d.lostone) {
+    const ids: string[] = [d.lostone.split('|')[0]];
+    const lost = d.lostone.split('|')[1] === '1';
     (b as HTMLButtonElement).disabled = true;
     setClientsLost(ids, lost)
-      .then(() => { toast(`${ids.length} ${ids.length === 1 ? 'account' : 'accounts'} marked ${lost ? 'lost' : 'active'}`); if (d.bulklost) state.maSel = []; render(); })
+      .then(() => { toast(`${ids.length} ${ids.length === 1 ? 'account' : 'accounts'} marked ${lost ? 'lost' : 'active'}`); render(); })
       .catch((e) => { toast(errMsg(e), 'error'); (b as HTMLButtonElement).disabled = false; });
     return;
   }

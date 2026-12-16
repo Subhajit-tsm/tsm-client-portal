@@ -451,6 +451,37 @@ export async function getCampaignStatuses(accountId: string): Promise<Map<string
   return out
 }
 
+// Campaign objectives from campaign_status.objective. That column may not exist yet: any error gives an empty map
+// (and is remembered, so the query is not repeated), and the portal shows '-'.
+let objectiveColumnMissing = false
+export async function getCampaignObjectives(accountId: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  if (isDemo() || objectiveColumnMissing) return out
+  if (isGroupAcct(accountId)) {
+    for (const m of await Promise.all(membersOf(accountId).map(getCampaignObjectives))) m.forEach((v, k) => out.set(k, v))
+    return out
+  }
+  try {
+    const cid = await resolveClientId(accountId)
+    const acct = await accountOf(cid)
+    for (let offset = 0; ; ) {
+      const { data, error } = await db()
+        .from('campaign_status')
+        .select('campaign_id,objective')
+        .eq('client_id', cid)
+        .eq('meta_ad_account_id', acct)
+        .order('campaign_id', { ascending: true })
+        .range(offset, offset + DAILY_PAGE - 1)
+      if (error) { objectiveColumnMissing = true; return new Map() }
+      const rows = (data ?? []) as { campaign_id: string; objective: string | null }[]
+      if (rows.length === 0) break
+      offset += rows.length
+      for (const r of rows) if (r.objective) out.set(String(r.campaign_id), String(r.objective))
+    }
+  } catch { /* no objective data: show '-' */ }
+  return out
+}
+
 // Campaigns that had a daily row in the 7 days up to `lastDay`, with the status Meta reported when that
 // row was last written. A campaign missing here has had no spend this week, so its stored status is old.
 export async function getRecentCampaignStatus(accountId: string, lastDay: string): Promise<Map<string, string>> {
@@ -968,14 +999,13 @@ export async function listPeople(): Promise<Person[]> {
   if (isDemo()) return demo.listPeople()
   const sb = db()
   const idx = await clientIndex(true)
-  const [profilesRes, accessRes, assignRes, limitRes, permRes] = await Promise.all([
+  const [profilesRes, accessRes, assignRes, limitRes] = await Promise.all([
     sb.from('profiles').select('id,email,full_name,role').order('full_name', { ascending: true }),
     sb.from('client_users').select('user_id,client_id'),
     sb.from('admin_clients').select('admin_id,client_id'), // migration 0011; missing before it, so errors are ignored
     sb.from('admin_limits').select('admin_id,max_clients'),
-    sb.from('admin_permissions').select('admin_id,can_manage_groups'), // migration 0012; errors ignored before it
   ])
-  const groupMgr = new Set(((permRes.error ? [] : (permRes.data ?? [])) as { admin_id: string; can_manage_groups: boolean }[]).filter((r) => r.can_manage_groups).map((r) => r.admin_id))
+  const groupMgr = new Set<string>() // group managers were removed (migration 0013); the table no longer exists
   const assigned = new Map<string, string[]>()
   for (const a of (assignRes.error ? [] : (assignRes.data ?? [])) as { admin_id: string; client_id: string }[]) {
     assigned.set(a.admin_id, [...(assigned.get(a.admin_id) ?? []), a.client_id])
@@ -1246,8 +1276,8 @@ export async function resetPassword(userId: string, mode: 'password' | 'link', s
 
 // ---------- lost clients (super admin only; table client_status, migration 0014) ----------
 // Every account is active unless a row says 'lost'. A missing table, or any read error, means none are lost.
-// Build-time switch: VITE_ENABLE_LOST_CLIENT=true (set in .env.staging only). Off = no lost-client UI, queries or badges.
-export const lostEnabled = import.meta.env.VITE_ENABLE_LOST_CLIENT === 'true'
+// Build-time switch, on by default. Set VITE_ENABLE_LOST_CLIENT=false to hide the lost-client UI, queries and badges.
+export const lostEnabled = import.meta.env.VITE_ENABLE_LOST_CLIENT !== 'false'
 let lostIds = new Set<string>()
 export const isLost = (clientId: string | null | undefined): boolean => lostEnabled && !!clientId && lostIds.has(clientId)
 export async function loadLost(): Promise<void> {
