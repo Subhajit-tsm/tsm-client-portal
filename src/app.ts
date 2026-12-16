@@ -1226,9 +1226,11 @@ function metaAccessTab() {
   const notIn = rows.filter((r) => !r.client_id || !r.portal_enabled).length;
   const q = state.maQ.trim().toLowerCase();
   const list = rows.filter((r) => (state.maFilter === 'all' || stOf(r) === state.maFilter) && (!q || `${r.name || ''} ${r.meta_ad_account_id}`.toLowerCase().includes(q)));
+  const chips = [['all', 'All', rows.length], ...Object.entries(MA_STATES).map(([k, v]) => [k, v.label, rows.filter((r) => stOf(r) === k).length])].filter((c) => c[0] === 'all' || c[2] || state.maFilter === c[0]);
   const ago = (t: string | null) => (t ? new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
   return `<section class="card">
     <p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> accounts seen · <b>${acc}</b> ${lostEnabled ? 'active and accessible' : 'accessible'}${lostEnabled ? ` · <b>${lostN}</b> lost clients` : ''} · <b>${blocked}</b> with an account problem (unsettled, disabled or not queryable) · <b>${mcpN}</b> MCP-restricted · <b>${notIn}</b> not in portal</p>
+    <div class="chips" role="group" aria-label="Filter by state">${chips.map(([k, l, n]) => `<button class="press" data-mafilter="${k}" aria-pressed="${state.maFilter === k}">${l} (${n})</button>`).join('')}</div>
     <label class="field" style="margin:12px 0"><span class="sr">Search accounts</span><input type="search" data-maq placeholder="Search by name or ad account ID" value="${esc(state.maQ)}"></label>
     ${list.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Ad account ID</th><th>State</th><th>90-day spend</th><th>Last checked</th><th>In portal</th></tr></thead><tbody>${list.map((r) => {
       const st = MA_STATES[stOf(r)] || MA_STATES.unknown;
