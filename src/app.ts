@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
-  listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
+  listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -1326,8 +1326,8 @@ function roleBlock(p: Person) {
 function clientOptions(selected: string) {
   return clientList().map((c) => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
 }
-const resetBlock = (p: Person) => p.user_id === state.me?.id ? '' : `<div class="field"><label>Password</label><p class="hint">Passwords cannot be read back. Make a new one and pass it on.</p>
-      <button type="button" class="btn btn-quiet press" data-genpw>Generate new password</button> <button type="button" class="btn btn-quiet press" data-genlink>Make a reset link</button> <button type="button" class="btn btn-quiet press" data-resend>Resend email</button></div>`;
+const resetBlock = (p: Person) => p.user_id === state.me?.id ? '' : `<div class="field"><label>Password</label><p class="hint">Show password: the password that was sent to them (it is out of date if they changed it themselves). Or make a new one and pass it on.</p>
+      <button type="button" class="btn btn-quiet press" data-showpw>Show password</button> <button type="button" class="btn btn-quiet press" data-genpw>Generate new password</button> <button type="button" class="btn btn-quiet press" data-genlink>Make a reset link</button> <button type="button" class="btn btn-quiet press" data-resend>Resend email</button></div>`;
 function modalHTML() {
   if (!state.modal) return '';
   const { kind, arg } = state.modal;
@@ -1352,7 +1352,7 @@ function modalHTML() {
   }
   if (kind === 'creds') {
     const c = state.draft.creds || {};
-    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${esc(c.title || 'Login created')}</h2><p class="sub">${esc(c.note || 'Copy these now.')} ${c.link ? 'The link works once and is not stored by the portal.' : 'The password is shown only once and is not stored by the portal.'}</p></div>${close}</div>
+    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${esc(c.title || 'Login created')}</h2><p class="sub">${esc(c.note || 'Copy these now.')} ${c.link ? 'The link works once and is not stored by the portal.' : 'Staff who can manage this person can view this password again from Edit person.'}</p></div>${close}</div>
     <div class="form"><div class="field"><label>Email</label><input value="${esc(c.email || '')}" readonly></div>
     <div class="field"><label>${c.link ? 'Reset link' : 'Password'}</label><input id="credval" value="${esc(c.link || c.password || '')}" readonly onfocus="this.select()"></div>
     <div class="modal-f"><button type="button" class="btn btn-ghost press" data-copycred>Copy</button><button type="button" class="btn btn-dark press" data-close>I have copied it</button></div></div></div>`;
@@ -1899,6 +1899,21 @@ document.addEventListener('click', (e) => {
     b.disabled = true;
     setRole(p.user_id, 'client')
       .then(async () => { toast('Admin access removed'); closeModal(); await ensurePeople(true); })
+      .catch((e) => modalError(errMsg(e)))
+      .finally(() => { b.disabled = false; });
+    return;
+  }
+  if (d.showpw !== undefined) {
+    const p = personById(state.modal?.arg);
+    if (!p) return;
+    b.disabled = true;
+    viewPassword(p.user_id)
+      .then((r) => {
+        const when = r.set_at ? new Date(r.set_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+        state.modal = { kind: 'creds' };
+        state.draft = { creds: { email: r.email || p.email, password: r.password, title: 'Password sent', note: `Generated${when ? ' on ' + when : ''}. It is out of date if they changed it themselves.` } };
+        scrim.innerHTML = modalHTML();
+      })
       .catch((e) => modalError(errMsg(e)))
       .finally(() => { b.disabled = false; });
     return;

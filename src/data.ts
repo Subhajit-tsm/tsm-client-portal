@@ -1286,6 +1286,19 @@ export async function resetPassword(userId: string, mode: 'password' | 'link', s
   return { email: data?.email, password: data?.password, link: data?.link, email_sent: data?.email_sent, note: data?.note }
 }
 
+// Staff: the generated password that was sent to a login (stored encrypted, migration 0016). Out of date if the person changed it.
+export async function viewPassword(userId: string): Promise<{ email: string; password: string; set_at: string }> {
+  if (isDemo()) throw demo.readOnlyError('Viewing a password')
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string; email?: string; password?: string; set_at?: string }>('view-credential', { body: { user_id: userId } })
+  if (error) {
+    const status = (error as { context?: { status?: number } }).context?.status
+    if (status === 404) { const m = await functionErrorMessage(error); throw new Error(m && m !== 'Not Found' ? m : "This needs the view-credential function, which isn't live yet.") }
+    throw new Error(await functionErrorMessage(error))
+  }
+  if (!data || data.ok === false || !data.password) throw new Error(data?.message ?? 'Could not load the password')
+  return { email: data.email ?? '', password: data.password, set_at: data.set_at ?? '' }
+}
+
 // ---------- lost clients (super admin only; table client_status, migration 0014) ----------
 // Every account is active unless a row says 'lost'. A missing table, or any read error, means none are lost.
 // Build-time switch, on by default. Set VITE_ENABLE_LOST_CLIENT=false to hide the lost-client UI, queries and badges.

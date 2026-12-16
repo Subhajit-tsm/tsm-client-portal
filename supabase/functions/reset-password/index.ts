@@ -9,6 +9,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders, json } from '../_shared/cors.ts';
 import { sendCredentials, sendMail } from '../_shared/mail.ts';
+import { storeCredential } from '../_shared/crypto.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -67,6 +68,7 @@ async function handle(req: Request): Promise<Response> {
     password = generatePassword();
     const { error } = await admin.auth.admin.updateUserById(target, { password, email_confirm: true });
     if (error) return json({ ok: false, message: 'Could not set the new password' }, 500);
+    await storeCredential(admin, target, password, userData.user.id); // migration 0016; best effort
   } else {
     const { data, error } = await admin.auth.admin.generateLink({ type: 'recovery', email: prof.email, options: { redirectTo: PORTAL_URL || undefined } });
     if (error || !data?.properties?.action_link) return json({ ok: false, message: 'Could not make a reset link' }, 500);

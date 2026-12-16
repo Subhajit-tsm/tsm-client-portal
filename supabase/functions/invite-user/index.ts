@@ -16,6 +16,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders, json } from '../_shared/cors.ts';
 import { sendCredentials } from '../_shared/mail.ts';
+import { storeCredential } from '../_shared/crypto.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -208,6 +209,8 @@ async function handle(req: Request): Promise<Response> {
       500,
     );
   }
+
+  if (password) await storeCredential(admin, userId, password, userData.user.id); // encrypted copy so staff can view it later (migration 0016; best effort)
 
   // 7. Link the user to the client (clients only; staff are not linked).
   if (role === 'client') {
