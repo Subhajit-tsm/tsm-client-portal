@@ -1326,8 +1326,8 @@ function roleBlock(p: Person) {
 function clientOptions(selected: string) {
   return clientList().map((c) => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
 }
-const resetBlock = (p: Person) => p.user_id === state.me?.id ? '' : `<div class="field"><label>Password</label><p class="hint">Show password: the password that was sent to them (it is out of date if they changed it themselves). Or make a new one and pass it on.</p>
-      <button type="button" class="btn btn-quiet press" data-showpw>Show password</button> <button type="button" class="btn btn-quiet press" data-genpw>Generate new password</button> <button type="button" class="btn btn-quiet press" data-genlink>Make a reset link</button> <button type="button" class="btn btn-quiet press" data-resend>Resend email</button></div>`;
+const resetBlock = (p: Person) => p.user_id === state.me?.id ? '' : `<div class="field"><label>Password</label><p class="hint">Show first password: the first password emailed to them. It stops working as their current password once they change it. Or make a new one and pass it on.</p>
+      <button type="button" class="btn btn-quiet press" data-showpw>Show first password</button> <button type="button" class="btn btn-quiet press" data-genpw>Generate new password</button> <button type="button" class="btn btn-quiet press" data-genlink>Make a reset link</button> <button type="button" class="btn btn-quiet press" data-resend>Resend email</button></div>`;
 function modalHTML() {
   if (!state.modal) return '';
   const { kind, arg } = state.modal;
@@ -1352,7 +1352,7 @@ function modalHTML() {
   }
   if (kind === 'creds') {
     const c = state.draft.creds || {};
-    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${esc(c.title || 'Login created')}</h2><p class="sub">${esc(c.note || 'Copy these now.')} ${c.link ? 'The link works once and is not stored by the portal.' : 'Staff who can manage this person can view this password again from Edit person.'}</p></div>${close}</div>
+    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${esc(c.title || 'Login created')}</h2><p class="sub">${esc(c.note || 'Copy these now.')} ${c.link ? 'The link works once and is not stored by the portal.' : 'Staff can show this first password again from Edit person, until the person changes it.'}</p></div>${close}</div>
     <div class="form"><div class="field"><label>Email</label><input value="${esc(c.email || '')}" readonly></div>
     <div class="field"><label>${c.link ? 'Reset link' : 'Password'}</label><input id="credval" value="${esc(c.link || c.password || '')}" readonly onfocus="this.select()"></div>
     <div class="modal-f"><button type="button" class="btn btn-ghost press" data-copycred>Copy</button><button type="button" class="btn btn-dark press" data-close>I have copied it</button></div></div></div>`;
@@ -1909,9 +1909,9 @@ document.addEventListener('click', (e) => {
     b.disabled = true;
     viewPassword(p.user_id)
       .then((r) => {
-        const when = r.set_at ? new Date(r.set_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+        const when = r.created_at ? new Date(r.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
         state.modal = { kind: 'creds' };
-        state.draft = { creds: { email: r.email || p.email, password: r.password, title: 'Password sent', note: `Generated${when ? ' on ' + when : ''}. It is out of date if they changed it themselves.` } };
+        state.draft = { creds: { email: r.email || p.email, password: r.password, title: 'First password', note: `First emailed password${when ? ', generated on ' + when : ''}. It stops working as their current password once they change it.` } };
         scrim.innerHTML = modalHTML();
       })
       .catch((e) => modalError(errMsg(e)))

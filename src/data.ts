@@ -567,6 +567,7 @@ export async function setNewPassword(password: string): Promise<void> {
   if (isDemo()) throw demo.readOnlyError('Changing the password')
   const { error } = await db().auth.updateUser({ password, data: { must_change_password: false } })
   if (error) fail('Could not set the new password', error)
+  void db().functions.invoke('clear-password', { body: {} }).catch(() => {}) // drop the stored first password (best effort)
 }
 
 export async function signInWithPassword(email: string, password: string): Promise<void> {
@@ -1286,17 +1287,17 @@ export async function resetPassword(userId: string, mode: 'password' | 'link', s
   return { email: data?.email, password: data?.password, link: data?.link, email_sent: data?.email_sent, note: data?.note }
 }
 
-// Staff: the generated password that was sent to a login (stored encrypted, migration 0016). Out of date if the person changed it.
-export async function viewPassword(userId: string): Promise<{ email: string; password: string; set_at: string }> {
+// Staff: the FIRST generated password that was sent to a login (stored encrypted, migration 0016). Gone once the person changes their own password.
+export async function viewPassword(userId: string): Promise<{ email: string; password: string; created_at: string }> {
   if (isDemo()) throw demo.readOnlyError('Viewing a password')
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string; email?: string; password?: string; set_at?: string }>('view-credential', { body: { user_id: userId } })
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string; email?: string; password?: string; created_at?: string }>('reveal-password', { body: { user_id: userId } })
   if (error) {
     const status = (error as { context?: { status?: number } }).context?.status
-    if (status === 404) { const m = await functionErrorMessage(error); throw new Error(m && m !== 'Not Found' ? m : "This needs the view-credential function, which isn't live yet.") }
+    if (status === 404) { const m = await functionErrorMessage(error); throw new Error(m && m !== 'Not Found' ? m : "This needs the reveal-password function, which isn't live yet.") }
     throw new Error(await functionErrorMessage(error))
   }
   if (!data || data.ok === false || !data.password) throw new Error(data?.message ?? 'Could not load the password')
-  return { email: data.email ?? '', password: data.password, set_at: data.set_at ?? '' }
+  return { email: data.email ?? '', password: data.password, created_at: data.created_at ?? '' }
 }
 
 // ---------- lost clients (super admin only; table client_status, migration 0014) ----------

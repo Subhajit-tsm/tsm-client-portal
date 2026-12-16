@@ -1,8 +1,8 @@
-// Encrypted storage of generated login passwords (table login_credentials, migration 0016).
-// AES-GCM, key from the function secret CRED_KEY (base64 of 32 random bytes). Without the key or the table, nothing is stored.
+// Encrypted storage of generated login passwords (table initial_credentials, migration 0016).
+// AES-GCM, key from the function secret CRED_ENC_KEY (base64 of 32 random bytes). Without the key or the table, nothing is stored.
 // The password is never logged. Stored value: base64(12-byte iv + ciphertext), bound to the user id.
 
-const KEY_B64 = Deno.env.get('CRED_KEY') ?? '';
+const KEY_B64 = Deno.env.get('CRED_ENC_KEY') ?? '';
 
 async function getKey(): Promise<CryptoKey | null> {
   try {
@@ -27,24 +27,24 @@ export async function storeCredential(admin: any, userId: string, password: stri
     const out = new Uint8Array(iv.length + ct.length);
     out.set(iv);
     out.set(ct, iv.length);
-    const { error } = await admin.from('login_credentials').upsert({ user_id: userId, password_enc: b64(out), set_by: by, set_at: new Date().toISOString() }, { onConflict: 'user_id' });
+    const { error } = await admin.from('initial_credentials').upsert({ user_id: userId, ciphertext: b64(out), created_by: by, created_at: new Date().toISOString(), last_viewed_at: null, viewed_count: 0 }, { onConflict: 'user_id' });
     if (error) console.warn('credential not stored:', error.code ?? 'error');
   } catch {
     console.warn('credential not stored');
   }
 }
 
-// Returns { password, set_at }, null when nothing is stored, or 'no_key' when CRED_KEY is not set.
+// Returns { password, created_at }, null when nothing is stored, or 'no_key' when CRED_ENC_KEY is not set.
 // deno-lint-ignore no-explicit-any
-export async function readCredential(admin: any, userId: string): Promise<{ password: string; set_at: string } | null | 'no_key'> {
+export async function readCredential(admin: any, userId: string): Promise<{ password: string; created_at: string } | null | 'no_key'> {
   const key = await getKey();
   if (!key) return 'no_key';
-  const { data, error } = await admin.from('login_credentials').select('password_enc,set_at').eq('user_id', userId).maybeSingle();
+  const { data, error } = await admin.from('initial_credentials').select('ciphertext,created_at').eq('user_id', userId).maybeSingle();
   if (error || !data) return null;
   try {
-    const raw = Uint8Array.from(atob(data.password_enc), (c) => c.charCodeAt(0));
+    const raw = Uint8Array.from(atob(data.ciphertext), (c) => c.charCodeAt(0));
     const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: new TextEncoder().encode(userId) }, key, raw.slice(12));
-    return { password: new TextDecoder().decode(pt), set_at: data.set_at };
+    return { password: new TextDecoder().decode(pt), created_at: data.created_at };
   } catch {
     return null;
   }

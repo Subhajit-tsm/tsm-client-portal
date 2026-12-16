@@ -1,7 +1,7 @@
-// view-credential: staff only. Returns the stored generated password for one login (see migration 0016 and _shared/crypto.ts).
+// reveal-password: staff only. Returns the FIRST generated password stored for one login (table initial_credentials, migration 0016, _shared/crypto.ts).
 // Body: { user_id }. A super admin may view anyone's; an admin only a client login whose clients are ALL assigned to them.
 // The stored password is the one the portal generated and emailed. If the person later changed it themselves, it is out of date;
-// set_at says when it was generated. Each view is logged to admin_actions (kind 'password_view', never the password).
+// created_at says when it was generated. Each view is logged to admin_actions (kind 'password_view', never the password) and counted.
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders, json } from '../_shared/cors.ts';
@@ -47,14 +47,16 @@ async function handle(req: Request): Promise<Response> {
   }
 
   const cred = await readCredential(admin, target);
-  if (cred === 'no_key') return json({ ok: false, message: 'Password storage is not set up yet (the CRED_KEY secret is missing).' }, 503);
-  if (!cred) return json({ ok: false, message: 'No stored password for this person. It was created before this feature, or set by them. Generate a new one.' }, 404);
+  if (cred === 'no_key') return json({ ok: false, message: 'Password storage is not set up yet (the CRED_ENC_KEY secret is missing).' }, 503);
+  if (!cred) return json({ ok: false, message: 'Not available: the person changed it, or none was stored. Generate a new one.' }, 404);
 
+  const { data: cnt } = await admin.from('initial_credentials').select('viewed_count').eq('user_id', target).maybeSingle();
+  await admin.from('initial_credentials').update({ last_viewed_at: new Date().toISOString(), viewed_count: (cnt?.viewed_count ?? 0) + 1 }).eq('user_id', target);
   const { error: logErr } = await admin.from('admin_actions').insert({ actor_id: userData.user.id, actor_email: userData.user.email ?? null, action: 'grant', target_email: prof.email, detail: { kind: 'password_view' } });
   if (logErr) console.warn('admin_actions insert skipped:', logErr.message);
-  return json({ ok: true, email: prof.email, password: cred.password, set_at: cred.set_at });
+  return json({ ok: true, email: prof.email, password: cred.password, created_at: cred.created_at });
 }
 
 Deno.serve(async (req) => {
-  try { return await handle(req); } catch (err) { console.error('view-credential unexpected error', err); return json({ ok: false, message: 'Unexpected error' }, 500); }
+  try { return await handle(req); } catch (err) { console.error('reveal-password unexpected error', err); return json({ ok: false, message: 'Unexpected error' }, 500); }
 });

@@ -234,7 +234,7 @@ Both env files hold the same two values, `VITE_SUPABASE_URL` and `VITE_SUPABASE_
 
 **Important: staging and live currently point at the same Supabase project (`cxxjvmazwbuiyluchqte`).** Only the front end is separate. Staging reads and writes real data, and the Edge Functions, auth users and database are shared. A second Supabase project would be needed for a truly separate staging; until then, test with care. More in `docs/STAGING.md`.
 
-Edge Functions are deployed to Supabase (not Cloudflare). Secrets live in Supabase (Edge Functions > Secrets): `PORTAL_URL`, `SMTP_USER`, `SMTP_PASS` (Gmail app password), optional `SMTP_FROM`, `ANTHROPIC_API_KEY` (Refresh button). Never commit secrets.
+Edge Functions are deployed to Supabase (not Cloudflare). Secrets live in Supabase (Edge Functions > Secrets): `PORTAL_URL`, `SMTP_USER`, `SMTP_PASS` (Gmail app password), optional `SMTP_FROM`, `CRED_ENC_KEY` (32 random bytes in base64; encrypts the stored first password, see migration 0016; generate it yourself and never commit it), `ANTHROPIC_API_KEY` (Refresh button). Never commit secrets.
 
 **Feature flag:** Lost client marking (super admin only; needs migration 0014, applied on live 16 Dec 2026) is on by default in every build, so nothing has to be set in `.env.production`. `VITE_ENABLE_LOST_CLIENT=false` hides it (no UI, queries or badges). It is a public build flag, not a secret.
 
