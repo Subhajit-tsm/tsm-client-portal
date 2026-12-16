@@ -160,7 +160,6 @@ const state: any = {
   metaAccess: undefined as MetaAccessRow[] | null | undefined, // undefined = not loaded, null = table missing
   maFilter: 'all',
   maQ: '',
-  maSel: [] as string[], // client ids ticked in the Meta access tab (lost-client bulk marking)
   actions: undefined as any, // undefined = not loaded, null = log table missing, array = rows
   modal: null as { kind: string; arg?: string } | null,
   draft: null as any,
@@ -1224,12 +1223,11 @@ function metaAccessTab() {
   return `<section class="card">
     <p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> accounts seen · <b>${acc}</b> ${lostEnabled ? 'active and accessible' : 'accessible'}${lostEnabled ? ` · <b>${lostN}</b> lost clients` : ''} · <b>${blocked}</b> blocked, unsettled, disabled or not queryable · <b>${notIn}</b> not in portal</p>
     <div class="chips" role="group" aria-label="Filter by state">${chips.map(([k, l, n]) => `<button class="press" data-mafilter="${k}" aria-pressed="${state.maFilter === k}">${l} (${n})</button>`).join('')}</div>
-    ${lostEnabled && state.maSel.length ? `<div class="chips" style="margin-top:12px"><b>${state.maSel.length} selected</b> <button class="btn btn-ghost btn-sm press" data-bulklost="1">Mark as lost</button> <button class="btn btn-ghost btn-sm press" data-bulklost="0">Mark as active</button> <button class="btn btn-ghost btn-sm press" data-maselall="0">Clear</button></div>` : ''}
     <label class="field" style="margin:12px 0"><span class="sr">Search accounts</span><input type="search" data-maq placeholder="Search by name or ad account ID" value="${esc(state.maQ)}"></label>
-    ${list.length ? `<div class="tbl-wrap"><table><thead><tr><th>${lostEnabled ? `<input type="checkbox" data-maselall="1" aria-label="Select all shown" ${list.filter((r) => r.client_id).length && list.filter((r) => r.client_id).every((r) => state.maSel.includes(r.client_id as string)) ? 'checked' : ''}> ` : ''}Account</th><th>Ad account ID</th><th>State</th><th>90-day spend</th><th>Last checked</th><th>In portal</th></tr></thead><tbody>${list.map((r) => {
+    ${list.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Ad account ID</th><th>State</th><th>90-day spend</th><th>Last checked</th><th>In portal</th></tr></thead><tbody>${list.map((r) => {
       const st = MA_STATES[stOf(r)] || MA_STATES.unknown;
       const inPortal = !!r.client_id && r.portal_enabled;
-      return `<tr><td>${lostEnabled && r.client_id ? `<input type="checkbox" data-masel="${esc(r.client_id)}" aria-label="Select ${esc(r.name || r.meta_ad_account_id)}" ${state.maSel.includes(r.client_id) ? 'checked' : ''}> ` : ''}<b style="font-weight:500">${esc(r.name || '—')}</b></td><td class="mono">${esc(r.meta_ad_account_id)}</td>
+      return `<tr><td><b style="font-weight:500">${esc(r.name || '—')}</b></td><td class="mono">${esc(r.meta_ad_account_id)}</td>
       <td><span class="badge ${st.cls}">${st.label}</span>${r.state_note ? `<div class="sub" style="font-size:12px;margin-top:2px">${esc(r.state_note)}</div>` : ''}</td>
       <td>${r.spend_90d == null ? '—' : inr(r.spend_90d, r.currency || 'INR')}</td><td>${esc(ago(r.checked_at))}</td>
       <td>${inPortal ? '<span class="badge good">Yes</span>' : r.access_state === 'accessible' ? `<button class="btn btn-ghost btn-sm press" data-addportal="${esc(r.meta_ad_account_id)}">${ph('plus')} Add to portal</button>` : '<span class="badge n">No</span>'}</td></tr>`;
@@ -1973,19 +1971,12 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.mafilter) { state.maFilter = d.mafilter; render(); return; }
-  if (d.masel) { state.maSel = state.maSel.includes(d.masel) ? state.maSel.filter((x: string) => x !== d.masel) : [...state.maSel, d.masel]; render(); return; }
-  if (d.maselall) {
-    const q = state.maQ.trim().toLowerCase();
-    const shown = (state.metaAccess || []).filter((r: MetaAccessRow) => r.client_id && (state.maFilter === 'all' || stOf(r) === state.maFilter) && (!q || `${r.name || ''} ${r.meta_ad_account_id}`.toLowerCase().includes(q))).map((r: MetaAccessRow) => r.client_id as string);
-    state.maSel = d.maselall === '1' && !shown.every((x: string) => state.maSel.includes(x)) ? [...new Set([...state.maSel, ...shown])] : d.maselall === '1' ? state.maSel.filter((x: string) => !shown.includes(x)) : [];
-    render(); return;
-  }
-  if (d.bulklost || d.lostone) {
-    const ids: string[] = d.lostone ? [d.lostone.split('|')[0]] : state.maSel;
-    const lost = (d.lostone ? d.lostone.split('|')[1] : d.bulklost) === '1';
+  if (d.lostone) {
+    const ids: string[] = [d.lostone.split('|')[0]];
+    const lost = d.lostone.split('|')[1] === '1';
     (b as HTMLButtonElement).disabled = true;
     setClientsLost(ids, lost)
-      .then(() => { toast(`${ids.length} ${ids.length === 1 ? 'account' : 'accounts'} marked ${lost ? 'lost' : 'active'}`); if (d.bulklost) state.maSel = []; render(); })
+      .then(() => { toast(`${ids.length} ${ids.length === 1 ? 'account' : 'accounts'} marked ${lost ? 'lost' : 'active'}`); render(); })
       .catch((e) => { toast(errMsg(e), 'error'); (b as HTMLButtonElement).disabled = false; });
     return;
   }
