@@ -999,14 +999,13 @@ export async function listPeople(): Promise<Person[]> {
   if (isDemo()) return demo.listPeople()
   const sb = db()
   const idx = await clientIndex(true)
-  const [profilesRes, accessRes, assignRes, limitRes, permRes] = await Promise.all([
+  const [profilesRes, accessRes, assignRes, limitRes] = await Promise.all([
     sb.from('profiles').select('id,email,full_name,role').order('full_name', { ascending: true }),
     sb.from('client_users').select('user_id,client_id'),
     sb.from('admin_clients').select('admin_id,client_id'), // migration 0011; missing before it, so errors are ignored
     sb.from('admin_limits').select('admin_id,max_clients'),
-    sb.from('admin_permissions').select('admin_id,can_manage_groups'), // migration 0012; errors ignored before it
   ])
-  const groupMgr = new Set(((permRes.error ? [] : (permRes.data ?? [])) as { admin_id: string; can_manage_groups: boolean }[]).filter((r) => r.can_manage_groups).map((r) => r.admin_id))
+  const groupMgr = new Set<string>() // group managers were removed (migration 0013); the table no longer exists
   const assigned = new Map<string, string[]>()
   for (const a of (assignRes.error ? [] : (assignRes.data ?? [])) as { admin_id: string; client_id: string }[]) {
     assigned.set(a.admin_id, [...(assigned.get(a.admin_id) ?? []), a.client_id])
