@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
-  listClients, setRole, setNewPassword, deleteLogin, resetPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
+  listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -1195,6 +1195,7 @@ function adminsTab() {
     return `<section class="card" style="margin-top:12px"><div class="card-h"><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(p.full_name || p.email))}</span><div><b>${esc(p.full_name || '—')}</b><span>${esc(p.email)}</span></div></div>
       <span class="badge ${used > cap ? 'bad' : 'n'}">${used} of ${cap} clients</span></div>
       <label class="field-inline">Client limit for this admin ${num('adminlimit', cap, `data-admin="${esc(p.user_id)}" aria-label="Client limit for ${esc(p.full_name || p.email)}"`)}<span class="hint">${p.max_clients == null ? 'Using the default.' : `<button class="link-btn press" data-resetlimit="${esc(p.user_id)}">Use the default (${rs.default_max_clients})</button>`}</span></label>
+      <div class="chips" style="margin:12px 0 4px"><button class="btn btn-ghost btn-sm press" data-assignall="${esc(p.user_id)}|1">Select all</button><button class="btn btn-ghost btn-sm press" data-assignall="${esc(p.user_id)}|0">Clear all</button></div>
       <div class="checks">${clients.map((c) => `<label class="check"><input type="checkbox" data-assign="${esc(p.user_id)}|${esc(c.id)}" ${(p.assigned_client_ids || []).includes(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('') || '<p class="empty-note">No clients yet.</p>'}</div></section>`;
   }).join('');
   return `<section class="card"><div class="card-h"><div class="ttl"><div><h2>Limits</h2><p>${admins.length} of ${rs.max_admins} admins</p></div></div></div>
@@ -1976,6 +1977,31 @@ document.addEventListener('click', (e) => {
     document.body.classList.remove('drawer-open', 'no-scroll');
     render();
     afterNavigate();
+    return;
+  }
+  if (d.assignall) {
+    const [adminId, flag] = d.assignall.split('|');
+    const p = (state.people || []).find((x: Person) => x.user_id === adminId);
+    const rs = state.roleSettings;
+    if (!p || !rs) return;
+    const have: string[] = p.assigned_client_ids || [];
+    let ids: string[]; let note = '';
+    if (flag === '1') {
+      const cap = p.max_clients ?? rs.default_max_clients;
+      const todo = clientList().map((c) => c.id).filter((id) => !have.includes(id));
+      const room = Math.max(0, cap - have.length);
+      ids = todo.slice(0, room);
+      if (!todo.length) { toast('All clients are already ticked'); return; }
+      if (!room) { toast(`Limit reached: this admin can have ${cap} clients. Raise the limit first.`, 'error'); return; }
+      if (ids.length < todo.length) note = `Stopped at the limit of ${cap} clients.`;
+    } else {
+      ids = have.slice();
+      if (!ids.length) return;
+    }
+    (b as HTMLButtonElement).disabled = true;
+    assignClients(adminId, ids, flag === '1')
+      .then(() => { toast(flag === '1' ? `${ids.length} clients ticked. ${note}`.trim() : 'All cleared'); return ensurePeople(true); })
+      .catch((e) => { toast(errMsg(e), 'error'); return ensurePeople(true); });
     return;
   }
   if (d.mafilter) { state.maFilter = d.mafilter; render(); return; }

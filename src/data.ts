@@ -1248,6 +1248,18 @@ export async function assignClient(adminId: string, clientId: string, on: boolea
   if (error) throw new Error(error.message) // the database says why, e.g. "This admin is limited to 3 clients"
 }
 
+// Super admin: give or take away several clients for an admin in one go. Same database rules as assignClient
+// (the limit trigger still applies); the caller decides which ids.
+export async function assignClients(adminId: string, clientIds: string[], on: boolean): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Assigning clients')
+  if (!clientIds.length) return
+  const q = on
+    ? db().from('admin_clients').insert(clientIds.map((id) => ({ admin_id: adminId, client_id: id })))
+    : db().from('admin_clients').delete().eq('admin_id', adminId).in('client_id', clientIds)
+  const { error } = await q
+  if (error) throw new Error(error.message)
+}
+
 // Admin: delete a person's login so the email can be invited again (delete-user Edge Function).
 // Removes their client links, profile and sign-in only; never touches ad data.
 export async function deleteLogin(userId: string): Promise<void> {
