@@ -236,7 +236,7 @@ Both env files hold the same two values, `VITE_SUPABASE_URL` and `VITE_SUPABASE_
 
 Edge Functions are deployed to Supabase (not Cloudflare). Secrets live in Supabase (Edge Functions > Secrets): `PORTAL_URL`, `SMTP_USER`, `SMTP_PASS` (Gmail app password), optional `SMTP_FROM`, `ANTHROPIC_API_KEY` (Refresh button). Never commit secrets.
 
-**Feature flag:** `VITE_ENABLE_LOST_CLIENT=true` turns on the Lost client marking (super admin only; needs migration 0014). Set it in `.env.staging` only. With it absent (as in `.env.production`) no Lost client UI, queries or badges appear.
+**Feature flag:** `VITE_ENABLE_LOST_CLIENT=true` turns on the Lost client marking (super admin only; needs migration 0014). Set it in `.env.staging` and `.env.production` to show it (migration 0014 is applied on the live project, 16 Dec 2026). With it absent, no Lost client UI, queries or badges appear.
 
 ## 10. Changelog
 
