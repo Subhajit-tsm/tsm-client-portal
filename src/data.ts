@@ -1276,8 +1276,8 @@ export async function resetPassword(userId: string, mode: 'password' | 'link', s
 
 // ---------- lost clients (super admin only; table client_status, migration 0014) ----------
 // Every account is active unless a row says 'lost'. A missing table, or any read error, means none are lost.
-// Build-time switch: VITE_ENABLE_LOST_CLIENT=true (set in .env.staging only). Off = no lost-client UI, queries or badges.
-export const lostEnabled = import.meta.env.VITE_ENABLE_LOST_CLIENT === 'true'
+// Build-time switch, on by default. Set VITE_ENABLE_LOST_CLIENT=false to hide the lost-client UI, queries and badges.
+export const lostEnabled = import.meta.env.VITE_ENABLE_LOST_CLIENT !== 'false'
 let lostIds = new Set<string>()
 export const isLost = (clientId: string | null | undefined): boolean => lostEnabled && !!clientId && lostIds.has(clientId)
 export async function loadLost(): Promise<void> {
