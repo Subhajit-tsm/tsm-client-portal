@@ -27,6 +27,11 @@ if (anonKey && isServiceRoleKey(anonKey)) {
 
 export const supabaseConfigured = url !== '' && anonKey !== ''
 
+// Staging must never silently show demo data. A build without the Supabase settings stops here.
+if (env.MODE === 'staging' && !supabaseConfigured) {
+  throw new Error('Staging build is missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY (.env.staging). Not deploying demo data.')
+}
+
 export const supabase: SupabaseClient | null = supabaseConfigured
   ? createClient(url, anonKey, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },

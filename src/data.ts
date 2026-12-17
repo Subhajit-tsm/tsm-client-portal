@@ -85,6 +85,8 @@ export interface SnapshotInfo {
 // ---------- helpers ----------
 
 export function isDemo(): boolean {
+  // The staging (test server) build always uses real data: no demo fallback, no ?demo=1.
+  if (import.meta.env.MODE === 'staging') return false
   if (!supabaseConfigured) return true
   try {
     return new URLSearchParams(window.location.search).get('demo') === '1'
