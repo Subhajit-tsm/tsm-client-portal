@@ -1378,26 +1378,49 @@ export async function addToPortal(row: { meta_ad_account_id: string; name: strin
 // ---- Meta API test track (migration 0017). Shown only on the staging build; live keeps using the MCP data. ----
 export const apiCompareEnabled = import.meta.env.MODE === 'staging' || import.meta.env.VITE_ENABLE_API_COMPARE === 'true'
 export interface ApiCompare {
-  months: { meta_ad_account_id: string; month: string; mcp_spend: number | null; api_spend: number | null; spend_diff: number; mcp_results: number | null; api_results: number | null; results_diff: number }[]
+  from: string
+  to: string
+  // One row per ad account for [from, to]: MCP totals, API totals, and the difference (API minus MCP).
+  rows: { meta_ad_account_id: string; mcp_spend: number; api_spend: number; spend_diff: number; mcp_results: number; api_results: number; results_diff: number }[]
   accounts: { meta_ad_account_id: string; name: string | null; account_status: number | null; disable_reason: number | null; balance: number | null; synced_at: string }[]
   runs: { id: string; trigger: string; meta_ad_account_id: string | null; started_at: string; status: string; flags: string[]; notes: string | null }[]
   names: Record<string, string> // ad account id -> client name, so the tab never shows an ID
 }
 // Admin only. Returns null when migration 0017 is not applied or not readable.
-export async function listApiCompare(): Promise<ApiCompare | null> {
+export async function listApiCompare(from: string, to: string): Promise<ApiCompare | null> {
   if (isDemo()) return null
   const sb = db()
-  const [m, a, r, cl] = await Promise.all([
-    sb.from('v_api_vs_mcp_monthly').select('*').order('month', { ascending: false }).limit(500),
+  // Sum spend and results per ad account for the range. Paged 1000 rows at a time (PostgREST cap),
+  // ordered by a unique key so pages never overlap.
+  const totals = async (table: string) => {
+    const out = new Map<string, { spend: number; results: number }>()
+    for (let off = 0; ; off += 1000) {
+      const { data, error } = await sb.from(table).select('meta_ad_account_id,spend,leads')
+        .gte('date', from).lte('date', to).order('date').order('meta_ad_account_id').order('campaign_id').range(off, off + 999)
+      if (error) return null
+      for (const x of data ?? []) {
+        const t = out.get(x.meta_ad_account_id) ?? { spend: 0, results: 0 }
+        t.spend += Number(x.spend); t.results += Number(x.leads); out.set(x.meta_ad_account_id, t)
+      }
+      if (!data || data.length < 1000) return out
+    }
+  }
+  const [mcp, api] = await Promise.all([totals('meta_daily_insights'), totals('api_daily_insights')])
+  const [a, r, cl] = await Promise.all([
     sb.from('api_ad_accounts').select('meta_ad_account_id,name,account_status,disable_reason,balance,synced_at').order('name'),
     sb.from('api_sync_runs').select('id,trigger,meta_ad_account_id,started_at,status,flags,notes').order('started_at', { ascending: false }).limit(20),
     sb.from('clients').select('meta_ad_account_id,name'),
   ])
-  if (m.error || a.error || r.error) return null
+  if (!mcp || !api || a.error || r.error) return null
+  const rows: ApiCompare['rows'] = [...new Set([...mcp.keys(), ...api.keys()])].map((id) => {
+    const m = mcp.get(id) ?? { spend: 0, results: 0 }, p = api.get(id) ?? { spend: 0, results: 0 }
+    return { meta_ad_account_id: id, mcp_spend: m.spend, api_spend: p.spend, spend_diff: Math.round((p.spend - m.spend) * 100) / 100, mcp_results: m.results, api_results: p.results, results_diff: p.results - m.results }
+  }).filter((x) => x.mcp_spend > 0 || x.api_spend > 0 || x.mcp_results > 0 || x.api_results > 0)
   const names: Record<string, string> = {}
   for (const c of (cl.data ?? []) as { meta_ad_account_id: string; name: string | null }[]) if (c.name) names[String(c.meta_ad_account_id).replace(/^act_/, '')] = c.name
   for (const x of (a.data ?? []) as { meta_ad_account_id: string; name: string | null }[]) if (x.name) names[x.meta_ad_account_id] = x.name
-  return { months: (m.data ?? []) as ApiCompare['months'], accounts: (a.data ?? []) as ApiCompare['accounts'], runs: (r.data ?? []) as ApiCompare['runs'], names }
+  rows.sort((x, y) => (names[x.meta_ad_account_id] ?? '~').localeCompare(names[y.meta_ad_account_id] ?? '~'))
+  return { from, to, rows, accounts: (a.data ?? []) as ApiCompare['accounts'], runs: (r.data ?? []) as ApiCompare['runs'], names }
 }
 // Admin: ask GitHub Actions to run the API sync now (the force fetch). Separate from the live Refresh button.
 export async function triggerApiSync(mode: 'manual' | 'backfill'): Promise<{ ok: boolean; message: string }> {

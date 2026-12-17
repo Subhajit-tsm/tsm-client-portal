@@ -163,6 +163,7 @@ const state: any = {
   maFilter: 'all',
   maQ: '',
   apiCmp: undefined as any, // undefined = not loaded, null = migration 0017 not applied
+  apiFrom: '', apiTo: '', // API compare date range (IST). Empty = last 30 days ending yesterday.
   apiBusy: false,
   actions: undefined as any, // undefined = not loaded, null = log table missing, array = rows
   modal: null as { kind: string; arg?: string } | null,
@@ -1247,18 +1248,27 @@ function metaAccessTab() {
   </section>`;
 }
 // Test track: MCP data vs Meta API data, per account per month. Only on the staging build.
+function loadApiCmp() {
+  const ist = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  if (!state.apiTo) state.apiTo = ist(Date.now() - 864e5); // yesterday: today is still moving
+  if (!state.apiFrom) state.apiFrom = ist(Date.now() - 30 * 864e5);
+  listApiCompare(state.apiFrom, state.apiTo).then((r) => { state.apiCmp = r; render(); }).catch(() => { state.apiCmp = null; render(); });
+}
 function apiCompareTab() {
   const c = state.apiCmp;
   if (c === undefined) return '<p class="sub" role="status">Loading…</p>';
   if (c === null) return '<p class="sub">API tables are not set up yet (migration 0017 not applied) or not readable.</p>';
   const nm = { get: (id: string) => c.names[String(id).replace(/^act_/, '')] || 'Unnamed account' };
   const num = (v: number | null) => (v == null ? '—' : inr(v, 'INR'));
-  const bad = c.months.filter((m: any) => Math.abs(m.spend_diff) > 1 || m.results_diff !== 0);
+  const bad = c.rows.filter((m: any) => Math.abs(m.spend_diff) > 1 || m.results_diff !== 0);
+  const sum = (k: string) => c.rows.reduce((s: number, m: any) => s + m[k], 0);
+  const badge = (v: number, tol: number) => (Math.abs(v) > tol ? `<span class="badge bad">${v > 0 ? '+' : ''}${v}</span>` : '<span class="badge good">0</span>');
   const ago = (t: string) => new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   return `<section class="card">
-    <p class="sub" style="margin:0 0 12px"><b>${c.accounts.length}</b> accounts from the Business Manager · <b>${c.months.length}</b> account-months compared · <b style="color:${bad.length ? 'var(--bad, #b42318)' : 'inherit'}">${bad.length}</b> with a difference (spend over ₹1 or any results difference)</p>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><label class="sub">From <input type="date" data-apirange="from" value="${esc(c.from)}" max="${esc(c.to)}"></label><label class="sub">To <input type="date" data-apirange="to" value="${esc(c.to)}" min="${esc(c.from)}"></label></div>
+    <p class="sub" style="margin:0 0 12px"><b>${c.rows.length}</b> accounts with data in this range · <b style="color:${bad.length ? 'var(--bad, #b42318)' : 'inherit'}">${bad.length}</b> with a difference (spend over ₹1 or any results difference)</p>
     <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now (API)</button><button class="btn btn-ghost btn-sm press" data-apisync="backfill" ${state.apiBusy ? 'disabled' : ''}>Backfill older months</button></div>
-    ${c.months.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Month</th><th>MCP spend</th><th>API spend</th><th>Diff</th><th>MCP results</th><th>API results</th><th>Diff</th></tr></thead><tbody>${c.months.map((m: any) => `<tr><td>${esc(nm.get(m.meta_ad_account_id) || m.meta_ad_account_id)}</td><td>${esc(String(m.month).slice(0, 7))}</td><td>${num(m.mcp_spend)}</td><td>${num(m.api_spend)}</td><td>${Math.abs(m.spend_diff) > 1 ? `<span class="badge bad">${m.spend_diff}</span>` : '<span class="badge good">0</span>'}</td><td>${m.mcp_results ?? '—'}</td><td>${m.api_results ?? '—'}</td><td>${m.results_diff !== 0 ? `<span class="badge bad">${m.results_diff}</span>` : '<span class="badge good">0</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty-note">No API data yet. Run "Fetch now (API)".</p>'}
+    ${c.rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>MCP spend</th><th>API spend</th><th>Diff</th><th>MCP results</th><th>API results</th><th>Diff</th></tr></thead><tbody>${c.rows.map((m: any) => `<tr><td>${esc(nm.get(m.meta_ad_account_id))}</td><td>${num(m.mcp_spend)}</td><td>${m.api_spend || m.api_results ? num(m.api_spend) : '—'}</td><td>${badge(m.spend_diff, 1)}</td><td>${m.mcp_results}</td><td>${m.api_spend || m.api_results ? m.api_results : '—'}</td><td>${badge(m.results_diff, 0)}</td></tr>`).join('')}<tr><td><b>Total</b></td><td><b>${num(sum('mcp_spend'))}</b></td><td><b>${num(sum('api_spend'))}</b></td><td>${badge(Math.round(sum('spend_diff') * 100) / 100, 1)}</td><td><b>${sum('mcp_results')}</b></td><td><b>${sum('api_results')}</b></td><td>${badge(sum('results_diff'), 0)}</td></tr></tbody></table></div>` : '<p class="empty-note">No data in this range. Run "Fetch now (API)" or pick other dates.</p>'}
     <h3 style="margin:20px 0 8px">Recent API runs</h3>
     ${c.runs.length ? `<ul class="split-list">${c.runs.map((r: any) => `<li><span class="nm">${esc(r.meta_ad_account_id ? nm.get(r.meta_ad_account_id) : 'All accounts')} ·${esc(r.trigger)} · ${esc(r.status)}${r.flags?.length ? ' · ' + esc(r.flags.join(', ')) : ''}</span><span class="vl">${esc(ago(r.started_at))}</span></li>`).join('')}</ul>` : '<p class="sub">No runs yet.</p>'}
   </section>`;
@@ -2069,14 +2079,14 @@ document.addEventListener('click', (e) => {
   if (d.apisync) {
     state.apiBusy = true; render();
     triggerApiSync(d.apisync).then((r) => { toast(r.message); }).catch(() => toast('Could not start the API sync'))
-      .finally(() => { state.apiBusy = false; state.apiCmp = undefined; render(); });
+      .finally(() => { state.apiBusy = false; state.apiCmp = undefined; loadApiCmp(); render(); });
     return;
   }
   if (d.tab) {
     state.accessTab = d.tab;
     if (d.tab === 'admins' && state.roleSettings === undefined) getRoleSettings().then((r) => { state.roleSettings = r; render(); }).catch(() => { state.roleSettings = null; render(); });
     if (d.tab === 'meta' && state.metaAccess === undefined) listMetaAccess().then((r) => { state.metaAccess = r; render(); }).catch(() => { state.metaAccess = null; render(); });
-    if (d.tab === 'apicmp' && state.apiCmp === undefined) listApiCompare().then((r) => { state.apiCmp = r; render(); }).catch(() => { state.apiCmp = null; render(); });
+    if (d.tab === 'apicmp' && state.apiCmp === undefined) loadApiCmp();
     if (d.tab === 'activity' && state.actions === undefined) listAdminActions().then((r) => { state.actions = r; render(); }).catch(() => { state.actions = null; render(); });
     render(`[data-tab="${d.tab}"]`);
     return;
@@ -2117,6 +2127,13 @@ document.addEventListener('change', (e) => {
         render();
       })
       .catch((e) => { toast(errMsg(e)); render(); });
+    return;
+  }
+  if (t.matches('[data-apirange]')) {
+    const v = (t as HTMLInputElement).value;
+    if (!v) return;
+    if ((t as HTMLInputElement).dataset.apirange === 'from') state.apiFrom = v; else state.apiTo = v;
+    if (state.apiFrom <= state.apiTo) { state.apiCmp = undefined; loadApiCmp(); render(); }
     return;
   }
   if (t.matches('[data-acctsel]')) {
