@@ -71,13 +71,21 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   console.log(`organic: ${todo.length} to fetch, ${pending.length} waiting for an admin's choice, ${objects.filter((o) => o.error).length} without access`);
 
   // 3. Fetch each account.
+  const postsDenied = [];
   const results = await pool(todo, CONCURRENCY, async (o) => {
     const t0 = Date.now();
     const daily = o.platform === 'facebook'
       ? await pageDaily(o, backfill ? addDays(yesterday, -729) : addDays(yesterday, -6), yesterday)
       : await igDaily(o, backfill ? addDays(yesterday, -729) : addDays(yesterday, -6), yesterday, backfill);
     const since = backfill ? addDays(yesterday, -729) : addDays(yesterday, -29); // post metrics still grow for ~30 days
-    const posts = o.platform === 'facebook' ? await fbPosts(o, since) : await igMedia(o, since);
+    // Posts need extra permission (pages_read_user_content). Without it, keep the daily metrics and skip posts.
+    let posts = [];
+    try { posts = o.platform === 'facebook' ? await fbPosts(o, since) : await igMedia(o, since); }
+    catch (e) {
+      if (!(e.code === 10 || (e.code >= 200 && e.code < 300))) throw e;
+      postsDenied.push(`${o.platform} ${o.name}`);
+      if (db) await db.from('api_organic_accounts').update({ last_error: `posts: ${e.message}` }).eq('platform', o.platform).eq('object_id', o.object_id);
+    }
     if (db) {
       for (let i = 0; i < daily.length; i += 1000) {
         const { error } = await db.from('api_organic_daily').upsert(daily.slice(i, i + 1000), { onConflict: 'platform,object_id,date,metric' });
@@ -100,6 +108,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     if (db) await db.from('api_organic_accounts').update({ last_error: r.error.message }).eq('platform', o.platform).eq('object_id', o.object_id);
   }
   if (noAccess) console.log(`organic: ${noAccess} account(s) without permission (shown as No access in the portal)`);
+  if (postsDenied.length) console.log(`organic: posts skipped for ${postsDenied.length} account(s), token lacks pages_read_user_content: ${postsDenied.join(', ')}`);
   if (bad.size) console.log(`organic metrics Meta rejected (retired or not valid here): ${[...bad].join(', ')}`);
 
   // scope: which kind of object the metrics are for ('page', 'ig', 'fbpost', 'igmedia:REELS'...), so a metric
