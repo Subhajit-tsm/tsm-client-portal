@@ -14,6 +14,11 @@ on:
         type: choice
         options: [manual, backfill]
         default: manual
+      scope:
+        description: What to fetch. ads = Meta Ads, organic = Facebook Pages + Instagram, both = everything
+        type: choice
+        options: [both, ads, organic]
+        default: both
       range:
         description: Date range for manual mode (same presets as the dashboard). Ends yesterday at the latest.
         type: choice
@@ -28,7 +33,7 @@ on:
         required: false
         default: ''
       account:
-        description: One ad account id (digits only). Empty = every account in the Business Manager.
+        description: One ad account id (digits only). Empty = every account set to Fetch in the portal.
         required: false
         default: ''
       dry_run:
@@ -56,6 +61,7 @@ jobs:
         env:
           MODE: ${{ github.event_name == 'schedule' && 'schedule' || inputs.mode }}
           RANGE: ${{ github.event_name == 'schedule' && '' || inputs.range }}
+          SCOPE: ${{ github.event_name == 'schedule' && 'both' || inputs.scope }}
           FROM: ${{ inputs.from }}
           TO: ${{ inputs.to }}
           ACCOUNT: ${{ inputs.account }}

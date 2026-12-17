@@ -4,7 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
-  apiCompareEnabled, listApiCompare, triggerApiSync,
+  apiCompareEnabled, listApiCompare, triggerApiSync, setSyncChoice,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -1266,6 +1266,7 @@ function apiCompareTab() {
     ['db', 'In our database', (m) => m.in_db],
     ['bmonly', 'Only in Business Manager', (m) => !m.in_db && m.bm_status !== null],
     ['gap', "MCP can't read, API can", (m) => m.bm_status !== null && !!m.mcp_state && m.mcp_state !== 'accessible'],
+    ...(c.choiceReady ? [['pending', 'Waiting for your choice', (m: any) => m.choice === 'pending'] as [string, string, (m: any) => boolean]] : []),
     ['all', 'All', () => true],
   ];
   const fl = FILTERS.find((f) => f[0] === state.apiFilter) || FILTERS[0];
@@ -1275,6 +1276,9 @@ function apiCompareTab() {
   const bmCell = (m: any) => (m.bm_status !== null ? `<span class="badge ${m.bm_status === 1 || m.bm_status === 201 ? 'good' : 'care'}">${esc(BM_STATUS[m.bm_status] || 'Status ' + m.bm_status)}</span>` : bmLoaded ? '<span class="badge n">Not in Business Manager</span>' : '—');
   const mcpCell = (m: any) => { const s = m.mcp_state ? MA_STATES[m.mcp_state] || MA_STATES.unknown : null; return s ? `<span class="badge ${s.cls}">${esc(s.label)}</span>` : '—'; };
   const badge = (v: number, tol: number) => (Math.abs(v) > tol ? `<span class="badge bad">${v > 0 ? '+' : ''}${v}</span>` : '<span class="badge good">0</span>');
+  // Fetch / Skip switch. New accounts arrive as Pending and are not fetched until an admin picks.
+  const choiceCell = (kind: string, id: string, ch: string | null, platform = '') => (!c.choiceReady ? '—' :
+    `<div class="seg" role="group" aria-label="Fetch data">${ch === 'pending' ? '<span class="badge care">New</span> ' : ''}${['fetch', 'skip'].map((v) => `<button class="press" data-syncchoice="${v}" data-kind="${kind}" data-id="${esc(id)}" data-platform="${esc(platform)}" aria-pressed="${ch === v}" ${state.apiBusy ? 'disabled' : ''}>${v === 'fetch' ? 'Fetch' : 'Skip'}</button>`).join('')}</div>`);
   const ago = (t: string) => new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   return `<section class="card">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><label class="sub">From <input type="date" data-apirange="from" value="${esc(c.from)}" max="${esc(c.to)}"></label><label class="sub">To <input type="date" data-apirange="to" value="${esc(c.to)}" min="${esc(c.from)}"></label></div>
@@ -1282,7 +1286,9 @@ function apiCompareTab() {
     ${bmLoaded ? '' : '<p class="sub" style="margin:8px 0">The Business Manager column fills after the first real API sync (dry runs save nothing).</p>'}
     <p class="sub" style="margin:12px 0"><b>${shown.length}</b> accounts shown · <b style="color:${bad.length ? 'var(--bad, #b42318)' : 'inherit'}">${bad.length}</b> with a difference (spend over ₹1 or any results difference)</p>
     <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now (API)</button><button class="btn btn-ghost btn-sm press" data-apisync="backfill" ${state.apiBusy ? 'disabled' : ''}>Backfill older months</button></div>
-    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th><th>MCP</th><th>MCP spend</th><th>API spend</th><th>Diff</th><th>MCP results</th><th>API results</th><th>Diff</th></tr></thead><tbody>${shown.map((m: any) => `<tr><td>${esc(nm.get(m.meta_ad_account_id))}</td><td>${bmCell(m)}</td><td>${mcpCell(m)}</td><td>${num(m.mcp_spend)}</td><td>${m.api_spend || m.api_results ? num(m.api_spend) : '—'}</td><td>${badge(m.spend_diff, 1)}</td><td>${m.mcp_results}</td><td>${m.api_spend || m.api_results ? m.api_results : '—'}</td><td>${badge(m.results_diff, 0)}</td></tr>`).join('')}<tr><td><b>Total</b></td><td></td><td></td><td><b>${num(sum('mcp_spend'))}</b></td><td><b>${num(sum('api_spend'))}</b></td><td>${badge(Math.round(sum('spend_diff') * 100) / 100, 1)}</td><td><b>${sum('mcp_results')}</b></td><td><b>${sum('api_results')}</b></td><td>${badge(sum('results_diff'), 0)}</td></tr></tbody></table></div>` : '<p class="empty-note">No data in this range. Run "Fetch now (API)" or pick other dates.</p>'}
+    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Fetch data</th><th>Meta (Business Manager)</th><th>MCP</th><th>MCP spend</th><th>API spend</th><th>Diff</th><th>MCP results</th><th>API results</th><th>Diff</th></tr></thead><tbody>${shown.map((m: any) => `<tr><td>${esc(nm.get(m.meta_ad_account_id))}</td><td>${m.bm_status !== null ? choiceCell('ad_account', m.meta_ad_account_id, m.choice) : '—'}</td><td>${bmCell(m)}</td><td>${mcpCell(m)}</td><td>${num(m.mcp_spend)}</td><td>${m.api_spend || m.api_results ? num(m.api_spend) : '—'}</td><td>${badge(m.spend_diff, 1)}</td><td>${m.mcp_results}</td><td>${m.api_spend || m.api_results ? m.api_results : '—'}</td><td>${badge(m.results_diff, 0)}</td></tr>`).join('')}<tr><td><b>Total</b></td><td></td><td></td><td></td><td><b>${num(sum('mcp_spend'))}</b></td><td><b>${num(sum('api_spend'))}</b></td><td>${badge(Math.round(sum('spend_diff') * 100) / 100, 1)}</td><td><b>${sum('mcp_results')}</b></td><td><b>${sum('api_results')}</b></td><td>${badge(sum('results_diff'), 0)}</td></tr></tbody></table></div>` : '<p class="empty-note">No data in this range. Run "Fetch now (API)" or pick other dates.</p>'}
+    <h3 style="margin:20px 0 8px">Facebook Pages and Instagram (organic)</h3>
+    ${c.organic === null ? '<p class="sub">Organic tables are not set up yet (migration 0018 not applied).</p>' : c.organic.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Platform</th><th>Followers</th><th>Fetch data</th><th>Access</th></tr></thead><tbody>${c.organic.map((o: any) => `<tr><td>${esc(o.name || 'Unnamed')}</td><td>${o.platform === 'facebook' ? 'Facebook' : 'Instagram'}</td><td>${o.followers ?? '—'}</td><td>${choiceCell('organic', o.object_id, o.sync_choice, o.platform)}</td><td>${o.last_error ? `<span class="badge care" title="${esc(o.last_error)}">No access</span>` : '<span class="badge good">OK</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No Pages found yet. They appear after the first organic sync.</p>'}
     <h3 style="margin:20px 0 8px">Recent API runs</h3>
     ${c.runs.length ? `<ul class="split-list">${c.runs.map((r: any) => `<li><span class="nm">${esc(r.meta_ad_account_id ? nm.get(r.meta_ad_account_id) : 'All accounts')} ·${esc(r.trigger)} · ${esc(r.status)}${r.flags?.length ? ' · ' + esc(r.flags.join(', ')) : ''}</span><span class="vl">${esc(ago(r.started_at))}</span></li>`).join('')}</ul>` : '<p class="sub">No runs yet.</p>'}
   </section>`;
@@ -2091,6 +2097,12 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.apifilter) { state.apiFilter = d.apifilter; render(); return; }
+  if (d.syncchoice) {
+    state.apiBusy = true; render();
+    setSyncChoice(d.kind as any, d.id, d.syncchoice as any, d.platform || undefined).then((r) => toast(r.message)).catch(() => toast('Could not save the choice'))
+      .finally(() => { state.apiBusy = false; state.apiCmp = undefined; loadApiCmp(); render(); });
+    return;
+  }
   if (d.apisync) {
     state.apiBusy = true; render();
     triggerApiSync(d.apisync).then((r) => { toast(r.message); }).catch(() => toast('Could not start the API sync'))

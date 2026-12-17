@@ -1,0 +1,171 @@
+// Organic Facebook Page + Instagram data -> api_organic_* tables (migration 0018).
+// Every Page the Business Manager can see (owned + client Pages) and each Page's linked Instagram
+// business account. Same fetch choice as ad accounts: the very first discovery marks everything 'fetch';
+// anything that appears later is 'pending' until an admin picks 'fetch' or 'skip'.
+// Meta keeps renaming and retiring organic metrics, so metrics are asked for in one call and, if Meta rejects
+// the list, one at a time: a retired metric is skipped and logged instead of failing the whole account.
+import { addDays, dayIn, flattenDaily, lifetimeValues, pool, totalValues, windows } from './lib.mjs';
+
+const PAGE_DAILY = [
+  'page_follows', 'page_daily_follows_unique', 'page_daily_unfollows_unique',
+  'page_impressions', 'page_impressions_unique', 'page_media_view', 'page_total_media_view_unique',
+  'page_post_engagements', 'page_views_total', 'page_video_views',
+];
+const IG_SERIES = ['reach', 'follower_count'];                       // period=day time series
+const IG_TOTALS = ['views', 'accounts_engaged', 'total_interactions', 'likes', 'comments', 'shares', 'saves',
+  'profile_views', 'profile_links_taps', 'website_clicks'];          // metric_type=total_value, one day at a time
+const FB_POST = ['post_impressions_unique', 'post_media_view', 'post_total_media_view_unique', 'post_clicks',
+  'post_reactions_by_type_total', 'post_video_views'];
+const IG_MEDIA = ['reach', 'views', 'likes', 'comments', 'shares', 'saved', 'total_interactions'];
+const IG_REELS_EXTRA = ['ig_reels_avg_watch_time', 'ig_reels_video_view_total_time'];
+
+const TZ = 'Asia/Kolkata';
+const bad = new Set(); // 'scope:metric' Meta rejected in this run (logged once at the end)
+
+export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONCURRENCY }) {
+  const yesterday = addDays(dayIn(TZ), -1);
+  const backfill = MODE === 'backfill';
+
+  // 1. Discover Pages and their Instagram accounts. Page tokens come from the system user's own access.
+  const [owned, client] = await Promise.all([
+    graph(`${BM}/owned_pages`, { fields: 'id,name' }).catch((e) => { console.error(`owned_pages: ${e.message}`); return []; }),
+    graph(`${BM}/client_pages`, { fields: 'id,name' }).catch((e) => { console.error(`client_pages: ${e.message}`); return []; }),
+  ]);
+  const pages = [...new Map([...owned, ...client].map((p) => [p.id, p])).values()];
+  const detail = await pool(pages, CONCURRENCY, (p) => graphOne(p.id, {
+    fields: 'id,name,access_token,followers_count,instagram_business_account{id,username,followers_count}',
+  }));
+  const objects = []; // {platform, object_id, name, page_id, token, followers}
+  detail.forEach((d, i) => {
+    if (!d.ok) { objects.push({ platform: 'facebook', object_id: pages[i].id, name: pages[i].name, error: d.error.message }); return; }
+    const p = d.value;
+    objects.push({ platform: 'facebook', object_id: p.id, name: p.name, page_id: p.id, token: p.access_token, followers: p.followers_count ?? null,
+      error: p.access_token ? null : 'no Page access token (assign this Page to the system user)' });
+    const ig = p.instagram_business_account;
+    if (ig) objects.push({ platform: 'instagram', object_id: ig.id, name: ig.username ? `@${ig.username}` : ig.id, page_id: p.id,
+      token: p.access_token, followers: ig.followers_count ?? null, error: p.access_token ? null : 'no Page access token' });
+  });
+  console.log(`organic: ${pages.length} Page(s), ${objects.filter((o) => o.platform === 'instagram').length} Instagram account(s)`);
+
+  // 2. Catalog + fetch choices.
+  const choice = new Map();
+  const key = (o) => `${o.platform}:${o.object_id}`;
+  if (db) {
+    const { count, error: e0 } = await db.from('api_organic_accounts').select('*', { count: 'exact', head: true });
+    if (e0) { console.log(`organic skipped: ${e0.message} (migration 0018 not applied?)`); return 0; }
+    const now = new Date().toISOString();
+    const rows = objects.map((o) => ({
+      platform: o.platform, object_id: o.object_id, name: o.name, page_id: o.page_id ?? null,
+      followers: o.followers ?? null, synced_at: now, last_error: o.error ?? null,
+      ...(count === 0 ? { sync_choice: 'fetch' } : {}), // first ever discovery: fetch everything
+    }));
+    const { error } = await db.from('api_organic_accounts').upsert(rows, { onConflict: 'platform,object_id' });
+    if (error) throw error;
+    const { data, error: e2 } = await db.from('api_organic_accounts').select('platform, object_id, sync_choice');
+    if (e2) throw e2;
+    for (const r of data) choice.set(`${r.platform}:${r.object_id}`, r.sync_choice);
+  } else for (const o of objects) choice.set(key(o), 'fetch');
+
+  const todo = objects.filter((o) => o.token && choice.get(key(o)) === 'fetch');
+  const pending = objects.filter((o) => choice.get(key(o)) === 'pending');
+  console.log(`organic: ${todo.length} to fetch, ${pending.length} waiting for an admin's choice, ${objects.filter((o) => o.error).length} without access`);
+
+  // 3. Fetch each account.
+  const results = await pool(todo, CONCURRENCY, async (o) => {
+    const t0 = Date.now();
+    const daily = o.platform === 'facebook'
+      ? await pageDaily(o, backfill ? addDays(yesterday, -729) : addDays(yesterday, -6), yesterday)
+      : await igDaily(o, backfill ? addDays(yesterday, -729) : addDays(yesterday, -6), yesterday, backfill);
+    const since = backfill ? addDays(yesterday, -729) : addDays(yesterday, -29); // post metrics still grow for ~30 days
+    const posts = o.platform === 'facebook' ? await fbPosts(o, since) : await igMedia(o, since);
+    if (db) {
+      for (let i = 0; i < daily.length; i += 1000) {
+        const { error } = await db.from('api_organic_daily').upsert(daily.slice(i, i + 1000), { onConflict: 'platform,object_id,date,metric' });
+        if (error) throw error;
+      }
+      for (let i = 0; i < posts.length; i += 500) {
+        const { error } = await db.from('api_organic_posts').upsert(posts.slice(i, i + 500), { onConflict: 'platform,post_id' });
+        if (error) throw error;
+      }
+    }
+    console.log(`${o.platform} ${o.name}: ${daily.length} daily values, ${posts.length} posts, ${Math.round((Date.now() - t0) / 1000)} s`);
+  });
+  let failed = 0;
+  results.forEach((r, i) => { if (!r.ok) { failed++; console.error(`${todo[i].platform} ${todo[i].name}: ${r.error.message}`); } });
+  if (bad.size) console.log(`organic metrics Meta rejected (retired or not valid here): ${[...bad].join(', ')}`);
+
+  // scope: which kind of object the metrics are for ('page', 'ig', 'fbpost', 'igmedia:REELS'...), so a metric
+  // that is invalid for one kind (e.g. a story) is not dropped for the others.
+  async function insights(scope, path, metrics, params, token) {
+    const ok = metrics.filter((m) => !bad.has(`${scope}:${m}`));
+    if (!ok.length) return [];
+    try {
+      return (await graphOne(`${path}/insights`, { metric: ok.join(','), ...params }, token)).data ?? [];
+    } catch (e) {
+      if (e.code !== 100 || ok.length === 1) { if (e.code === 100) bad.add(`${scope}:${ok[0]}`); else throw e; return []; }
+      const each = await Promise.all(ok.map((m) => graphOne(`${path}/insights`, { metric: m, ...params }, token)
+        .then((r) => r.data ?? []).catch((err) => { if (err.code === 100) { bad.add(`${scope}:${m}`); return []; } throw err; })));
+      return each.flat();
+    }
+  }
+
+  async function pageDaily(o, start, stop) {
+    const out = [];
+    for (const [s, e] of windows(start, stop, 90)) { // Page insights allow at most 93 days per call
+      const data = await insights('page', o.object_id, PAGE_DAILY, { period: 'day', since: s, until: addDays(e, 1) }, o.token);
+      for (const r of flattenDaily(data)) if (r.date >= s && r.date <= e) out.push({ platform: 'facebook', object_id: o.object_id, ...r });
+    }
+    return out;
+  }
+
+  async function igDaily(o, start, stop, isBackfill) {
+    const out = [];
+    for (const [s, e] of windows(start, stop, 30)) { // IG allows at most 30 days per call
+      const data = await insights('ig', o.object_id, IG_SERIES, { period: 'day', since: s, until: addDays(e, 1) }, o.token);
+      for (const r of flattenDaily(data)) if (r.date >= s && r.date <= e) out.push({ platform: 'instagram', object_id: o.object_id, ...r });
+    }
+    // total_value metrics are one number per span: ask one day at a time (recent days only, not in backfill).
+    if (!isBackfill) {
+      for (let d = start; d <= stop; d = addDays(d, 1)) {
+        const vals = totalValues(await insights('ig', o.object_id, IG_TOTALS, { period: 'day', metric_type: 'total_value', since: d, until: addDays(d, 1) }, o.token));
+        for (const [metric, value] of Object.entries(vals)) out.push({ platform: 'instagram', object_id: o.object_id, date: d, metric, value });
+      }
+    }
+    return out;
+  }
+
+  async function fbPosts(o, since) {
+    const posts = await graph(`${o.object_id}/posts`, {
+      fields: 'id,created_time,message,permalink_url,status_type,shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)',
+      since, access_token: o.token,
+    });
+    const rows = await pool(posts, 4, async (p) => {
+      const m = lifetimeValues(await insights('fbpost', p.id, FB_POST, { period: 'lifetime' }, o.token));
+      m.shares = p.shares?.count ?? 0;
+      m.comments = p.comments?.summary?.total_count ?? 0;
+      m.reactions = p.reactions?.summary?.total_count ?? 0;
+      return { platform: 'facebook', post_id: p.id, object_id: o.object_id, created_at: p.created_time, media_type: p.status_type ?? null,
+        permalink: p.permalink_url ?? null, caption: p.message ?? null, metrics: m, synced_at: new Date().toISOString() };
+    });
+    return rows.filter((r) => r.ok).map((r) => r.value);
+  }
+
+  async function igMedia(o, since) {
+    const media = await graph(`${o.object_id}/media`, {
+      fields: 'id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count',
+      since, access_token: o.token,
+    });
+    const rows = await pool(media, 4, async (p) => {
+      const reels = p.media_product_type === 'REELS';
+      const m = lifetimeValues(await insights(`igmedia:${reels ? 'REELS' : p.media_type}`, p.id, reels ? [...IG_MEDIA, ...IG_REELS_EXTRA] : IG_MEDIA, {}, o.token));
+      m.likes ??= p.like_count ?? 0;
+      m.comments ??= p.comments_count ?? 0;
+      return { platform: 'instagram', post_id: p.id, object_id: o.object_id, created_at: p.timestamp,
+        media_type: reels ? 'REELS' : p.media_type, permalink: p.permalink ?? null, caption: p.caption ?? null,
+        metrics: m, synced_at: new Date().toISOString() };
+    });
+    return rows.filter((r) => r.ok).map((r) => r.value);
+  }
+
+  return failed;
+}

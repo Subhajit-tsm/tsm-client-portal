@@ -81,3 +81,87 @@ export function toRow(r, status, currency) {
     actions: r.actions ?? null,
   };
 }
+
+// ---- Speed helpers (Phase 1) ------------------------------------------------------------------
+
+// Run fn over items with at most n in flight. Results keep item order; errors are returned, not thrown.
+export async function pool(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next++;
+      try { out[i] = { ok: true, value: await fn(items[i], i) }; }
+      catch (e) { out[i] = { ok: false, error: e }; }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+  return out;
+}
+
+// How long to pause (ms) before the next call, from Meta's usage headers.
+// x-business-use-case-usage: {"<id>":[{"call_count":n,"total_cputime":n,"total_time":n,"estimated_time_to_regain_access":minutes}]}
+// x-ad-account-usage: {"acc_id_util_pct":n}   x-app-usage: {"call_count":n,"total_cputime":n,"total_time":n}
+// Under 50% of any budget: no pause. 50-90%: ramp up to 10 s. Blocked: wait the minutes Meta asks for.
+export function throttleDelay(headers) {
+  const get = (k) => {
+    const v = typeof headers?.get === 'function' ? headers.get(k) : headers?.[k];
+    if (!v) return null;
+    try { return JSON.parse(v); } catch { return null; }
+  };
+  let pct = 0, regainMin = 0;
+  const buc = get('x-business-use-case-usage');
+  if (buc) for (const list of Object.values(buc)) for (const u of list ?? []) {
+    pct = Math.max(pct, u.call_count ?? 0, u.total_cputime ?? 0, u.total_time ?? 0);
+    regainMin = Math.max(regainMin, u.estimated_time_to_regain_access ?? 0);
+  }
+  const acc = get('x-ad-account-usage');
+  if (acc) pct = Math.max(pct, acc.acc_id_util_pct ?? 0);
+  const app = get('x-app-usage');
+  if (app) pct = Math.max(pct, app.call_count ?? 0, app.total_cputime ?? 0, app.total_time ?? 0);
+  if (regainMin > 0) return regainMin * 60_000;
+  if (pct < 50) return 0;
+  return Math.round(Math.min(1, (pct - 50) / 40) * 10_000);
+}
+
+// Split start..stop into chunks of at most `size` days (async report jobs: one per chunk).
+export const chunks = (start, stop, size = 366) => windows(start, stop, size);
+
+// Sum account-level daily spend rows ({date_start, spend}) into a 31-day window's expected total.
+export function spendIn(dailyTotals, s, e) {
+  let t = 0;
+  for (const r of dailyTotals) if (r.date_start >= s && r.date_start <= e) t += Number(r.spend) || 0;
+  return Math.round(t * 100) / 100;
+}
+
+// ---- Organic helpers -------------------------------------------------------------------------
+
+// Page / IG "day" insights response -> flat rows {date, metric, value}. end_time is the END of the day
+// (next midnight in the page's timezone), so the day it describes is the previous date.
+export function flattenDaily(data) {
+  const out = [];
+  for (const m of data ?? []) {
+    for (const v of m.values ?? []) {
+      if (!v.end_time || typeof v.value !== 'number') continue;
+      out.push({ date: addDays(v.end_time.slice(0, 10), -1), metric: m.name, value: v.value });
+    }
+  }
+  return out;
+}
+
+// IG total_value metrics (one number for a since..until span) -> {metric: value}.
+export function totalValues(data) {
+  const out = {};
+  for (const m of data ?? []) if (typeof m.total_value?.value === 'number') out[m.name] = m.total_value.value;
+  return out;
+}
+
+// Lifetime post/media insights -> {metric: value}.
+export function lifetimeValues(data) {
+  const out = {};
+  for (const m of data ?? []) {
+    const v = m.values?.[0]?.value ?? m.total_value?.value;
+    if (typeof v === 'number') out[m.name] = v;
+  }
+  return out;
+}

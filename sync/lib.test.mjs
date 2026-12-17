@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickResult, windows, addDays, dayIn, toRow, rangeFor } from './lib.mjs';
+import { pickResult, windows, addDays, dayIn, toRow, rangeFor, pool, throttleDelay, chunks, spendIn, flattenDaily, totalValues, lifetimeValues } from './lib.mjs';
 
 test('rangeFor matches the dashboard presets and never passes yesterday', () => {
   const y = '2026-12-16';
@@ -46,4 +46,44 @@ test('toRow maps Meta fields', () => {
   assert.equal(row.leads, 2);
   assert.equal(row.campaign_status, 'ACTIVE');
   assert.equal(row.link_clicks, 3);
+});
+
+test('pool keeps order, caps concurrency and returns errors instead of throwing', async () => {
+  let live = 0, peak = 0;
+  const r = await pool([1, 2, 3, 4, 5, 6], 2, async (x) => {
+    live++; peak = Math.max(peak, live);
+    await new Promise((res) => setTimeout(res, 5));
+    live--;
+    if (x === 3) throw new Error('boom');
+    return x * 10;
+  });
+  assert.equal(peak, 2);
+  assert.deepEqual(r.map((x) => (x.ok ? x.value : x.error.message)), [10, 20, 'boom', 40, 50, 60]);
+});
+
+test('throttleDelay: no pause when quiet, ramps near the limit, waits when blocked', () => {
+  const h = (o) => ({ 'x-business-use-case-usage': JSON.stringify({ 1: [o] }) });
+  assert.equal(throttleDelay({}), 0);
+  assert.equal(throttleDelay(h({ call_count: 30, total_cputime: 10, total_time: 20 })), 0);
+  assert.equal(throttleDelay(h({ call_count: 70 })), 5000);
+  assert.equal(throttleDelay(h({ call_count: 95 })), 10000);
+  assert.equal(throttleDelay(h({ call_count: 100, estimated_time_to_regain_access: 3 })), 180000);
+  assert.equal(throttleDelay({ 'x-ad-account-usage': '{"acc_id_util_pct":90}' }), 10000);
+  assert.equal(throttleDelay({ 'x-app-usage': 'not json' }), 0);
+});
+
+test('chunks cover a 3-year range in yearly pieces; spendIn sums one window', () => {
+  const c = chunks('2023-11-01', '2026-12-16');
+  assert.equal(c[0][0], '2023-11-01');
+  assert.equal(c.at(-1)[1], '2026-12-16');
+  assert.equal(c.length, 4);
+  const t = [{ date_start: '2026-01-01', spend: '10.10' }, { date_start: '2026-01-31', spend: '5.05' }, { date_start: '2026-02-01', spend: '99' }];
+  assert.equal(spendIn(t, '2026-01-01', '2026-01-31'), 15.15);
+});
+
+test('organic flatteners: end_time is the next day; total and lifetime values', () => {
+  const daily = flattenDaily([{ name: 'reach', values: [{ value: 12, end_time: '2026-12-16T08:00:00+0000' }, { value: 'x', end_time: '2026-12-17T08:00:00+0000' }] }]);
+  assert.deepEqual(daily, [{ date: '2026-12-15', metric: 'reach', value: 12 }]);
+  assert.deepEqual(totalValues([{ name: 'views', total_value: { value: 40 } }, { name: 'likes' }]), { views: 40 });
+  assert.deepEqual(lifetimeValues([{ name: 'reach', values: [{ value: 7 }] }, { name: 'saved', total_value: { value: 2 } }]), { reach: 7, saved: 2 });
 });

@@ -86,6 +86,13 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Open work
 
+000. **Phase 1 fast sync + organic (branch `feat/fast-sync-organic`, PR into `dev`).** Sync fetches every ad account in the
+   Business Manager except ones set to Skip; a newly seen account is Pending until an admin picks Fetch or Skip (API compare tab).
+   4 accounts in parallel, usage-header throttling, async report jobs for ranges over 93 days. Organic Facebook Page + Instagram
+   daily metrics and posts (`sync/organic.mjs`). Migration `0018_fetch_choice_and_organic.sql` NOT APPLIED: needs Sam's yes.
+   Until it is applied the script fetches every account and skips organic writes. Organic needs the system user token to have
+   pages_read_engagement, read_insights, instagram_basic, instagram_manage_insights and the Pages assigned to the system user.
+
 00. **Meta API sync (test track on `dev` + staging Worker).** Migration 0017 APPLIED 17 Dec 2026; sync not run yet (needs the secrets). Replaces the MCP agent once the numbers match.
    Migration `0017_api_sync_tables.sql` (separate `api_*` tables + view `v_api_vs_mcp_monthly`), `sync/meta-api-sync.mjs`,
    `.github/workflows/meta-sync.yml` (12 am / 12 pm IST + manual + backfill), Edge Function `trigger-api-sync`
