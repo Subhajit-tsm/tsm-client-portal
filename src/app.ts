@@ -1251,7 +1251,7 @@ function apiCompareTab() {
   const c = state.apiCmp;
   if (c === undefined) return '<p class="sub" role="status">Loading…</p>';
   if (c === null) return '<p class="sub">API tables are not set up yet (migration 0017 not applied) or not readable.</p>';
-  const nm = new Map(c.accounts.map((a: any) => [a.meta_ad_account_id, a.name || a.meta_ad_account_id]));
+  const nm = { get: (id: string) => c.names[String(id).replace(/^act_/, '')] || 'Unnamed account' };
   const num = (v: number | null) => (v == null ? '—' : inr(v, 'INR'));
   const bad = c.months.filter((m: any) => Math.abs(m.spend_diff) > 1 || m.results_diff !== 0);
   const ago = (t: string) => new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
@@ -1260,7 +1260,7 @@ function apiCompareTab() {
     <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now (API)</button><button class="btn btn-ghost btn-sm press" data-apisync="backfill" ${state.apiBusy ? 'disabled' : ''}>Backfill older months</button></div>
     ${c.months.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Month</th><th>MCP spend</th><th>API spend</th><th>Diff</th><th>MCP results</th><th>API results</th><th>Diff</th></tr></thead><tbody>${c.months.map((m: any) => `<tr><td>${esc(nm.get(m.meta_ad_account_id) || m.meta_ad_account_id)}</td><td>${esc(String(m.month).slice(0, 7))}</td><td>${num(m.mcp_spend)}</td><td>${num(m.api_spend)}</td><td>${Math.abs(m.spend_diff) > 1 ? `<span class="badge bad">${m.spend_diff}</span>` : '<span class="badge good">0</span>'}</td><td>${m.mcp_results ?? '—'}</td><td>${m.api_results ?? '—'}</td><td>${m.results_diff !== 0 ? `<span class="badge bad">${m.results_diff}</span>` : '<span class="badge good">0</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty-note">No API data yet. Run "Fetch now (API)".</p>'}
     <h3 style="margin:20px 0 8px">Recent API runs</h3>
-    ${c.runs.length ? `<ul class="split-list">${c.runs.map((r: any) => `<li><span class="nm">${esc(nm.get(r.meta_ad_account_id) || r.meta_ad_account_id || 'all')} · ${esc(r.trigger)} · ${esc(r.status)}${r.flags?.length ? ' · ' + esc(r.flags.join(', ')) : ''}</span><span class="vl">${esc(ago(r.started_at))}</span></li>`).join('')}</ul>` : '<p class="sub">No runs yet.</p>'}
+    ${c.runs.length ? `<ul class="split-list">${c.runs.map((r: any) => `<li><span class="nm">${esc(r.meta_ad_account_id ? nm.get(r.meta_ad_account_id) : 'All accounts')} ·${esc(r.trigger)} · ${esc(r.status)}${r.flags?.length ? ' · ' + esc(r.flags.join(', ')) : ''}</span><span class="vl">${esc(ago(r.started_at))}</span></li>`).join('')}</ul>` : '<p class="sub">No runs yet.</p>'}
   </section>`;
 }
 function activityTab() {

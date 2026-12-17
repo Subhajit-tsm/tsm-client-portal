@@ -1381,18 +1381,23 @@ export interface ApiCompare {
   months: { meta_ad_account_id: string; month: string; mcp_spend: number | null; api_spend: number | null; spend_diff: number; mcp_results: number | null; api_results: number | null; results_diff: number }[]
   accounts: { meta_ad_account_id: string; name: string | null; account_status: number | null; disable_reason: number | null; balance: number | null; synced_at: string }[]
   runs: { id: string; trigger: string; meta_ad_account_id: string | null; started_at: string; status: string; flags: string[]; notes: string | null }[]
+  names: Record<string, string> // ad account id -> client name, so the tab never shows an ID
 }
 // Admin only. Returns null when migration 0017 is not applied or not readable.
 export async function listApiCompare(): Promise<ApiCompare | null> {
   if (isDemo()) return null
   const sb = db()
-  const [m, a, r] = await Promise.all([
+  const [m, a, r, cl] = await Promise.all([
     sb.from('v_api_vs_mcp_monthly').select('*').order('month', { ascending: false }).limit(500),
     sb.from('api_ad_accounts').select('meta_ad_account_id,name,account_status,disable_reason,balance,synced_at').order('name'),
     sb.from('api_sync_runs').select('id,trigger,meta_ad_account_id,started_at,status,flags,notes').order('started_at', { ascending: false }).limit(20),
+    sb.from('clients').select('meta_ad_account_id,name'),
   ])
   if (m.error || a.error || r.error) return null
-  return { months: (m.data ?? []) as ApiCompare['months'], accounts: (a.data ?? []) as ApiCompare['accounts'], runs: (r.data ?? []) as ApiCompare['runs'] }
+  const names: Record<string, string> = {}
+  for (const c of (cl.data ?? []) as { meta_ad_account_id: string; name: string | null }[]) if (c.name) names[String(c.meta_ad_account_id).replace(/^act_/, '')] = c.name
+  for (const x of (a.data ?? []) as { meta_ad_account_id: string; name: string | null }[]) if (x.name) names[x.meta_ad_account_id] = x.name
+  return { months: (m.data ?? []) as ApiCompare['months'], accounts: (a.data ?? []) as ApiCompare['accounts'], runs: (r.data ?? []) as ApiCompare['runs'], names }
 }
 // Admin: ask GitHub Actions to run the API sync now (the force fetch). Separate from the live Refresh button.
 export async function triggerApiSync(mode: 'manual' | 'backfill'): Promise<{ ok: boolean; message: string }> {
