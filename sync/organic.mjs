@@ -8,7 +8,7 @@ import { addDays, dayIn, flattenDaily, lifetimeValues, pool, totalValues, window
 
 const PAGE_DAILY = [
   'page_follows', 'page_daily_follows_unique', 'page_daily_unfollows_unique',
-  'page_impressions', 'page_impressions_unique', 'page_media_view', 'page_total_media_view_unique',
+  'page_media_view', // page_impressions(_unique) retired by Meta: rejected in the 17 Dec 2026 dry run 'page_total_media_view_unique',
   'page_post_engagements', 'page_views_total', 'page_video_views',
 ];
 const IG_SERIES = ['reach', 'follower_count'];                       // period=day time series
@@ -90,8 +90,16 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     }
     console.log(`${o.platform} ${o.name}: ${daily.length} daily values, ${posts.length} posts, ${Math.round((Date.now() - t0) / 1000)} s`);
   });
-  let failed = 0;
-  results.forEach((r, i) => { if (!r.ok) { failed++; console.error(`${todo[i].platform} ${todo[i].name}: ${r.error.message}`); } });
+  // No permission on one account (Meta 10 / 200-299) is that account's state, not a failed run.
+  let failed = 0, noAccess = 0;
+  for (const [i, r] of results.entries()) {
+    if (r.ok) continue;
+    const o = todo[i], perm = r.error.code === 10 || (r.error.code >= 200 && r.error.code < 300);
+    if (perm) noAccess++; else failed++;
+    console.error(`${o.platform} ${o.name}: ${perm ? 'no access: ' : ''}${r.error.message}`);
+    if (db) await db.from('api_organic_accounts').update({ last_error: r.error.message }).eq('platform', o.platform).eq('object_id', o.object_id);
+  }
+  if (noAccess) console.log(`organic: ${noAccess} account(s) without permission (shown as No access in the portal)`);
   if (bad.size) console.log(`organic metrics Meta rejected (retired or not valid here): ${[...bad].join(', ')}`);
 
   // scope: which kind of object the metrics are for ('page', 'ig', 'fbpost', 'igmedia:REELS'...), so a metric
@@ -137,7 +145,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   async function fbPosts(o, since) {
     const posts = await graph(`${o.object_id}/posts`, {
       fields: 'id,created_time,message,permalink_url,status_type,shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)',
-      since, access_token: o.token,
+      since, limit: '100', access_token: o.token, // Page posts allow at most 100 per page of results
     });
     const rows = await pool(posts, 4, async (p) => {
       const m = lifetimeValues(await insights('fbpost', p.id, FB_POST, { period: 'lifetime' }, o.token));
@@ -153,7 +161,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   async function igMedia(o, since) {
     const media = await graph(`${o.object_id}/media`, {
       fields: 'id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count',
-      since, access_token: o.token,
+      since, limit: '100', access_token: o.token,
     });
     const rows = await pool(media, 4, async (p) => {
       const reels = p.media_product_type === 'REELS';
