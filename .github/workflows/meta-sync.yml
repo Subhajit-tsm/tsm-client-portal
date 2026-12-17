@@ -38,7 +38,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node --test sync/
+      - run: node --test sync/lib.test.mjs
       - run: node sync/meta-api-sync.mjs
         env:
           MODE: ${{ github.event_name == 'schedule' && 'schedule' || inputs.mode }}
