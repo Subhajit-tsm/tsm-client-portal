@@ -1,0 +1,21 @@
+# Stub so GitHub lists this workflow. The real one lives on the dev branch.
+# Run it with "Use workflow from: dev". No schedule here on purpose.
+name: meta-sync
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: manual or backfill
+        default: manual
+      account:
+        description: one ad account id (empty = all)
+        default: ''
+      dry_run:
+        description: read only, write nothing
+        type: boolean
+        default: true
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Stub on main. Pick branch dev in Run workflow."
