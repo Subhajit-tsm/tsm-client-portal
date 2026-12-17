@@ -1,0 +1,76 @@
+// trigger-api-sync: admin-only "force fetch" for the Meta API sync (test track).
+// Starts the GitHub Actions workflow meta-sync.yml on the dev branch. Separate from trigger-sync,
+// which still starts the MCP agent for the live portal.
+// Secrets: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY (auto-injected),
+//          GITHUB_TOKEN (fine-grained, Actions: read and write on this repo only), GITHUB_REPO (owner/name),
+//          GITHUB_REF (optional, default dev).
+
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import { corsHeaders, json } from '../_shared/cors.ts';
+
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
+const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
+const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const GH_TOKEN = Deno.env.get('GITHUB_TOKEN');
+const GH_REPO = Deno.env.get('GITHUB_REPO');
+const GH_REF = Deno.env.get('GITHUB_REF') ?? 'dev';
+const COOLDOWN_MS = 5 * 60 * 1000;
+
+async function handle(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  if (req.method !== 'POST') return json({ ok: false, message: 'Method not allowed' }, 405);
+
+  const authHeader = req.headers.get('Authorization') ?? '';
+  if (!authHeader.startsWith('Bearer ')) return json({ ok: false, message: 'Sign in required' }, 401);
+  const userClient = createClient(SUPABASE_URL, ANON_KEY, {
+    global: { headers: { Authorization: authHeader } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: userData, error: userErr } = await userClient.auth.getUser();
+  if (userErr || !userData.user) return json({ ok: false, message: 'Sign in required' }, 401);
+
+  const admin = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { data: profile, error: profileErr } = await admin.from('profiles').select('role').eq('id', userData.user.id).maybeSingle();
+  if (profileErr) return json({ ok: false, message: 'Could not verify role' }, 500);
+  // 'tsm_admin' is the old name for super admin; migration 0011 adds 'super_admin'.
+  if (!['tsm_admin', 'super_admin'].includes(profile?.role)) return json({ ok: false, message: 'Admins only' }, 403);
+
+  if (!GH_TOKEN || !GH_REPO) return json({ ok: false, message: 'GitHub secrets are not set (GITHUB_TOKEN, GITHUB_REPO)' }, 500);
+
+  let mode = 'manual';
+  try {
+    const body = await req.json();
+    if (body?.mode === 'backfill') mode = 'backfill';
+  } catch { /* empty body means manual */ }
+
+  // Cooldown from the sync log. Table exists only after migration 0017.
+  const since = new Date(Date.now() - COOLDOWN_MS).toISOString();
+  const { data: recent } = await admin.from('api_sync_runs').select('started_at').gte('started_at', since).limit(1);
+  if (recent && recent.length > 0) return json({ ok: false, message: 'An API sync started in the last 5 minutes. Try again shortly.' }, 429);
+
+  const res = await fetch(`https://api.github.com/repos/${GH_REPO}/actions/workflows/meta-sync.yml/dispatches`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${GH_TOKEN}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'tsm-portal-trigger-api-sync',
+    },
+    body: JSON.stringify({ ref: GH_REF, inputs: { mode, account: '', dry_run: false } }),
+  });
+  if (res.status !== 204) {
+    const text = (await res.text()).slice(0, 300);
+    console.error('github dispatch failed', res.status, text);
+    return json({ ok: false, message: `GitHub refused the request (${res.status}).` }, 502);
+  }
+  return json({ ok: true, message: `API sync (${mode}) started. Data appears in a few minutes.` });
+}
+
+Deno.serve(async (req) => {
+  try {
+    return await handle(req);
+  } catch (err) {
+    console.error('trigger-api-sync unexpected error', err);
+    return json({ ok: false, message: 'Unexpected error' }, 500);
+  }
+});

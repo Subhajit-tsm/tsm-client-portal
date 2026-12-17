@@ -4,6 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
+  apiCompareEnabled, listApiCompare, triggerApiSync,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -161,6 +162,8 @@ const state: any = {
   metaAccess: undefined as MetaAccessRow[] | null | undefined, // undefined = not loaded, null = table missing
   maFilter: 'all',
   maQ: '',
+  apiCmp: undefined as any, // undefined = not loaded, null = migration 0017 not applied
+  apiBusy: false,
   actions: undefined as any, // undefined = not loaded, null = log table missing, array = rows
   modal: null as { kind: string; arg?: string } | null,
   draft: null as any,
@@ -1178,8 +1181,8 @@ function viewAccess() {
   <div class="head"><div><h1>Clients &amp; access</h1><p class="sub">Who can sign in, and which ad accounts each person can see. Clients only ever see the accounts you tick for them.</p></div>
     <div class="head-actions"><button class="btn btn-dark press" data-modal="invite">${ph('user-plus')} Invite person</button></div></div>
   ${state.dataError ? notice(state.dataError) : ''}
-  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `<button class="press" data-tab="meta" aria-pressed="${state.accessTab === 'meta'}">Meta access</button><button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
-  ${state.accessTab === 'meta' && sup ? metaAccessTab() : state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
+  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `<button class="press" data-tab="meta" aria-pressed="${state.accessTab === 'meta'}">Meta access</button>${apiCompareEnabled ? `<button class="press" data-tab="apicmp" aria-pressed="${state.accessTab === 'apicmp'}">API compare</button>` : ''}<button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
+  ${state.accessTab === 'apicmp' && sup && apiCompareEnabled ? apiCompareTab() : state.accessTab === 'meta' && sup ? metaAccessTab() : state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
 }
 
 function adminsTab() {
@@ -1241,6 +1244,23 @@ function metaAccessTab() {
       <td>${r.spend_90d == null ? '—' : inr(r.spend_90d, r.currency || 'INR')}</td><td>${esc(ago(r.checked_at))}</td>
       <td>${inPortal ? '<span class="badge good">Yes</span>' : r.access_state === 'accessible' ? `<button class="btn btn-ghost btn-sm press" data-addportal="${esc(r.meta_ad_account_id)}">${ph('plus')} Add to portal</button>` : '<span class="badge n">No</span>'}</td></tr>`;
     }).join('')}</tbody></table></div>` : '<p class="empty-note">No accounts match.</p>'}
+  </section>`;
+}
+// Test track: MCP data vs Meta API data, per account per month. Only on the staging build.
+function apiCompareTab() {
+  const c = state.apiCmp;
+  if (c === undefined) return '<p class="sub" role="status">Loading…</p>';
+  if (c === null) return '<p class="sub">API tables are not set up yet (migration 0017 not applied) or not readable.</p>';
+  const nm = new Map(c.accounts.map((a: any) => [a.meta_ad_account_id, a.name || a.meta_ad_account_id]));
+  const num = (v: number | null) => (v == null ? '—' : inr(v, 'INR'));
+  const bad = c.months.filter((m: any) => Math.abs(m.spend_diff) > 1 || m.results_diff !== 0);
+  const ago = (t: string) => new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  return `<section class="card">
+    <p class="sub" style="margin:0 0 12px"><b>${c.accounts.length}</b> accounts from the Business Manager · <b>${c.months.length}</b> account-months compared · <b style="color:${bad.length ? 'var(--bad, #b42318)' : 'inherit'}">${bad.length}</b> with a difference (spend over ₹1 or any results difference)</p>
+    <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now (API)</button><button class="btn btn-ghost btn-sm press" data-apisync="backfill" ${state.apiBusy ? 'disabled' : ''}>Backfill older months</button></div>
+    ${c.months.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Month</th><th>MCP spend</th><th>API spend</th><th>Diff</th><th>MCP results</th><th>API results</th><th>Diff</th></tr></thead><tbody>${c.months.map((m: any) => `<tr><td>${esc(nm.get(m.meta_ad_account_id) || m.meta_ad_account_id)}</td><td>${esc(String(m.month).slice(0, 7))}</td><td>${num(m.mcp_spend)}</td><td>${num(m.api_spend)}</td><td>${Math.abs(m.spend_diff) > 1 ? `<span class="badge bad">${m.spend_diff}</span>` : '<span class="badge good">0</span>'}</td><td>${m.mcp_results ?? '—'}</td><td>${m.api_results ?? '—'}</td><td>${m.results_diff !== 0 ? `<span class="badge bad">${m.results_diff}</span>` : '<span class="badge good">0</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty-note">No API data yet. Run "Fetch now (API)".</p>'}
+    <h3 style="margin:20px 0 8px">Recent API runs</h3>
+    ${c.runs.length ? `<ul class="split-list">${c.runs.map((r: any) => `<li><span class="nm">${esc(nm.get(r.meta_ad_account_id) || r.meta_ad_account_id || 'all')} · ${esc(r.trigger)} · ${esc(r.status)}${r.flags?.length ? ' · ' + esc(r.flags.join(', ')) : ''}</span><span class="vl">${esc(ago(r.started_at))}</span></li>`).join('')}</ul>` : '<p class="sub">No runs yet.</p>'}
   </section>`;
 }
 function activityTab() {
@@ -2046,10 +2066,17 @@ document.addEventListener('click', (e) => {
     refreshMetaList();
     return;
   }
+  if (d.apisync) {
+    state.apiBusy = true; render();
+    triggerApiSync(d.apisync).then((r) => { toast(r.message); }).catch(() => toast('Could not start the API sync'))
+      .finally(() => { state.apiBusy = false; state.apiCmp = undefined; render(); });
+    return;
+  }
   if (d.tab) {
     state.accessTab = d.tab;
     if (d.tab === 'admins' && state.roleSettings === undefined) getRoleSettings().then((r) => { state.roleSettings = r; render(); }).catch(() => { state.roleSettings = null; render(); });
     if (d.tab === 'meta' && state.metaAccess === undefined) listMetaAccess().then((r) => { state.metaAccess = r; render(); }).catch(() => { state.metaAccess = null; render(); });
+    if (d.tab === 'apicmp' && state.apiCmp === undefined) listApiCompare().then((r) => { state.apiCmp = r; render(); }).catch(() => { state.apiCmp = null; render(); });
     if (d.tab === 'activity' && state.actions === undefined) listAdminActions().then((r) => { state.actions = r; render(); }).catch(() => { state.actions = null; render(); });
     render(`[data-tab="${d.tab}"]`);
     return;

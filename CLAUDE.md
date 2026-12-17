@@ -86,6 +86,14 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Open work
 
+00. **Meta API sync (test track on `dev` + staging Worker).** Migration 0017 APPLIED 17 Dec 2026; sync not run yet (needs the secrets). Replaces the MCP agent once the numbers match.
+   Migration `0017_api_sync_tables.sql` (separate `api_*` tables + view `v_api_vs_mcp_monthly`), `sync/meta-api-sync.mjs`,
+   `.github/workflows/meta-sync.yml` (12 am / 12 pm IST + manual + backfill), Edge Function `trigger-api-sync`
+   (force fetch from the staging "API compare" tab). Needs: Meta system-user token + Business Manager ID as GitHub
+   secrets (`META_SYSTEM_TOKEN`, `META_BUSINESS_ID`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`), Edge secrets
+   `GITHUB_TOKEN` + `GITHUB_REPO`, Staging Refresh button calls `trigger-api-sync`; the live build's Refresh still uses the MCP agent. Staging shares the live
+   database, so 0017 applies to both; it only adds tables.
+
 0. **Roles (super_admin / admin / client), migration `0011_roles.sql`, NOT APPLIED.** Code is on `dev`.
    Needs 0009 and 0010 applied first. Try it on a Supabase dev branch, then apply with approval, then deploy
    `invite-user`, `delete-user`, `trigger-sync` (the `set-role` function is gone; roles change through the

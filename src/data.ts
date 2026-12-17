@@ -1048,9 +1048,10 @@ export async function listPeople(): Promise<Person[]> {
 
 export async function triggerRefresh(): Promise<{ ok: boolean; message: string; run_id?: string }> {
   if (isDemo()) return demo.triggerRefresh()
+  // Staging build: Refresh runs the Meta API sync (GitHub Actions). Live build: still the MCP agent.
   const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string; run_id?: string }>(
-    'trigger-sync',
-    { body: {} },
+    apiCompareEnabled ? 'trigger-api-sync' : 'trigger-sync',
+    { body: apiCompareEnabled ? { mode: 'manual' } : {} },
   )
   if (error) return { ok: false, message: await functionErrorMessage(error) }
   return {
@@ -1370,4 +1371,30 @@ export async function addToPortal(row: { meta_ad_account_id: string; name: strin
     : await sb.from('clients').insert({ name: row.name || acct, meta_ad_account_id: acct, currency: row.currency, portal_enabled: true })
   if (res.error) throw new Error(`Could not add the account: ${res.error.message}. The database may only allow this from the owner's SQL editor.`)
   indexCache = null
+}
+
+// ---- Meta API test track (migration 0017). Shown only on the staging build; live keeps using the MCP data. ----
+export const apiCompareEnabled = import.meta.env.MODE === 'staging' || import.meta.env.VITE_ENABLE_API_COMPARE === 'true'
+export interface ApiCompare {
+  months: { meta_ad_account_id: string; month: string; mcp_spend: number | null; api_spend: number | null; spend_diff: number; mcp_results: number | null; api_results: number | null; results_diff: number }[]
+  accounts: { meta_ad_account_id: string; name: string | null; account_status: number | null; disable_reason: number | null; balance: number | null; synced_at: string }[]
+  runs: { id: string; trigger: string; meta_ad_account_id: string | null; started_at: string; status: string; flags: string[]; notes: string | null }[]
+}
+// Admin only. Returns null when migration 0017 is not applied or not readable.
+export async function listApiCompare(): Promise<ApiCompare | null> {
+  if (isDemo()) return null
+  const sb = db()
+  const [m, a, r] = await Promise.all([
+    sb.from('v_api_vs_mcp_monthly').select('*').order('month', { ascending: false }).limit(500),
+    sb.from('api_ad_accounts').select('meta_ad_account_id,name,account_status,disable_reason,balance,synced_at').order('name'),
+    sb.from('api_sync_runs').select('id,trigger,meta_ad_account_id,started_at,status,flags,notes').order('started_at', { ascending: false }).limit(20),
+  ])
+  if (m.error || a.error || r.error) return null
+  return { months: (m.data ?? []) as ApiCompare['months'], accounts: (a.data ?? []) as ApiCompare['accounts'], runs: (r.data ?? []) as ApiCompare['runs'] }
+}
+// Admin: ask GitHub Actions to run the API sync now (the force fetch). Separate from the live Refresh button.
+export async function triggerApiSync(mode: 'manual' | 'backfill'): Promise<{ ok: boolean; message: string }> {
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string }>('trigger-api-sync', { body: { mode } })
+  if (error) return { ok: false, message: await functionErrorMessage(error) }
+  return { ok: data?.ok ?? true, message: data?.message ?? 'API sync requested.' }
 }
