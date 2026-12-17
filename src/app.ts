@@ -163,7 +163,7 @@ const state: any = {
   maFilter: 'all',
   maQ: '',
   apiCmp: undefined as any, // undefined = not loaded, null = migration 0017 not applied
-  apiFrom: '', apiTo: '', // API compare date range (IST). Empty = last 30 days ending yesterday.
+  apiFilter: 'db', apiFrom: '', apiTo: '', // API compare date range (IST). Empty = last 30 days ending yesterday.
   apiBusy: false,
   actions: undefined as any, // undefined = not loaded, null = log table missing, array = rows
   modal: null as { kind: string; arg?: string } | null,
@@ -1260,15 +1260,29 @@ function apiCompareTab() {
   if (c === null) return '<p class="sub">API tables are not set up yet (migration 0017 not applied) or not readable.</p>';
   const nm = { get: (id: string) => c.names[String(id).replace(/^act_/, '')] || 'Unnamed account' };
   const num = (v: number | null) => (v == null ? '—' : inr(v, 'INR'));
-  const bad = c.rows.filter((m: any) => Math.abs(m.spend_diff) > 1 || m.results_diff !== 0);
-  const sum = (k: string) => c.rows.reduce((s: number, m: any) => s + m[k], 0);
+  const bmLoaded = c.accounts.length > 0; // the API sync has listed the Business Manager at least once
+  const BM_STATUS: Record<number, string> = { 1: 'Active', 2: 'Disabled', 3: 'Unsettled', 7: 'Risk review', 9: 'Grace period', 100: 'Pending closure', 101: 'Closed', 201: 'Active', 202: 'Closed' };
+  const FILTERS: [string, string, (m: any) => boolean][] = [
+    ['db', 'In our database', (m) => m.in_db],
+    ['bmonly', 'Only in Business Manager', (m) => !m.in_db && m.bm_status !== null],
+    ['gap', "MCP can't read, API can", (m) => m.bm_status !== null && !!m.mcp_state && m.mcp_state !== 'accessible'],
+    ['all', 'All', () => true],
+  ];
+  const fl = FILTERS.find((f) => f[0] === state.apiFilter) || FILTERS[0];
+  const shown = c.rows.filter(fl[2]).sort((x: any, y: any) => nm.get(x.meta_ad_account_id).localeCompare(nm.get(y.meta_ad_account_id)));
+  const bad = shown.filter((m: any) => Math.abs(m.spend_diff) > 1 || m.results_diff !== 0);
+  const sum = (k: string) => shown.reduce((s: number, m: any) => s + m[k], 0);
+  const bmCell = (m: any) => (m.bm_status !== null ? `<span class="badge ${m.bm_status === 1 || m.bm_status === 201 ? 'good' : 'care'}">${esc(BM_STATUS[m.bm_status] || 'Status ' + m.bm_status)}</span>` : bmLoaded ? '<span class="badge n">Not in Business Manager</span>' : '—');
+  const mcpCell = (m: any) => { const s = m.mcp_state ? MA_STATES[m.mcp_state] || MA_STATES.unknown : null; return s ? `<span class="badge ${s.cls}">${esc(s.label)}</span>` : '—'; };
   const badge = (v: number, tol: number) => (Math.abs(v) > tol ? `<span class="badge bad">${v > 0 ? '+' : ''}${v}</span>` : '<span class="badge good">0</span>');
   const ago = (t: string) => new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   return `<section class="card">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><label class="sub">From <input type="date" data-apirange="from" value="${esc(c.from)}" max="${esc(c.to)}"></label><label class="sub">To <input type="date" data-apirange="to" value="${esc(c.to)}" min="${esc(c.from)}"></label></div>
-    <p class="sub" style="margin:0 0 12px"><b>${c.rows.length}</b> accounts with data in this range · <b style="color:${bad.length ? 'var(--bad, #b42318)' : 'inherit'}">${bad.length}</b> with a difference (spend over ₹1 or any results difference)</p>
+    <div class="chips" role="group" aria-label="Which accounts">${FILTERS.map((f) => `<button class="press" data-apifilter="${f[0]}" aria-pressed="${f[0] === fl[0]}">${f[1]} (${c.rows.filter(f[2]).length})</button>`).join('')}</div>
+    ${bmLoaded ? '' : '<p class="sub" style="margin:8px 0">The Business Manager column fills after the first real API sync (dry runs save nothing).</p>'}
+    <p class="sub" style="margin:12px 0"><b>${shown.length}</b> accounts shown · <b style="color:${bad.length ? 'var(--bad, #b42318)' : 'inherit'}">${bad.length}</b> with a difference (spend over ₹1 or any results difference)</p>
     <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now (API)</button><button class="btn btn-ghost btn-sm press" data-apisync="backfill" ${state.apiBusy ? 'disabled' : ''}>Backfill older months</button></div>
-    ${c.rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>MCP spend</th><th>API spend</th><th>Diff</th><th>MCP results</th><th>API results</th><th>Diff</th></tr></thead><tbody>${c.rows.map((m: any) => `<tr><td>${esc(nm.get(m.meta_ad_account_id))}</td><td>${num(m.mcp_spend)}</td><td>${m.api_spend || m.api_results ? num(m.api_spend) : '—'}</td><td>${badge(m.spend_diff, 1)}</td><td>${m.mcp_results}</td><td>${m.api_spend || m.api_results ? m.api_results : '—'}</td><td>${badge(m.results_diff, 0)}</td></tr>`).join('')}<tr><td><b>Total</b></td><td><b>${num(sum('mcp_spend'))}</b></td><td><b>${num(sum('api_spend'))}</b></td><td>${badge(Math.round(sum('spend_diff') * 100) / 100, 1)}</td><td><b>${sum('mcp_results')}</b></td><td><b>${sum('api_results')}</b></td><td>${badge(sum('results_diff'), 0)}</td></tr></tbody></table></div>` : '<p class="empty-note">No data in this range. Run "Fetch now (API)" or pick other dates.</p>'}
+    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th><th>MCP</th><th>MCP spend</th><th>API spend</th><th>Diff</th><th>MCP results</th><th>API results</th><th>Diff</th></tr></thead><tbody>${shown.map((m: any) => `<tr><td>${esc(nm.get(m.meta_ad_account_id))}</td><td>${bmCell(m)}</td><td>${mcpCell(m)}</td><td>${num(m.mcp_spend)}</td><td>${m.api_spend || m.api_results ? num(m.api_spend) : '—'}</td><td>${badge(m.spend_diff, 1)}</td><td>${m.mcp_results}</td><td>${m.api_spend || m.api_results ? m.api_results : '—'}</td><td>${badge(m.results_diff, 0)}</td></tr>`).join('')}<tr><td><b>Total</b></td><td></td><td></td><td><b>${num(sum('mcp_spend'))}</b></td><td><b>${num(sum('api_spend'))}</b></td><td>${badge(Math.round(sum('spend_diff') * 100) / 100, 1)}</td><td><b>${sum('mcp_results')}</b></td><td><b>${sum('api_results')}</b></td><td>${badge(sum('results_diff'), 0)}</td></tr></tbody></table></div>` : '<p class="empty-note">No data in this range. Run "Fetch now (API)" or pick other dates.</p>'}
     <h3 style="margin:20px 0 8px">Recent API runs</h3>
     ${c.runs.length ? `<ul class="split-list">${c.runs.map((r: any) => `<li><span class="nm">${esc(r.meta_ad_account_id ? nm.get(r.meta_ad_account_id) : 'All accounts')} ·${esc(r.trigger)} · ${esc(r.status)}${r.flags?.length ? ' · ' + esc(r.flags.join(', ')) : ''}</span><span class="vl">${esc(ago(r.started_at))}</span></li>`).join('')}</ul>` : '<p class="sub">No runs yet.</p>'}
   </section>`;
@@ -2076,6 +2090,7 @@ document.addEventListener('click', (e) => {
     refreshMetaList();
     return;
   }
+  if (d.apifilter) { state.apiFilter = d.apifilter; render(); return; }
   if (d.apisync) {
     state.apiBusy = true; render();
     triggerApiSync(d.apisync).then((r) => { toast(r.message); }).catch(() => toast('Could not start the API sync'))

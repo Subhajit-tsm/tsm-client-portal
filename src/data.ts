@@ -1381,7 +1381,9 @@ export interface ApiCompare {
   from: string
   to: string
   // One row per ad account for [from, to]: MCP totals, API totals, and the difference (API minus MCP).
-  rows: { meta_ad_account_id: string; mcp_spend: number; api_spend: number; spend_diff: number; mcp_results: number; api_results: number; results_diff: number }[]
+  // in_db: known to the portal (clients or the MCP access list). bm_status: Meta account_status from the Business Manager
+  // (null until the API sync has seen the account). mcp_state: what the MCP access check said (null = never checked).
+  rows: { in_db: boolean; bm_status: number | null; mcp_state: string | null; meta_ad_account_id: string; mcp_spend: number; api_spend: number; spend_diff: number; mcp_results: number; api_results: number; results_diff: number }[]
   accounts: { meta_ad_account_id: string; name: string | null; account_status: number | null; disable_reason: number | null; balance: number | null; synced_at: string }[]
   runs: { id: string; trigger: string; meta_ad_account_id: string | null; started_at: string; status: string; flags: string[]; notes: string | null }[]
   names: Record<string, string> // ad account id -> client name, so the tab never shows an ID
@@ -1406,19 +1408,27 @@ export async function listApiCompare(from: string, to: string): Promise<ApiCompa
     }
   }
   const [mcp, api] = await Promise.all([totals('meta_daily_insights'), totals('api_daily_insights')])
-  const [a, r, cl] = await Promise.all([
+  const [a, r, cl, ma] = await Promise.all([
     sb.from('api_ad_accounts').select('meta_ad_account_id,name,account_status,disable_reason,balance,synced_at').order('name'),
     sb.from('api_sync_runs').select('id,trigger,meta_ad_account_id,started_at,status,flags,notes').order('started_at', { ascending: false }).limit(20),
     sb.from('clients').select('meta_ad_account_id,name'),
+    sb.from('meta_account_access').select('meta_ad_account_id,name,access_state'),
   ])
   if (!mcp || !api || a.error || r.error) return null
-  const rows: ApiCompare['rows'] = [...new Set([...mcp.keys(), ...api.keys()])].map((id) => {
-    const m = mcp.get(id) ?? { spend: 0, results: 0 }, p = api.get(id) ?? { spend: 0, results: 0 }
-    return { meta_ad_account_id: id, mcp_spend: m.spend, api_spend: p.spend, spend_diff: Math.round((p.spend - m.spend) * 100) / 100, mcp_results: m.results, api_results: p.results, results_diff: p.results - m.results }
-  }).filter((x) => x.mcp_spend > 0 || x.api_spend > 0 || x.mcp_results > 0 || x.api_results > 0)
+  const bare = (id: unknown) => String(id).replace(/^act_/, '')
   const names: Record<string, string> = {}
-  for (const c of (cl.data ?? []) as { meta_ad_account_id: string; name: string | null }[]) if (c.name) names[String(c.meta_ad_account_id).replace(/^act_/, '')] = c.name
-  for (const x of (a.data ?? []) as { meta_ad_account_id: string; name: string | null }[]) if (x.name) names[x.meta_ad_account_id] = x.name
+  const inDb = new Set<string>()
+  const mcpState = new Map<string, string>()
+  for (const c of (cl.data ?? []) as { meta_ad_account_id: string; name: string | null }[]) { inDb.add(bare(c.meta_ad_account_id)); if (c.name) names[bare(c.meta_ad_account_id)] = c.name }
+  for (const x of (ma.data ?? []) as { meta_ad_account_id: string; name: string | null; access_state: string }[]) { inDb.add(bare(x.meta_ad_account_id)); mcpState.set(bare(x.meta_ad_account_id), x.access_state); if (x.name && !names[bare(x.meta_ad_account_id)]) names[bare(x.meta_ad_account_id)] = x.name }
+  const bm = new Map<string, number | null>()
+  for (const x of (a.data ?? []) as { meta_ad_account_id: string; name: string | null; account_status: number | null }[]) { bm.set(x.meta_ad_account_id, x.account_status); if (x.name && !names[x.meta_ad_account_id]) names[x.meta_ad_account_id] = x.name }
+  // Every account we know from any source: the portal database, the MCP access list, and the Business Manager.
+  const ids = new Set<string>([...inDb, ...bm.keys(), ...mcp.keys(), ...api.keys()])
+  const rows: ApiCompare['rows'] = [...ids].map((id) => {
+    const m = mcp.get(id) ?? { spend: 0, results: 0 }, p = api.get(id) ?? { spend: 0, results: 0 }
+    return { in_db: inDb.has(id), bm_status: bm.get(id) ?? null, mcp_state: mcpState.get(id) ?? null, meta_ad_account_id: id, mcp_spend: m.spend, api_spend: p.spend, spend_diff: Math.round((p.spend - m.spend) * 100) / 100, mcp_results: m.results, api_results: p.results, results_diff: p.results - m.results }
+  })
   rows.sort((x, y) => (names[x.meta_ad_account_id] ?? '~').localeCompare(names[y.meta_ad_account_id] ?? '~'))
   return { from, to, rows, accounts: (a.data ?? []) as ApiCompare['accounts'], runs: (r.data ?? []) as ApiCompare['runs'], names }
 }
