@@ -4,12 +4,12 @@
 //   ACCOUNT=<digits>     : limit to one account;  DRY_RUN=1 : read Meta only, write nothing
 // Secrets (env only, never in git): META_SYSTEM_TOKEN, META_BUSINESS_ID, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 import { createClient } from '@supabase/supabase-js';
-import { addDays, dayIn, toRow, windows } from './lib.mjs';
+import { addDays, dayIn, rangeFor, toRow, windows } from './lib.mjs';
 
 const {
   META_SYSTEM_TOKEN: TOKEN, META_BUSINESS_ID: BM, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
   META_API_VERSION: VERSION = 'v23.0', MODE = 'schedule', ACCOUNT, DRY_RUN,
-  BACKFILL_DAYS = '186', RECENT_DAYS = '7',
+  BACKFILL_DAYS = '186', RECENT_DAYS = '7', RANGE = '', FROM = '', TO = '', // RANGE: last_7|last_14|last_28|last_30|this_month|last_month|lifetime|custom
 } = process.env;
 for (const [k, v] of Object.entries({ META_SYSTEM_TOKEN: TOKEN, META_BUSINESS_ID: BM }))
   if (!v) throw new Error(`${k} is not set`);
@@ -107,9 +107,13 @@ async function syncAccount(a, clientId) {
       const floor = addDays(yesterday, -37 * 30); // Meta keeps about 37 months
       if (start < floor) start = floor;
       if (stop < floor) { notes = 'backfill complete'; return await finish('success'); }
+    } else if (RANGE) {
+      [start, stop] = rangeFor(RANGE, yesterday, FROM, TO);
     } else {
       start = addDays(yesterday, -(Number(RECENT_DAYS) - 1));
     }
+    // An account that never spent has no rows to fetch (saves two API calls per window).
+    if (Number(a.amount_spent) === 0) { notes = 'never spent'; return await finish('success'); }
     if (a.account_status !== 1) flags.push(`account_status_${a.account_status}`);
 
     const status = new Map((await graph(`act_${id}/campaigns`, { fields: 'id,effective_status' }))

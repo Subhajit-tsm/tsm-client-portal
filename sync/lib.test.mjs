@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickResult, windows, addDays, dayIn, toRow } from './lib.mjs';
+import { pickResult, windows, addDays, dayIn, toRow, rangeFor } from './lib.mjs';
+
+test('rangeFor matches the dashboard presets and never passes yesterday', () => {
+  const y = '2026-12-16';
+  assert.deepEqual(rangeFor('last_7', y), ['2026-12-10', y]);
+  assert.deepEqual(rangeFor('last_30', y), ['2026-11-17', y]);
+  assert.deepEqual(rangeFor('this_month', y), ['2026-12-01', y]);
+  assert.deepEqual(rangeFor('last_month', y), ['2026-11-01', '2026-11-30']);
+  assert.deepEqual(rangeFor('custom', y, '2026-10-05', '2027-01-01'), ['2026-10-05', y]);
+  assert.equal(rangeFor('lifetime', y)[0], addDays(y, -37 * 30));
+  assert.throws(() => rangeFor('custom', y, '', ''));
+  assert.throws(() => rangeFor('nope', y));
+});
 
 test('pickResult follows priority and never adds action types', () => {
   const r = pickResult([

@@ -10,10 +10,23 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: manual = last 7 days, backfill = walk back in time
+        description: manual = fetch the date range below, backfill = walk back about 6 months per run
         type: choice
         options: [manual, backfill]
         default: manual
+      range:
+        description: Date range for manual mode (same presets as the dashboard). Ends yesterday at the latest.
+        type: choice
+        options: [last_7, last_14, last_28, last_30, this_month, last_month, lifetime, custom]
+        default: last_7
+      from:
+        description: Custom range start, YYYY-MM-DD (only when range is custom)
+        required: false
+        default: ''
+      to:
+        description: Custom range end, YYYY-MM-DD (only when range is custom)
+        required: false
+        default: ''
       account:
         description: One ad account id (digits only). Empty = every account in the Business Manager.
         required: false
@@ -30,7 +43,7 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 340 # lifetime on every account is long; GitHub's hard limit is 360
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -42,6 +55,9 @@ jobs:
       - run: node sync/meta-api-sync.mjs
         env:
           MODE: ${{ github.event_name == 'schedule' && 'schedule' || inputs.mode }}
+          RANGE: ${{ github.event_name == 'schedule' && '' || inputs.range }}
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
           ACCOUNT: ${{ inputs.account }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
           META_SYSTEM_TOKEN: ${{ secrets.META_SYSTEM_TOKEN }}

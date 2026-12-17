@@ -31,6 +31,28 @@ export function addDays(ymd, n) {
   return d.toISOString().slice(0, 10);
 }
 
+// Same presets as the dashboard's date picker. All end yesterday at the latest (today is still moving).
+// Meta keeps about 37 months, so "lifetime" starts there.
+export function rangeFor(preset, yesterday, from = '', to = '') {
+  const floor = addDays(yesterday, -37 * 30);
+  const first = (ymd) => `${ymd.slice(0, 8)}01`;
+  const ymd = /^\d{4}-\d{2}-\d{2}$/;
+  let s, e = yesterday;
+  const m = /^last_(\d+)$/.exec(preset);
+  if (m) s = addDays(yesterday, -(Number(m[1]) - 1));
+  else if (preset === 'this_month') s = first(yesterday);
+  else if (preset === 'last_month') { e = addDays(first(yesterday), -1); s = first(e); }
+  else if (preset === 'lifetime') s = floor;
+  else if (preset === 'custom') {
+    if (!ymd.test(from) || !ymd.test(to)) throw new Error('custom range needs from and to as YYYY-MM-DD');
+    s = from; e = to;
+  } else throw new Error(`bad range ${preset}`);
+  if (e > yesterday) e = yesterday;
+  if (s < floor) s = floor;
+  if (s > e) throw new Error(`empty range ${s}..${e}`);
+  return [s, e];
+}
+
 // Split start..stop (inclusive) into windows of at most `size` days (the database allows 31).
 export function windows(start, stop, size = 31) {
   const out = [];
