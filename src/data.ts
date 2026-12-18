@@ -84,6 +84,12 @@ export interface SnapshotInfo {
 
 // ---------- helpers ----------
 
+// Test site (staging build): every number comes from the API sync tables (api_*), never from the MCP agent's tables.
+export const apiOnly = import.meta.env.MODE === 'staging'
+// api_daily_insights has no client_id column (rows are keyed by Meta ad account id only).
+const DAILY_TABLE = apiOnly ? 'api_daily_insights' : 'meta_daily_insights'
+const clientScope = (cid: string): Record<string, string> => (apiOnly ? {} : { client_id: cid })
+
 export function isDemo(): boolean {
   // The staging (test server) build always uses real data: no demo fallback, no ?demo=1.
   if (import.meta.env.MODE === 'staging') return false
@@ -333,9 +339,9 @@ async function clientHasDaily(cid: string): Promise<boolean> {
   const p = (async () => {
     const acct = await accountOf(cid)
     const { count, error } = await db()
-      .from('meta_daily_insights')
-      .select('client_id', { count: 'exact', head: true })
-      .eq('client_id', cid)
+      .from(DAILY_TABLE)
+      .select(apiOnly ? 'meta_ad_account_id' : 'client_id', { count: 'exact', head: true })
+      .match(clientScope(cid))
       .eq('meta_ad_account_id', acct)
     if (error) throw new Error(`Could not check daily data: ${error.message}`)
     const has = (count ?? 0) > 0
@@ -375,7 +381,7 @@ export async function getDataBounds(accountId: string): Promise<{ first: string 
   const cid = await resolveClientId(accountId)
   const acct = await accountOf(cid)
   const edge = (ascending: boolean) =>
-    db().from('meta_daily_insights').select('date').eq('client_id', cid).eq('meta_ad_account_id', acct)
+    db().from(DAILY_TABLE).select('date').match(clientScope(cid)).eq('meta_ad_account_id', acct)
       .order('date', { ascending }).limit(1).maybeSingle()
   const [lo, hi] = await Promise.all([edge(true), edge(false)])
   if (lo.error) fail('Could not read the first data date', lo.error)
@@ -395,9 +401,9 @@ async function fetchDailyRows(cid: string, from: string, to: string): Promise<Da
   // DAILY_PAGE, a fixed step would skip rows. Stops on the first empty page.
   for (let offset = 0; ; ) {
     const { data, error } = await db()
-      .from('meta_daily_insights')
+      .from(DAILY_TABLE)
       .select('date,campaign_id,campaign_name,campaign_status,spend,leads,clicks,impressions,result_action')
-      .eq('client_id', cid)
+      .match(clientScope(cid))
       .eq('meta_ad_account_id', acct)
       .gte('date', from)
       .lte('date', to)
@@ -501,9 +507,9 @@ export async function getRecentCampaignStatus(accountId: string, lastDay: string
   const seen = new Map<string, string>() // campaign id -> synced_at of the row whose status we kept
   for (let offset = 0; ; ) {
     const { data, error } = await db()
-      .from('meta_daily_insights')
+      .from(DAILY_TABLE)
       .select('campaign_id,campaign_status,synced_at')
-      .eq('client_id', cid)
+      .match(clientScope(cid))
       .eq('meta_ad_account_id', acct)
       .gte('date', from)
       .lte('date', lastDay)
@@ -702,9 +708,9 @@ async function clientResultType(cid: string): Promise<ResultType> {
   const sb = db()
   const acct = await accountOf(cid)
   const { data: last, error: lastErr } = await sb
-    .from('meta_daily_insights')
+    .from(DAILY_TABLE)
     .select('date')
-    .eq('client_id', cid)
+    .match(clientScope(cid))
     .eq('meta_ad_account_id', acct)
     .not('result_action', 'is', null)
     .order('date', { ascending: false })
@@ -715,9 +721,9 @@ async function clientResultType(cid: string): Promise<ResultType> {
   const from = new Date(Date.parse(`${lastDate}T00:00:00Z`) - (RESULT_TYPE_WINDOW_DAYS - 1) * 86_400_000)
     .toISOString().slice(0, 10)
   const { data, error } = await sb
-    .from('meta_daily_insights')
+    .from(DAILY_TABLE)
     .select('result_action')
-    .eq('client_id', cid)
+    .match(clientScope(cid))
     .eq('meta_ad_account_id', acct)
     .not('result_action', 'is', null)
     .gte('date', from)
@@ -938,6 +944,21 @@ export async function getDaily(accountId: string, from: string, to: string): Pro
   }))
 }
 
+// Auto sync box: runs of the API sync (api_sync_runs, one row per account per run) from the last 36 hours, and how many accounts are set to Fetch.
+// Returns null before migration 0017 or on any read error, so the box falls back to the old agent log.
+export interface ApiRunRow { trigger: string; started_at: string; status: string; meta_ad_account_id: string | null }
+export async function listApiSyncToday(): Promise<{ runs: ApiRunRow[]; fetchTotal: number } | null> {
+  if (isDemo()) return null
+  const sb = db()
+  const since = new Date(Date.now() - 36 * 3600 * 1000).toISOString()
+  const [r, t] = await Promise.all([
+    sb.from('api_sync_runs').select('trigger,started_at,status,meta_ad_account_id').gte('started_at', since).order('started_at', { ascending: false }).limit(1000),
+    sb.from('api_ad_accounts').select('meta_ad_account_id', { count: 'exact', head: true }).eq('sync_choice', 'fetch'),
+  ])
+  if (r.error || t.error) return null
+  return { runs: (r.data ?? []) as ApiRunRow[], fetchTotal: t.count ?? 0 }
+}
+
 export async function listSyncRuns(limit = 20): Promise<SyncRun[]> {
   const n = Math.min(Math.max(1, Math.floor(limit)), 200)
   if (isDemo()) return demo.listSyncRuns(n)
@@ -1052,8 +1073,8 @@ export async function triggerRefresh(): Promise<{ ok: boolean; message: string; 
   if (isDemo()) return demo.triggerRefresh()
   // Staging build: Refresh runs the Meta API sync (GitHub Actions). Live build: still the MCP agent.
   const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string; run_id?: string }>(
-    apiCompareEnabled ? 'trigger-api-sync' : 'trigger-sync',
-    { body: apiCompareEnabled ? { mode: 'manual' } : {} },
+    'trigger-api-sync', // the API sync is the data source now; Refresh no longer starts the old MCP agent
+    { body: { mode: 'manual' } },
   )
   if (error) return { ok: false, message: await functionErrorMessage(error) }
   return {
@@ -1165,6 +1186,12 @@ export async function listAdminActions(limit = 100): Promise<AdminAction[] | nul
 }
 
 // Admin: put a client in the group called `name` (created if new), or take it out with null.
+export async function deleteGroup(id: string): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Deleting a group')
+  const { error } = await db().from('client_groups').delete().eq('id', id) // clients keep their accounts; group_id is set to null
+  if (error) fail('Could not delete the group', error)
+}
+
 export async function setClientGroup(clientId: string, name: string | null): Promise<void> {
   if (isDemo()) throw demo.readOnlyError('Changing groups')
   const sb = db()
@@ -1390,6 +1417,92 @@ export interface ApiCompare {
   choiceReady: boolean // migration 0018 applied: each account has a Fetch / Skip / Pending choice
   organic: OrganicAccount[] | null // null = migration 0018 not applied
 }
+// Test site (staging build): everything comes from the API sync tables, no MCP wording or comparison.
+// Per Page / Instagram account sums of three headline metrics over [from, to], paged 1000 rows at a time.
+const ORG_METRICS: Record<'facebook' | 'instagram', string[]> = {
+  facebook: ['page_media_view', 'page_post_engagements', 'page_video_views'],
+  instagram: ['reach', 'views', 'total_interactions'],
+}
+export async function listOrganicTotals(platform: 'facebook' | 'instagram', from: string, to: string): Promise<{ metrics: string[]; byObject: Record<string, Record<string, number>>; posts: Record<string, number> } | null> {
+  if (isDemo()) return null
+  const sb = db()
+  const metrics = ORG_METRICS[platform]
+  const byObject: Record<string, Record<string, number>> = {}
+  for (let off = 0; ; off += 1000) {
+    const { data, error } = await sb.from('api_organic_daily').select('object_id,metric,value').eq('platform', platform).in('metric', metrics)
+      .gte('date', from).lte('date', to).order('object_id').order('metric').order('date').range(off, off + 999)
+    if (error) return null
+    for (const x of data ?? []) { const o = (byObject[x.object_id] ??= {}); o[x.metric] = (o[x.metric] ?? 0) + Number(x.value) }
+    if (!data || data.length < 1000) break
+  }
+  const posts: Record<string, number> = {}
+  for (let off = 0; ; off += 1000) {
+    const { data, error } = await sb.from('api_organic_posts').select('object_id').eq('platform', platform).order('post_id').range(off, off + 999)
+    if (error) break
+    for (const x of data ?? []) posts[x.object_id] = (posts[x.object_id] ?? 0) + 1
+    if (!data || data.length < 1000) break
+  }
+  return { metrics, byObject, posts }
+}
+// Test site: every ad account the API sync knows plus every portal client, without totals (the dashboards hold the numbers).
+export interface ApiAcct { id: string; name: string; bm_status: number | null; choice: SyncChoice | null; currency: string | null; client_id: string | null; portal: boolean }
+export async function listApiAccounts(): Promise<{ accounts: ApiAcct[]; organic: OrganicAccount[] | null } | null> {
+  if (isDemo()) return null
+  const sb = db()
+  const [a, c, o] = await Promise.all([
+    sb.from('api_ad_accounts').select('meta_ad_account_id,name,account_status,sync_choice,currency').limit(2000),
+    sb.from('clients').select('id,name,meta_ad_account_id,portal_enabled').limit(2000),
+    sb.from('api_organic_accounts').select('platform,object_id,name,followers,sync_choice,last_error,synced_at').order('name').limit(2000),
+  ])
+  if (a.error || c.error) return null
+  const bare = (id: unknown) => String(id ?? '').replace(/^act_/, '')
+  const byId = new Map<string, ApiAcct>()
+  for (const x of (a.data ?? []) as { meta_ad_account_id: string; name: string | null; account_status: number | null; sync_choice?: SyncChoice | null; currency: string | null }[])
+    byId.set(bare(x.meta_ad_account_id), { id: bare(x.meta_ad_account_id), name: x.name || '', bm_status: x.account_status, choice: x.sync_choice ?? null, currency: x.currency, client_id: null, portal: false })
+  for (const x of (c.data ?? []) as { id: string; name: string | null; meta_ad_account_id: string | null; portal_enabled: boolean }[]) {
+    const id = bare(x.meta_ad_account_id)
+    if (!id) continue
+    const r = byId.get(id) ?? { id, name: '', bm_status: null, choice: null, currency: null, client_id: null, portal: false }
+    r.client_id = x.id; r.portal = !!x.portal_enabled; if (x.name) r.name = x.name
+    byId.set(id, r)
+  }
+  const accounts = [...byId.values()].map((r) => ({ ...r, name: r.name || 'Unnamed account' })).sort((x, y) => x.name.localeCompare(y.name))
+  return { accounts, organic: o.error ? null : ((o.data ?? []) as OrganicAccount[]) }
+}
+// Test site: which client owns a Page / Instagram account (organic_links) and which ones are marked lost (organic_status).
+export async function listOrganicLinks(): Promise<Map<string, string>> {
+  if (isDemo()) return new Map()
+  const { data, error } = await db().from('organic_links').select('platform,object_id,client_id').limit(5000)
+  if (error) fail('Could not load the Page links', error)
+  return new Map(((data ?? []) as { platform: string; object_id: string; client_id: string }[]).map((r) => [`${r.platform}:${r.object_id}`, r.client_id]))
+}
+export async function listOrganicLost(): Promise<Set<string>> {
+  if (isDemo()) return new Set()
+  const { data, error } = await db().from('organic_status').select('platform,object_id').limit(5000)
+  if (error) fail('Could not load lost accounts', error)
+  return new Set(((data ?? []) as { platform: string; object_id: string }[]).map((r) => `${r.platform}:${r.object_id}`))
+}
+export async function setOrganicLinks(items: { platform: string; object_id: string; client_id: string | null }[]): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Linking an account')
+  const sb = db()
+  const set = items.filter((i) => i.client_id).map((i) => ({ platform: i.platform, object_id: i.object_id, client_id: i.client_id }))
+  if (set.length) { const { error } = await sb.from('organic_links').upsert(set, { onConflict: 'platform,object_id' }); if (error) fail('Could not save the link', error) }
+  for (const i of items.filter((x) => !x.client_id)) {
+    const { error } = await sb.from('organic_links').delete().eq('platform', i.platform).eq('object_id', i.object_id)
+    if (error) fail('Could not remove the link', error)
+  }
+}
+export async function setOrganicLost(items: { platform: string; object_id: string }[], lost: boolean): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Marking an account lost')
+  const sb = db()
+  if (lost) {
+    const { error } = await sb.from('organic_status').upsert(items.map((i) => ({ ...i, status: 'lost' })), { onConflict: 'platform,object_id' })
+    if (error) fail('Could not mark lost', error)
+  } else for (const i of items) {
+    const { error } = await sb.from('organic_status').delete().eq('platform', i.platform).eq('object_id', i.object_id)
+    if (error) fail('Could not mark active', error)
+  }
+}
 export type SyncChoice = 'fetch' | 'skip' | 'pending'
 export interface OrganicAccount { platform: 'facebook' | 'instagram'; object_id: string; name: string | null; followers: number | null; sync_choice: SyncChoice; last_error: string | null; synced_at: string }
 // Admin only. Returns null when migration 0017 is not applied or not readable.
@@ -1449,8 +1562,8 @@ export async function setSyncChoice(kind: 'ad_account' | 'organic', id: string, 
   return { ok: true, message: choice === 'fetch' ? 'Will be fetched from the next sync.' : 'Will be skipped from the next sync.' }
 }
 // Admin: ask GitHub Actions to run the API sync now (the force fetch). Separate from the live Refresh button.
-export async function triggerApiSync(mode: 'manual' | 'backfill'): Promise<{ ok: boolean; message: string }> {
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string }>('trigger-api-sync', { body: { mode } })
+export async function triggerApiSync(mode: 'manual' | 'backfill', range?: string): Promise<{ ok: boolean; message: string }> {
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string }>('trigger-api-sync', { body: { mode, range } })
   if (error) return { ok: false, message: await functionErrorMessage(error) }
   return { ok: data?.ok ?? true, message: data?.message ?? 'API sync requested.' }
 }

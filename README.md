@@ -22,6 +22,9 @@ Other documents: `WHITEBOARD.md` (one-page picture of the whole system), `CLAUDE
 - **Auto sync box** (sidebar): reads the API sync runs and counts accounts set to Fetch. On the test site first (`dev`).
 - **Test site only (`dev`, not on live yet)**: every number comes from the API sync, none from the MCP agent. Meta Ads lists every API account (Fetch/Skip, Fetch now with a date range, Add to portal) and each account's dashboard reads API data. One FB / IG project (Facebook | Instagram) with an account page: followers, views, engagement, posts, access.
 - **Campaign breakdown**: the Objective column is removed (live and test).
+- **Date range per page**: choosing a range on one client no longer changes Home or other clients.
+- **Groups**: super admins and admins can add, edit and delete groups.
+- **API compare tab**: removed from the live site (the API sync's data is shown on the test site).
 - **Workflow form**: only mode, scope, range and dry run. Fetch/Skip toggle stays on one line.
 - **Branches**: only `main` (live) and `dev` (test site). New work goes to `dev`, then to `main` when released.
 

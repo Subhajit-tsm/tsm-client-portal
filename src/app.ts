@@ -4,7 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
-  apiCompareEnabled, listApiCompare, triggerApiSync, setSyncChoice,
+  apiCompareEnabled, apiOnly, listOrganicTotals, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -78,6 +78,10 @@ const LOW_FUNDS_DAYS = 5;
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const i3d = (k: string, s = 28, alt = '') => (I3D[k] ? `<img class="i3d" src="${I3D[k]}" width="${s}" height="${s}" alt="${alt}" loading="lazy" decoding="async">` : '');
 const ph = (n: string, cls = '') => `<i class="ph ph-${n} ${cls}" aria-hidden="true"></i>`;
+// Facebook and Instagram logos side by side (sidebar entry of the test site).
+// Red dot with a number, like a chat app: accounts the sync found that are waiting for a Fetch or Skip choice.
+const newBadge = (n?: number) => (n ? `<span class="new-badge" title="${n} new ${n === 1 ? 'account' : 'accounts'} waiting for your choice" aria-label="${n} new ${n === 1 ? 'account' : 'accounts'} waiting for your choice">${n}</span>` : '');
+const FBIG_ICON = '<span class="brand-ic"><svg width="26" height="24" viewBox="0 0 26 24" aria-hidden="true"><circle cx="8" cy="12" r="7.5" fill="#1877F2"/><path fill="#fff" d="M9.1 19.5v-6.2h2.1l.3-2.4H9.1V9.4c0-.7.2-1.2 1.2-1.2h1.3V6.1c-.2 0-1-.1-1.9-.1-1.9 0-3.1 1.100-3.1 3.200v1.700H4.600v2.400h2v6.200z"/><defs><linearGradient id="ig" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#FEDA75"/><stop offset=".35" stop-color="#FA7E1E"/><stop offset=".6" stop-color="#D62976"/><stop offset="1" stop-color="#4F5BD5"/></linearGradient></defs><rect x="14" y="8" width="11" height="11" rx="3.200" fill="url(#ig)"/><circle cx="19.500" cy="13.500" r="2.500" fill="none" stroke="#fff" stroke-width="1.100"/><circle cx="22.200" cy="10.700" r=".7" fill="#fff"/></svg></span>';
 const brand = (k: keyof typeof ASSET, crop?: boolean) => `<span class="brand-ic ${crop ? 'crop' : ''}"><img src="${ASSET[k]}" alt="" height="24"></span>`;
 const errMsg = (e: unknown) => (e && (e as Error).message) || String(e) || 'Something went wrong.';
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -119,7 +123,7 @@ const greeting = () => { const h = istHour(new Date()); return h < 12 ? 'Good mo
 const dlt = (a: number | null, b: number | null) => (a != null && b != null && b !== 0 ? (a - b) / b : null);
 const isAdmin = () => state.role === 'admin'; // staff: super admin or admin
 const isSuper = () => state.me?.role === 'super_admin';
-const canGroups = () => isSuper() || state.canGroups;
+const canGroups = () => isAdmin(); // super admins and admins can add, edit and delete groups
 const ROLE_LABEL: Record<Role, string> = { super_admin: 'Super admin', admin: 'Admin', client: 'Client' };
 
 /* ---------- state ---------- */
@@ -132,6 +136,7 @@ const state: any = {
   clients: [] as Client[],
   people: null as Person[] | null,
   syncRuns: [] as SyncRun[],
+  apiSync: null as Awaited<ReturnType<typeof listApiSyncToday>>,
   view: 'home',
   clientId: null as string | null,
   accountId: null as string | null,
@@ -162,8 +167,12 @@ const state: any = {
   metaAccess: undefined as MetaAccessRow[] | null | undefined, // undefined = not loaded, null = table missing
   maFilter: 'all',
   maQ: '',
+  orgTotals: {} as Record<string, any>,
+  cliKind: 'meta' as 'meta' | 'facebook' | 'instagram', orgLinks: undefined as Map<string, string> | undefined | null, orgLost: undefined as Set<string> | undefined | null,
+  apiAccts: undefined as any, // test site: undefined = loading, null = unavailable
+  socMode: 'facebook' as 'facebook' | 'instagram', socSel: null as string | null,
   apiCmp: undefined as any, // undefined = not loaded, null = migration 0017 not applied
-  apiFilter: 'db', apiFrom: '', apiTo: '', // API compare date range (IST). Empty = last 30 days ending yesterday.
+  apiFilter: apiOnly ? 'all' : 'db', apiFrom: '', apiTo: '', // API compare date range (IST). Empty = last 30 days ending yesterday.
   apiBusy: false,
   actions: undefined as any, // undefined = not loaded, null = log table missing, array = rows
   modal: null as { kind: string; arg?: string } | null,
@@ -556,7 +565,15 @@ function slotState(s: any) {
 function todaySlots() {
   if (isAdmin()) {
     const now = new Date();
-    const todays = state.syncRuns.filter((r: SyncRun) => r.trigger === 'scheduled' && r.started_at && sameISTDay(new Date(r.started_at), now));
+    // API sync rows are one per account: fold each scheduled run (same hour, same half of the day) into one entry.
+    const slotKey = (t: string) => t.slice(0, 13) + (istHour(new Date(t)) < 12 ? 'am' : 'pm');
+    const api = (state.apiSync?.runs ?? []).filter((r) => r.trigger === 'schedule' && sameISTDay(new Date(r.started_at), now));
+    const apiRuns: SyncRun[] = [...new Set(api.map((r) => slotKey(r.started_at)))].map((k) => {
+      const rows = api.filter((r) => slotKey(r.started_at) === k);
+      const status = rows.some((r) => r.status === 'running') ? 'running' : rows.some((r) => r.status === 'success') ? 'ok' : 'failed';
+      return { id: k, trigger: 'scheduled', requested_by_email: null, started_at: rows[rows.length - 1].started_at, finished_at: null, status, note: null } as SyncRun;
+    });
+    const todays = [...state.syncRuns, ...apiRuns].filter((r: SyncRun) => r.trigger === 'scheduled' && r.started_at && sameISTDay(new Date(r.started_at), now));
     const pick = (lo: number, hi: number) => todays
       .filter((r: SyncRun) => { const h = istHour(new Date(r.started_at)); return h >= lo && h < hi; })
       .sort((a: SyncRun, b: SyncRun) => (a.started_at < b.started_at ? 1 : -1))[0];
@@ -601,6 +618,21 @@ function snapshotNote() {
   if (!s || !s.date_start || !s.date_stop) return '';
   return `<p class="note" style="margin:12px 0 0">Data period: ${esc(fmtRange(parseISO(s.date_start), parseISO(s.date_stop)))} · synced ${fmtDT(s.synced_at)}</p>`;
 }
+// Test site: the sync log lists the API runs (one line per run, all accounts of that run folded together).
+function apiLogRows(): string {
+  const groups = new Map<string, { at: string; trigger: string; ok: number; bad: number; running: number }>();
+  for (const r of state.apiSync.runs as { trigger: string; started_at: string; status: string }[]) {
+    const k = `${r.trigger}|${r.started_at.slice(0, 15)}`; // 10-minute bucket
+    const g = groups.get(k) ?? { at: r.started_at, trigger: r.trigger, ok: 0, bad: 0, running: 0 };
+    if (r.started_at < g.at) g.at = r.started_at;
+    if (r.status === 'failed') g.bad++; else if (r.status === 'running') g.running++; else g.ok++;
+    groups.set(k, g);
+  }
+  const rows = [...groups.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 6);
+  if (!rows.length) return '<p class="muted">No API runs in the last 36 hours.</p>';
+  const nm: Record<string, string> = { schedule: 'Scheduled', manual: 'Manual', backfill: 'Backfill' };
+  return rows.map((g) => `<div class="r"><div class="t"><b>${fmtDT(g.at)} · ${nm[g.trigger] || g.trigger}</b><span>${g.ok + g.bad + g.running} accounts · ${g.ok} updated${g.bad ? ` · ${g.bad} failed` : ''}</span></div><span class="badge ${g.bad ? 'care' : g.running ? 'n' : 'good'}">${g.bad ? 'Partly failed' : g.running ? 'Running' : 'Done'}</span></div>`).join('');
+}
 function datePop(where: string) {
   const open = state.dateOpen === where;
   const R = rangeInfo();
@@ -624,8 +656,10 @@ function syncCard() {
   const slots = todaySlots();
   let summary = '';
   if (isAdmin()) {
-    const ok = state.accounts.filter(syncedToday).length;
-    summary = `<p>${ok} of ${state.accounts.length} ${pl(state.accounts.length, 'account', 'accounts')} updated today</p>`;
+    const a = state.apiSync;
+    const ok = a ? new Set(a.runs.filter((r) => r.status === 'success' && r.meta_ad_account_id && sameISTDay(new Date(r.started_at), new Date())).map((r) => r.meta_ad_account_id)).size : state.accounts.filter(syncedToday).length;
+    const total = a ? a.fetchTotal : state.accounts.length;
+    summary = `<p>${ok} of ${total} ${pl(total, 'account', 'accounts')} updated today</p>`;
   }
   const label = slots.map((s) => `${s.label} ${s.txt}`).join(', ');
   return `<div class="sync-card" role="group" aria-label="Auto sync today: ${esc(label)}" title="Auto sync today">
@@ -647,7 +681,8 @@ function sidebar() {
       <button class="nav-item press ${state.view === 'home' ? 'active' : ''}" data-go="home" title="Home">${i3d('house', 24)}<span class="lbl">Home</span></button>
       <button class="nav-item press" data-toggle="proj" aria-expanded="${projOpen}" aria-controls="subnav-proj" title="Projects">${i3d('folder', 24)}<span class="lbl">Projects</span>${ph('caret-down', 'caret')}</button>
       <div class="subnav" id="subnav-proj" ${projOpen ? '' : 'hidden'}>
-        <button class="nav-item press ${['meta', 'client'].includes(state.view) ? 'active' : ''}" data-go="meta" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${clientList().length}</span></button>
+        <button class="nav-item press ${(apiOnly ? ['apimeta', 'client'] : ['meta', 'client']).includes(state.view) ? 'active' : ''}" data-go="${apiOnly ? 'apimeta' : 'meta'}" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${apiOnly ? (state.apiAccts?.accounts.length ?? '') : clientList().length}</span>${apiOnly ? newBadge(state.apiAccts?.accounts.filter((m: ApiAcct) => m.choice === 'pending').length) : ''}</button>
+        ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${FBIG_ICON}<span class="lbl">FB / IG</span><span class="count">${state.apiAccts?.organic?.length ?? ''}</span>${newBadge(state.apiAccts?.organic?.filter((o: any) => o.sync_choice === 'pending').length)}</button>` : ''}
         <span class="nav-item is-soon" title="Google Ads, coming soon">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
         <span class="nav-item is-soon" title="SEO, coming soon">${brand('seo', true)}<span class="lbl">SEO</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
       </div>
@@ -678,7 +713,7 @@ function sidebar() {
     </nav>${syncCard()}</aside>`;
 }
 function topbar() {
-  const showDate = ['home', 'meta', 'client'].includes(state.view);
+  const showDate = ['home', 'meta', 'client', 'social'].includes(state.view);
   const R = rangeInfo();
   const me = state.me || { full_name: '', email: '' };
   const who = isAdmin() ? (me.full_name || 'Admin') : (me.full_name || me.email);
@@ -811,11 +846,11 @@ function viewHome() {
         <li>Items clear on their own once the next sync succeeds or funds are topped up.</li></ul></details>
     </div>
       <div class="card sync-log"><div class="card-h"><div class="ttl">${i3d('sync', 32)}<div><h2>Sync log</h2><p>Latest runs, newest first</p></div></div></div>
-        <div class="rows">${state.syncRuns.slice(0, 5).map((r: SyncRun) => `<div class="r"><div class="t"><b>${fmtDT(r.started_at)} · ${r.trigger === 'manual' ? 'Manual' : 'Scheduled'}</b><span>${esc(r.requested_by_email || 'Scheduled run')}${r.note ? ' · ' + esc(r.note) : ''}</span></div><span class="badge ${r.status === 'ok' ? 'good' : r.status === 'failed' ? 'care' : 'n'}">${r.status === 'ok' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</span></div>`).join('') || '<p class="muted">No runs recorded yet.</p>'}</div>
-        ${state.syncRuns.length > 5 ? `<details class="how"><summary class="press">Show ${state.syncRuns.length - 5} older ${pl(state.syncRuns.length - 5, 'run', 'runs')}</summary><div class="rows">${state.syncRuns.slice(5).map((r: SyncRun) => `<div class="r"><div class="t"><b>${fmtDT(r.started_at)} · ${r.trigger === 'manual' ? 'Manual' : 'Scheduled'}</b><span>${esc(r.requested_by_email || 'Scheduled run')}${r.note ? ' · ' + esc(r.note) : ''}</span></div><span class="badge ${r.status === 'ok' ? 'good' : r.status === 'failed' ? 'care' : 'n'}">${r.status === 'ok' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</span></div>`).join('')}</div></details>` : ''}</div>
+        <div class="rows">${apiOnly && state.apiSync ? apiLogRows() : state.syncRuns.slice(0, 5).map((r: SyncRun) => `<div class="r"><div class="t"><b>${fmtDT(r.started_at)} · ${r.trigger === 'manual' ? 'Manual' : 'Scheduled'}</b><span>${esc(r.requested_by_email || 'Scheduled run')}${r.note ? ' · ' + esc(r.note) : ''}</span></div><span class="badge ${r.status === 'ok' ? 'good' : r.status === 'failed' ? 'care' : 'n'}">${r.status === 'ok' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</span></div>`).join('') || '<p class="muted">No runs recorded yet.</p>'}</div>
+        ${!(apiOnly && state.apiSync) && state.syncRuns.length > 5 ? `<details class="how"><summary class="press">Show ${state.syncRuns.length - 5} older ${pl(state.syncRuns.length - 5, 'run', 'runs')}</summary><div class="rows">${state.syncRuns.slice(5).map((r: SyncRun) => `<div class="r"><div class="t"><b>${fmtDT(r.started_at)} · ${r.trigger === 'manual' ? 'Manual' : 'Scheduled'}</b><span>${esc(r.requested_by_email || 'Scheduled run')}${r.note ? ' · ' + esc(r.note) : ''}</span></div><span class="badge ${r.status === 'ok' ? 'good' : r.status === 'failed' ? 'care' : 'n'}">${r.status === 'ok' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</span></div>`).join('')}</div></details>` : ''}</div>
     </div>
     <div class="stack">
-      <div class="card"><div class="card-h"><div class="ttl">${i3d('calendar', 32)}<div><h2>Today's syncs</h2><p>Scheduled agent runs, IST</p></div></div></div>
+      <div class="card"><div class="card-h"><div class="ttl">${i3d('calendar', 32)}<div><h2>Today's syncs</h2><p>${apiOnly ? 'Scheduled runs, IST' : 'Scheduled agent runs, IST'}</p></div></div></div>
         <div class="sync-today">
           ${slots.map((s) => `<div class="st-row">${i3d(s.ic === 'done' ? 'done' : s.ic === 'sync' ? 'sync' : 'pending', 28)}<div class="t"><b>${s.label}</b><span>${s.label === '12:00 AM' ? amLine : pmLine}</span></div><span class="badge ${s.badge}">${s.txt}</span></div>`).join('')}
         </div></div>
@@ -1166,7 +1201,7 @@ function viewAccess() {
       <div class="access-chips" style="justify-content:flex-start">${accChips(p)}</div><div class="mrow">${actions(p)}</div></div>`).join('')}</div></section>`;
   const groupsHtml = `<section class="card" style="margin-bottom:12px"><div class="card-h"><div class="ttl"><div><h2>Groups</h2><p>Ad accounts that belong to one client company</p></div></div><button class="btn btn-ghost btn-sm press" data-modal="group">${ph('plus')} New group</button></div>
     <div class="rows">${listKnownGroups().map((g) => { const m = state.accounts.filter((a: AdAccount) => a.group_id === g.id); return `<div class="r" style="flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>${esc(g.name)}</b><span class="sub" style="display:block">${m.length ? m.map((a: AdAccount) => esc(a.client_name)).join(', ') : 'No accounts yet'}</span></div><span class="badge n">${m.length} ${m.length === 1 ? 'account' : 'accounts'}</span><button class="btn btn-ghost btn-sm press" data-modal="group:${esc(g.id)}">Edit</button></div>`; }).join('') || '<p class="empty-note">No groups yet.</p>'}</div></section>`;
-  const clientsTab = (canGroups() ? groupsHtml : '') + `<section class="card"><div class="rows">${clients.map((c) => {
+  const clientsTab = apiOnly && state.cliKind !== 'meta' ? orgAdminTab(clients) : (apiOnly ? cliKindSeg() : '') + (canGroups() ? groupsHtml : '') + `<section class="card"><div class="rows">${clients.map((c) => {
     const accs = clientAccounts(c.id);
     const ppl = (people || []).filter((p) => p.client_id === c.id);
     return `<div class="r" style="flex-wrap:wrap">
@@ -1181,8 +1216,59 @@ function viewAccess() {
   <div class="head"><div><h1>Clients &amp; access</h1><p class="sub">Who can sign in, and which ad accounts each person can see. Clients only ever see the accounts you tick for them.</p></div>
     <div class="head-actions"><button class="btn btn-dark press" data-modal="invite">${ph('user-plus')} Invite person</button></div></div>
   ${state.dataError ? notice(state.dataError) : ''}
-  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `<button class="press" data-tab="meta" aria-pressed="${state.accessTab === 'meta'}">Meta access</button>${apiCompareEnabled ? `<button class="press" data-tab="apicmp" aria-pressed="${state.accessTab === 'apicmp'}">API compare</button>` : ''}<button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
-  ${state.accessTab === 'apicmp' && sup && apiCompareEnabled ? apiCompareTab() : state.accessTab === 'meta' && sup ? metaAccessTab() : state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
+  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `${apiOnly ? '' : `<button class="press" data-tab="meta" aria-pressed="${state.accessTab === 'meta'}">Meta access</button>`}${apiCompareEnabled && !apiOnly ? `<button class="press" data-tab="apicmp" aria-pressed="${state.accessTab === 'apicmp'}">API compare</button>` : ''}<button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
+  ${state.accessTab === 'apicmp' && sup && apiCompareEnabled && !apiOnly ? apiCompareTab() : state.accessTab === 'meta' && sup && !apiOnly ? metaAccessTab() : state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
+}
+
+// Test site: Clients tab sub-views. Meta Ads = the clients list; Facebook / Instagram = Pages linked to clients.
+function cliKindSeg() {
+  loadOrgAdmin();
+  const n = (p: string) => state.apiAccts?.organic?.filter((o: any) => o.platform === p).length;
+  const b = (k: string, label: string, c?: number) => `<button class="press" data-clikind="${k}" aria-pressed="${state.cliKind === k}">${label}${c != null ? ` (${c})` : ''}</button>`;
+  return `<div class="seg" role="group" aria-label="Account type" style="margin-bottom:12px">${b('meta', 'Meta Ads')}${b('facebook', 'Facebook', n('facebook'))}${b('instagram', 'Instagram', n('instagram'))}</div>`;
+}
+const normName = (s: string) => String(s || '').toLowerCase().replace(/^@/, '').replace(/\b(ads?|ad account|account|pvt|ltd|llp|private|limited)\b/g, '').replace(/[^a-z0-9]/g, '');
+// Best guess for which client owns a Page: the client whose name equals or sits inside the Page name (or the other way round).
+function suggestClient(orgName: string, clients: { id: string; name: string }[]): string | null {
+  const o = normName(orgName);
+  if (o.length < 4) return null;
+  let best: { id: string; len: number } | null = null;
+  for (const c of clients) {
+    const n = normName(c.name);
+    if (n.length < 4) continue;
+    if (o === n || o.includes(n) || n.includes(o)) { const len = Math.min(n.length, o.length) + (o === n ? 100 : 0); if (!best || len > best.len) best = { id: c.id, len }; }
+  }
+  return best ? best.id : null;
+}
+function loadOrgAdmin() {
+  if (state.apiAccts === undefined) listApiAccounts().then((r) => { state.apiAccts = r; render(); }).catch(() => { state.apiAccts = null; render(); });
+  if (state.orgLinks === undefined) { state.orgLinks = null; listOrganicLinks().then((r) => { state.orgLinks = r; render(); }).catch(() => { state.orgLinks = new Map(); render(); }); }
+  if (state.orgLost === undefined) { state.orgLost = null; listOrganicLost().then((r) => { state.orgLost = r; render(); }).catch(() => { state.orgLost = new Set(); render(); }); }
+}
+function orgAdminTab(clients: { id: string; name: string }[]) {
+  const kind = state.cliKind as 'facebook' | 'instagram';
+  const label = kind === 'facebook' ? 'Facebook Pages' : 'Instagram accounts';
+  loadOrgAdmin();
+  const d = state.apiAccts, links = state.orgLinks, lost = state.orgLost;
+  if (!d?.organic || !links || !lost) return cliKindSeg() + loadingCard('Loading…');
+  const rows = d.organic.filter((o: any) => o.platform === kind).sort((a: any, b: any) => String(a.name || '').localeCompare(String(b.name || '')));
+  const key = (o: any) => `${kind}:${o.object_id}`;
+  const sugg = new Map<string, string>();
+  for (const o of rows) if (!links.has(key(o))) { const c = suggestClient(o.name, clients); if (c) sugg.set(o.object_id, c); }
+  const nameOf = (id: string) => clients.find((c) => c.id === id)?.name || '';
+  const unlinked = rows.filter((o: any) => !links.has(key(o))).length;
+  const sup = isSuper();
+  return `${cliKindSeg()}<section class="card">
+  <p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> ${label} · <b>${rows.length - unlinked}</b> linked to a client · <b>${unlinked}</b> not linked. A client sees only the accounts linked to them.</p>
+  ${sugg.size ? `<button class="btn btn-ghost btn-sm press" data-orgapply="${kind}" style="margin-bottom:12px">Link ${sugg.size} suggested ${sugg.size === 1 ? 'match' : 'matches'} by name</button>` : ''}
+  <div class="rows">${rows.map((o: any) => {
+    const cur = links.get(key(o)) || '';
+    const isL = lost.has(key(o));
+    const sg = !cur ? sugg.get(o.object_id) : '';
+    return `<div class="r" style="flex-wrap:wrap"><div class="client-cell" style="flex:1;min-width:220px"><span class="mono-av" aria-hidden="true">${esc(initials(o.name || '?'))}</span><div><b>${esc(o.name || 'Unnamed')}</b><span>${o.followers != null ? o.followers.toLocaleString('en-IN') + ' followers' : ''}${sg ? ` · suggested: ${esc(nameOf(sg))}` : ''}</span></div></div>
+    ${isL ? '<span class="badge bad">Lost</span>' : ''}${sup ? `<button class="btn btn-ghost btn-sm press" data-orglost="${kind}|${esc(o.object_id)}|${isL ? '0' : '1'}">${isL ? 'Mark active' : 'Mark lost'}</button>` : ''}
+    <label class="acct-select"><span class="sr">Client for ${esc(o.name || '')}</span><select data-orglink="${kind}|${esc(o.object_id)}"><option value="">Not linked</option>${clients.map((c) => `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></div>`;
+  }).join('') || '<p class="empty-note">No accounts yet.</p>'}</div></section>`;
 }
 
 function adminsTab() {
@@ -1291,6 +1377,79 @@ function apiCompareTab() {
     <h3 style="margin:20px 0 8px">Recent API runs</h3>
     ${c.runs.length ? `<ul class="split-list">${c.runs.map((r: any) => `<li><span class="nm">${esc(r.meta_ad_account_id ? nm.get(r.meta_ad_account_id) : 'All accounts')} ·${esc(r.trigger)} · ${esc(r.status)}${r.flags?.length ? ' · ' + esc(r.flags.join(', ')) : ''}</span><span class="vl">${esc(ago(r.started_at))}</span></li>`).join('')}</ul>` : '<p class="sub">No runs yet.</p>'}
   </section>`;
+}
+// Test site only. Date range control, placed at the right of a page header.
+function rangeBox(attr: string) {
+  loadRangeDefaults();
+  return `<div class="range-box" style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="sub">From <input type="date" ${attr}="from" value="${esc(state.apiFrom)}" max="${esc(state.apiTo)}"></label><label class="sub">To <input type="date" ${attr}="to" value="${esc(state.apiTo)}" min="${esc(state.apiFrom)}"></label></div>`;
+}
+function loadRangeDefaults() {
+  const ist = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  if (!state.apiTo) state.apiTo = ist(Date.now() - 864e5);
+  if (!state.apiFrom) state.apiFrom = ist(Date.now() - 7 * 864e5);
+}
+const BM_STATUS: Record<number, string> = { 1: 'Active', 2: 'Disabled', 3: 'Unsettled', 7: 'Risk review', 9: 'Grace period', 100: 'Pending closure', 101: 'Closed', 201: 'Active', 202: 'Closed' };
+const choiceSeg = (kind: string, id: string, ch: string | null, platform = '') =>
+  `<div class="seg" role="group" aria-label="Fetch data">${ch === 'pending' ? '<span class="badge care">New</span> ' : ''}${['fetch', 'skip'].map((v) => `<button class="press" data-syncchoice="${v}" data-kind="${kind}" data-id="${esc(id)}" data-platform="${esc(platform)}" aria-pressed="${ch === v}" ${state.apiBusy ? 'disabled' : ''}>${v === 'fetch' ? 'Fetch' : 'Skip'}</button>`).join('')}</div>`;
+
+// Test site only: Meta Ads = every account the API sync knows. Spend, results and campaigns are on each account's dashboard.
+function viewApiMeta() {
+  const d = state.apiAccts;
+  if (d === undefined) return '<h1 class="h1">Meta Ads</h1><p class="sub" role="status">Loading…</p>';
+  if (d === null) return '<h1 class="h1">Meta Ads</h1><p class="sub">Account list not available.</p>';
+  const FILTERS: [string, string, (m: ApiAcct) => boolean][] = [
+    ['all', 'All accounts', () => true],
+    ['fetch', 'Fetching', (m) => m.choice === 'fetch'],
+    ['skip', 'Skipped', (m) => m.choice === 'skip'],
+    ['pending', 'Waiting for your choice', (m) => m.choice === 'pending'],
+  ];
+  const fl = FILTERS.find((f) => f[0] === state.apiFilter) || FILTERS[0];
+  const q = String(state.q || '').trim().toLowerCase();
+  const shown = d.accounts.filter(fl[2]).filter((m: ApiAcct) => !q || `${m.name} ${m.id}`.toLowerCase().includes(q));
+  const bm = (m: ApiAcct) => (m.bm_status !== null ? `<span class="badge ${m.bm_status === 1 || m.bm_status === 201 ? 'good' : 'care'}">${esc(BM_STATUS[m.bm_status] || 'Status ' + m.bm_status)}</span>` : '<span class="badge n">Not in Business Manager</span>');
+  const range = [['last_7', 'Last 7 days'], ['last_14', 'Last 14 days'], ['last_28', 'Last 28 days'], ['last_30', 'Last 30 days'], ['this_month', 'This month'], ['last_month', 'Last month'], ['last_90', 'Last 90 days'], ['last_180', 'Last 6 months'], ['last_365', 'Last 1 year'], ['lifetime', 'Lifetime']];
+  return `<div class="view"><div class="head" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div><h1 class="h1">Meta Ads</h1><p class="sub">${d.accounts.length} accounts from the API sync</p></div></div>
+  <section class="card">
+    <div class="chips" role="group" aria-label="Which accounts">${FILTERS.map((f) => `<button class="press" data-apifilter="${f[0]}" aria-pressed="${f[0] === fl[0]}">${f[1]} (${d.accounts.filter(f[2]).length})</button>`).join('')}</div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0"><label class="sub">Fetch dates <select data-fetchrange>${range.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now</button></div>
+    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th><th>Fetch data</th></tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr class="row-link" data-openapi="${esc(m.id)}"><td>${esc(m.name)}</td><td>${bm(m)}</td><td>${m.choice ? choiceSeg('ad_account', m.id, m.choice) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
+  </section></div>`;
+}
+
+// Test site only: one Projects entry for Facebook and Instagram (organic data from the API sync).
+const ORG_NICE: Record<string, string> = { page_media_view: 'Views', page_post_engagements: 'Engagements', page_video_views: 'Video views', reach: 'Reach', views: 'Views', total_interactions: 'Interactions' };
+function viewSocial() {
+  const mode = state.socMode;
+  const label = mode === 'facebook' ? 'Facebook' : 'Instagram';
+  const d = state.apiAccts;
+  const R = rangeInfo();
+  const t = state.orgTotals[`${mode}|${R.fromS}|${R.toS}`];
+  const toggle = `<div class="seg" role="group" aria-label="Platform"><button class="press" data-socmode="facebook" aria-pressed="${mode === 'facebook'}">Facebook${d?.organic ? ` (${d.organic.filter((o: any) => o.platform === 'facebook').length})` : ''}</button><button class="press" data-socmode="instagram" aria-pressed="${mode === 'instagram'}">Instagram${d?.organic ? ` (${d.organic.filter((o: any) => o.platform === 'instagram').length})` : ''}</button></div>`;
+  const head = (title: string, back = '') => `<div class="head" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div>${back}<h1 class="h1">${title}</h1></div>${toggle}</div>`;
+  if (d === undefined || t === undefined) return `<div class="view">${head(label)}<p class="sub" role="status">Loading…</p></div>`;
+  if (d === null || d.organic === null || t === null) return `<div class="view">${head(label)}<p class="sub">Organic data is not available yet.</p></div>`;
+  const rows = d.organic.filter((o: any) => o.platform === mode).sort((a: any, b: any) => String(a.name || '').localeCompare(String(b.name || '')));
+  const n = (v: number | undefined | null) => (v == null ? '—' : v.toLocaleString('en-IN'));
+  const access = (o: any) => (o.last_error ? `<span class="badge care" title="${esc(o.last_error)}">No access</span>` : '<span class="badge good">OK</span>');
+  const sel = state.socSel ? rows.find((o: any) => o.object_id === state.socSel) : null;
+  if (sel) {
+    const stat = (l: string, v: string) => `<article class="kpi"><div class="kpi-top"><div class="kpi-label"><span>${l}</span></div></div><div class="kpi-val">${v}</div></article>`;
+    return `<div class="view">${head(esc(sel.name || 'Unnamed'), `<button class="link press" data-socback>← ${label} accounts</button>`)}
+    <section class="kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px">
+      ${stat('Followers', n(sel.followers))}${t.metrics.map((m: string) => stat(ORG_NICE[m] || m, n(t.byObject[sel.object_id]?.[m]))).join('')}${stat('Posts', n(t.posts[sel.object_id] ?? 0))}${stat('Access', access(sel))}
+    </section>
+    <section class="card"><p class="sub" style="margin:0 0 12px">Fetch data</p>${choiceSeg('organic', sel.object_id, sel.sync_choice, mode)}</section></div>`;
+  }
+  return `<div class="view">${head(label)}
+  <section class="card"><p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> accounts</p>
+  ${rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Access</th><th>Fetch data</th></tr></thead><tbody>${rows.map((o: any) => `<tr class="row-link" data-socopen="${esc(o.object_id)}"><td>${esc(o.name || 'Unnamed')}</td><td>${access(o)}</td><td>${choiceSeg('organic', o.object_id, o.sync_choice, mode)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts yet.</p>'}</section></div>`;
+}
+function loadSocial() {
+  const R = rangeInfo();
+  const pf = state.socMode;
+  const key = `${pf}|${R.fromS}|${R.toS}`;
+  if (state.apiAccts === undefined) listApiAccounts().then((r) => { state.apiAccts = r; render(); }).catch(() => { state.apiAccts = null; render(); });
+  if (state.orgTotals[key] === undefined) listOrganicTotals(pf, R.fromS, R.toS).then((r) => { state.orgTotals[key] = r; render(); }).catch(() => { state.orgTotals[key] = null; render(); });
 }
 function activityTab() {
   const a = state.actions;
@@ -1414,7 +1573,7 @@ function modalHTML() {
       <div class="field"><label for="gname">Group name</label><input id="gname" name="gname" value="${esc(g?.name || '')}" placeholder="e.g. Overbooked Academy" autocomplete="off" ${g ? 'readonly' : ''} required></div>
       <div class="checks">${clientList().map((c) => `<label class="check"><input type="checkbox" name="gc" value="${esc(c.id)}" ${members.has(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('')}</div>
       <p class="form-error" id="modalErr" role="alert"></p>
-      <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Save group</button></div>
+      <div class="modal-f">${g ? `<button type="button" class="btn btn-quiet btn-remove press" data-delgroup="${esc(g.id)}">Delete group</button>` : ''}<button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Save group</button></div>
     </form></div>`;
   }
   if (kind === 'edit') {
@@ -1522,12 +1681,28 @@ function restoreFocus(sel?: string) {
   const el = document.querySelector<HTMLElement>(sel);
   if (el) { el.focus(); const i = el as HTMLInputElement; if (i.setSelectionRange && i.value != null) i.setSelectionRange(i.value.length, i.value.length); }
 }
+// Each page keeps its own date range: picking one on a client page must not change Home or another client.
+const rangeByScope: Record<string, { preset: string; custom: { from: string; to: string } | null }> = {};
+let lastScope = '';
+function syncRangeScope(): boolean {
+  const scope = state.view === 'client' ? `c:${state.accountId}` : state.view === 'home' ? 'home' : 'other';
+  if (scope === lastScope) return false;
+  if (lastScope) rangeByScope[lastScope] = { preset: state.preset, custom: state.custom };
+  lastScope = scope;
+  const dp = store.get('tsm.defaultRange');
+  const r = rangeByScope[scope] ?? { preset: dp && PRESETS[dp] ? dp : '30d', custom: null };
+  const changed = r.preset !== state.preset || r.custom?.from !== state.custom?.from || r.custom?.to !== state.custom?.to;
+  state.preset = r.preset; state.custom = r.custom;
+  return changed;
+}
+
 function render(keepFocus?: string) {
   if (state.screen === 'boot') { root.innerHTML = splash(); return; }
   if (state.screen === 'setpw') { root.innerHTML = viewSetPw(); restoreFocus(keepFocus); return; }
   if (state.screen === 'login') { root.innerHTML = viewLogin(); bindParallax(); restoreFocus(keepFocus); return; }
   if (!isAdmin() && !['client', 'settings'].includes(state.view)) state.view = 'client';
-  const views: Record<string, () => string> = { home: viewHome, meta: viewMeta, access: viewAccess, settings: viewSettings, client: viewClient };
+  if (syncRangeScope()) queueMicrotask(() => { void ensureData(); });
+  const views: Record<string, () => string> = { apimeta: viewApiMeta, social: viewSocial, home: viewHome, meta: viewMeta, access: viewAccess, settings: viewSettings, client: viewClient };
   const v = state.bootError && state.view !== 'settings' ? bootErrorView : (views[state.view] || viewClient);
   root.innerHTML = `<div class="app ${rail() ? 'collapsed' : ''}">${sidebar()}<div class="scrim-side ${state.sideOpen ? 'open' : ''}" data-side="close"></div><div class="main">${topbar()}<main class="panel" id="panel">${v()}</main></div></div>`;
   if (state.view === 'client') bindTrend();
@@ -1620,6 +1795,7 @@ function closeDate(returnFocus = true) {
 function applyRange(where: string) {
   state.dateOpen = null;
   document.body.classList.remove('sheet-open');
+  if (state.view === 'social' && apiOnly) loadSocial();
   render();
   (document.querySelector(`[data-date="${where}"]`) as HTMLElement)?.focus();
   ensureData();
@@ -1640,7 +1816,7 @@ function emptyRangeCard(accId: string) {
 
 /* ---------- actions ---------- */
 function navigate(view: string) {
-  state.view = view;
+  state.view = apiOnly && view === 'meta' ? 'apimeta' : view;
   state.sideOpen = false;
   document.body.classList.remove('drawer-open', 'no-scroll');
   render();
@@ -1650,6 +1826,8 @@ function navigate(view: string) {
 function afterNavigate() {
   if (state.view === 'access' && isAdmin()) ensurePeople();
   if (state.view === 'settings' && isAdmin()) ensureSync();
+  if (state.view === 'apimeta' && isAdmin() && state.apiAccts === undefined) listApiAccounts().then((r) => { state.apiAccts = r; render(); }).catch(() => { state.apiAccts = null; render(); });
+  if (state.view === 'social' && isAdmin()) loadSocial();
   ensureData();
 }
 async function ensurePeople(force = false) {
@@ -1660,7 +1838,7 @@ async function ensurePeople(force = false) {
   render();
 }
 async function ensureSync() {
-  try { state.syncRuns = await listSyncRuns(50); }
+  try { state.syncRuns = await listSyncRuns(50); state.apiSync = await listApiSyncToday().catch(() => null); }
   catch (e) { state.dataError = errMsg(e); }
   render();
 }
@@ -1779,6 +1957,8 @@ async function doStartSession(me: Me) {
     state.groupAccts = listGroupAccounts(state.accounts);
     state.clients = clients || [];
     state.syncRuns = isAdmin() ? await listSyncRuns(50).catch(() => []) : [];
+    state.apiSync = isAdmin() ? await listApiSyncToday().catch(() => null) : null;
+    if (apiOnly && isAdmin()) listApiAccounts().then((r) => { state.apiAccts = r; render(); }).catch(() => {});
     state.canGroups = false;
     state.bootError = null;
   } catch (e) {
@@ -1875,7 +2055,7 @@ async function handleForgot() {
 document.addEventListener('click', (e) => {
   const target = e.target as HTMLElement;
   if (target === scrim) { closeModal(); return; }
-  const b = target.closest('button,[data-open],[data-side]') as HTMLElement | null;
+  const b = target.closest('button,[data-open],[data-openapi],[data-socopen],[data-side]') as HTMLElement | null;
   if (state.dateOpen && !target.closest('.pop-anchor .pop,[data-date]')) closeDate(false);
   if (!b) return;
   const d = b.dataset;
@@ -2096,16 +2276,59 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.apifilter) { state.apiFilter = d.apifilter; render(); return; }
+  if (d.socmode) { state.socMode = d.socmode as any; state.socSel = null; loadSocial(); render(); return; }
+  if (d.socopen) { state.socSel = d.socopen; render(); return; }
+  if (d.socback !== undefined) { state.socSel = null; render(); return; }
+  if (d.delgroup) {
+    const g = listKnownGroups().find((x) => x.id === d.delgroup);
+    if (!g || !window.confirm(`Delete the group "${g.name}"? Its accounts stay; they just leave the group.`)) return;
+    deleteGroup(g.id)
+      .then(async () => { state.accounts = await listAccounts(); state.groupAccts = listGroupAccounts(state.accounts); toast('Group deleted'); closeModal(); render(); })
+      .catch((e) => toast(errMsg(e), 'error'));
+    return;
+  }
+  if (d.clikind) { state.cliKind = d.clikind as any; render(); return; }
+  if (d.orglost) {
+    const [pf, id, flag] = d.orglost.split('|');
+    (b as HTMLButtonElement).disabled = true;
+    setOrganicLost([{ platform: pf, object_id: id }], flag === '1')
+      .then(async () => { state.orgLost = await listOrganicLost(); toast(flag === '1' ? 'Marked lost' : 'Marked active'); render(); })
+      .catch((e) => { toast(errMsg(e), 'error'); (b as HTMLButtonElement).disabled = false; });
+    return;
+  }
+  if (d.orgapply) {
+    const kind = d.orgapply;
+    const cl = clientList().map((c) => ({ id: c.id, name: c.name }));
+    const items = (state.apiAccts?.organic || []).filter((o: any) => o.platform === kind && !state.orgLinks?.has(`${kind}:${o.object_id}`))
+      .map((o: any) => ({ platform: kind, object_id: o.object_id, client_id: suggestClient(o.name, cl) })).filter((i: any) => i.client_id);
+    if (!items.length || !window.confirm(`Link ${items.length} ${kind === 'facebook' ? 'Pages' : 'Instagram accounts'} to the clients suggested by name? You can change each one afterwards.`)) return;
+    (b as HTMLButtonElement).disabled = true;
+    setOrganicLinks(items)
+      .then(async () => { state.orgLinks = await listOrganicLinks(); toast(`${items.length} linked`); render(); })
+      .catch((e) => { toast(errMsg(e), 'error'); (b as HTMLButtonElement).disabled = false; });
+    return;
+  }
+  if (d.openapi) {
+    const row = state.apiAccts?.accounts.find((r: ApiAcct) => r.id === d.openapi);
+    if (!row) return;
+    const go = (cid: string) => { state.clientId = cid; state.accountId = row.id; state.view = 'client'; render(); window.scrollTo(0, 0); afterNavigate(); };
+    if (row.client_id && row.portal) { go(row.client_id); return; }
+    // An admin opening an account that is not a portal client yet adds it first.
+    addToPortal({ meta_ad_account_id: row.id, name: row.name, currency: row.currency })
+      .then(async () => { state.apiAccts = await listApiAccounts(); await ensureData(true); const r = state.apiAccts?.accounts.find((x: ApiAcct) => x.id === row.id); if (r?.client_id) go(r.client_id); })
+      .catch((e) => toast(errMsg(e), 'error'));
+    return;
+  }
   if (d.syncchoice) {
     state.apiBusy = true; render();
     setSyncChoice(d.kind as any, d.id, d.syncchoice as any, d.platform || undefined).then((r) => toast(r.message)).catch(() => toast('Could not save the choice'))
-      .finally(() => { state.apiBusy = false; state.apiCmp = undefined; loadApiCmp(); render(); });
+      .finally(() => { state.apiBusy = false; if (apiOnly) { state.apiAccts = undefined; state.orgTotals = {}; navigate(state.view); } else { state.apiCmp = undefined; loadApiCmp(); } render(); });
     return;
   }
   if (d.apisync) {
     state.apiBusy = true; render();
-    triggerApiSync(d.apisync).then((r) => { toast(r.message); }).catch(() => toast('Could not start the API sync'))
-      .finally(() => { state.apiBusy = false; state.apiCmp = undefined; loadApiCmp(); render(); });
+    triggerApiSync(d.apisync as any, (document.querySelector('[data-fetchrange]') as HTMLSelectElement | null)?.value || undefined).then((r) => { toast(r.message); }).catch(() => toast('Could not start the API sync'))
+      .finally(() => { state.apiBusy = false; state.apiCmp = undefined; if (apiOnly) { state.apiAccts = undefined; navigate(state.view); } else loadApiCmp(); render(); });
     return;
   }
   if (d.tab) {
@@ -2153,6 +2376,21 @@ document.addEventListener('change', (e) => {
         render();
       })
       .catch((e) => { toast(errMsg(e)); render(); });
+    return;
+  }
+  if (t.matches('[data-orglink]')) {
+    const [pf, id] = (t as HTMLSelectElement).dataset.orglink!.split('|');
+    const v = (t as HTMLSelectElement).value;
+    setOrganicLinks([{ platform: pf, object_id: id, client_id: v || null }])
+      .then(async () => { state.orgLinks = await listOrganicLinks(); toast(v ? 'Linked' : 'Link removed'); render(); })
+      .catch((e) => { toast(errMsg(e), 'error'); render(); });
+    return;
+  }
+  if (t.matches('[data-socrange]')) {
+    const v = (t as HTMLInputElement).value;
+    if (!v) return;
+    if ((t as HTMLInputElement).dataset.socrange === 'from') state.apiFrom = v; else state.apiTo = v;
+    if (state.apiFrom <= state.apiTo) { state.orgTotals = {}; loadSocial(); render(); }
     return;
   }
   if (t.matches('[data-apirange]')) {
@@ -2225,7 +2463,8 @@ document.addEventListener('input', (e) => {
   }
   if (t.matches('[data-gsearch]')) {
     state.q = t.value;
-    if (state.view !== 'meta') { navigate('meta'); restoreFocus('[data-gsearch]'); }
+    if (state.view !== (apiOnly ? 'apimeta' : 'meta')) { navigate('meta'); restoreFocus('[data-gsearch]'); }
+    else if (apiOnly) { render(); restoreFocus('[data-gsearch]'); }
     else {
       refreshMetaList();
       const m = document.querySelector<HTMLInputElement>('[data-msearch]');
