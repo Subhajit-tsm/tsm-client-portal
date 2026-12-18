@@ -38,9 +38,12 @@ async function handle(req: Request): Promise<Response> {
   if (!GH_TOKEN || !GH_REPO) return json({ ok: false, message: 'GitHub secrets are not set (GITHUB_TOKEN, GITHUB_REPO)' }, 500);
 
   let mode = 'manual';
+  let range = '';
   try {
     const body = await req.json();
     if (body?.mode === 'backfill') mode = 'backfill';
+    // Same presets as the workflow form; anything else is ignored (workflow default last_7).
+    if (typeof body?.range === 'string' && /^(last_(7|14|28|30|90|180|365)|this_month|last_month|lifetime)$/.test(body.range)) range = body.range;
   } catch { /* empty body means manual */ }
 
   // Cooldown from the sync log. Table exists only after migration 0017.
@@ -56,14 +59,14 @@ async function handle(req: Request): Promise<Response> {
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': 'tsm-portal-trigger-api-sync',
     },
-    body: JSON.stringify({ ref: GH_REF, inputs: { mode, dry_run: false } }),
+    body: JSON.stringify({ ref: GH_REF, inputs: range ? { mode, range, dry_run: false } : { mode, dry_run: false } }),
   });
   if (res.status !== 204) {
     const text = (await res.text()).slice(0, 300);
     console.error('github dispatch failed', res.status, text);
     return json({ ok: false, message: `GitHub refused the request (${res.status}).` }, 502);
   }
-  return json({ ok: true, message: `API sync (${mode}) started. Data appears in a few minutes.` });
+  return json({ ok: true, message: `API sync (${mode}${range ? ', ' + range : ''}) started. Data appears in a few minutes.` });
 }
 
 Deno.serve(async (req) => {

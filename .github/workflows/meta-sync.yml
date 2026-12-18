@@ -22,7 +22,7 @@ on:
       range:
         description: Date range for manual mode (same presets as the dashboard). Ends yesterday at the latest.
         type: choice
-        options: [last_7, last_14, last_28, last_30, this_month, last_month, lifetime]
+        options: [last_7, last_14, last_28, last_30, last_90, last_180, last_365, this_month, last_month, lifetime]
         default: last_7
       dry_run:
         description: Read Meta only, write nothing
