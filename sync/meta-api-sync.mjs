@@ -125,7 +125,7 @@ async function main() {
   const t0 = Date.now();
   let failed = 0;
   if (SCOPE !== 'organic') failed += await syncAds();
-  if (SCOPE !== 'ads') failed += await syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONCURRENCY: Number(CONCURRENCY) });
+  if (SCOPE !== 'ads') failed += await syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONCURRENCY: Number(CONCURRENCY), RANGE: MODE === 'manual' ? RANGE : '' });
   console.log(`done in ${Math.round((Date.now() - t0) / 1000)} s, ${stats.calls} Meta calls, paused ${Math.round(stats.pausedMs / 1000)} s for rate limits`);
   if (failed) process.exitCode = 1;
 }
