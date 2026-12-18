@@ -24,7 +24,9 @@ const bad = new Set(); // 'scope:metric' Meta rejected in this run (logged once 
 // Declared at module level: the per-account fetch starts before the helper functions inside syncOrganic are reached.
 const failCount = new Map();
 const FAIL_LIMIT = 20;
-const markBad = (scope, m, sticky) => {
+const firstError = new Map(); // 'scope:metric' -> Meta's first rejection message, to see why a metric is refused
+const markBad = (scope, m, sticky, msg = '') => {
+  if (msg && !firstError.has(`${scope}:${m}`)) firstError.set(`${scope}:${m}`, msg);
   if (!sticky) return;
   const n = (failCount.get(`${scope}:${m}`) ?? 0) + 1;
   failCount.set(`${scope}:${m}`, n);
@@ -90,17 +92,50 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   const pending = objects.filter((o) => choice.get(key(o)) === 'pending');
   console.log(`organic: ${todo.length} to fetch, ${pending.length} waiting for an admin's choice, ${objects.filter((o) => o.error).length} without access`);
 
+  // Skip what is already stored: only the days before the first stored day, and the last 7 days (data is revised), are read again.
+  const coverage = async (o) => {
+    if (!db) return { from: null, to: null };
+    const q = (asc) => db.from('api_organic_daily').select('date').eq('platform', o.platform).eq('object_id', o.object_id).order('date', { ascending: asc }).limit(1);
+    const [lo, hi] = await Promise.all([q(true), q(false)]);
+    return { from: lo.data?.[0]?.date ?? null, to: hi.data?.[0]?.date ?? null };
+  };
+  const missing = (start, stop, cov) => {
+    if (!cov.from) return [[start, stop]];
+    const out = [];
+    if (start < cov.from) out.push([start, addDays(cov.from, -1) < stop ? addDays(cov.from, -1) : stop]);
+    const s2 = addDays(cov.to, -6) > start ? addDays(cov.to, -6) : start;
+    if (s2 <= stop) out.push([s2, stop]);
+    return out;
+  };
+  // Posts already stored with their insights, older than 30 days, are not read again (their numbers no longer move).
+  const INSIGHT_KEYS = ['reach', 'views', 'post_media_view', 'post_impressions_unique'];
+  const storedDone = async (o) => {
+    const done = new Set();
+    if (!db) return done;
+    const cutoff = new Date(Date.now() - 30 * 864e5).toISOString();
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await db.from('api_organic_posts').select('post_id,created_at,metrics').eq('platform', o.platform).eq('object_id', o.object_id).range(from, from + 999);
+      if (error || !data?.length) break;
+      for (const r of data) if (r.created_at < cutoff && INSIGHT_KEYS.some((k) => r.metrics && k in r.metrics)) done.add(r.post_id);
+      if (data.length < 1000) break;
+    }
+    return done;
+  };
+
   // 3. Fetch each account.
   const postsDenied = [];
   const results = await pool(todo, CONCURRENCY, async (o) => {
     const t0 = Date.now();
-    const daily = o.platform === 'facebook'
-      ? await pageDaily(o, dStart, dStop)
-      : await igDaily(o, dStart, dStop, longRange);
+    const daily = [];
+    for (const [s, e] of missing(dStart, dStop, await coverage(o))) {
+      const long = backfill || (Date.parse(e) - Date.parse(s)) / 864e5 > 31;
+      daily.push(...(o.platform === 'facebook' ? await pageDaily(o, s, e) : await igDaily(o, s, e, long)));
+    }
+    const done = await storedDone(o);
     const since = postsSince; // post metrics still grow for ~30 days, so a normal run re-reads the last 30
     // Posts need extra permission (pages_read_user_content). Without it, keep the daily metrics and skip posts.
     let posts = [];
-    try { posts = o.platform === 'facebook' ? await fbPosts(o, since) : await igMedia(o, since); }
+    try { posts = o.platform === 'facebook' ? await fbPosts(o, since, done) : await igMedia(o, since, done); }
     catch (e) {
       if (!(e.code === 10 || (e.code >= 200 && e.code < 300))) throw e;
       postsDenied.push(`${o.platform} ${o.name}`);
@@ -130,6 +165,9 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   if (noAccess) console.log(`organic: ${noAccess} account(s) without permission (shown as No access in the portal)`);
   if (postsDenied.length) console.log(`organic: posts skipped for ${postsDenied.length} account(s), token lacks pages_read_user_content: ${postsDenied.join(', ')}`);
   if (bad.size) console.log(`organic metrics Meta rejected (retired or not valid here): ${[...bad].join(', ')}`);
+  const sample = new Map(); // one message per scope is enough to see the reason
+  for (const [k, msg] of firstError) { const sc = k.split(':').slice(0, -1).join(':'); if (!sample.has(sc)) sample.set(sc, `${k}: ${msg}`); }
+  for (const m of sample.values()) console.log(`  first Meta message for ${m}`);
 
   // scope: which kind of object the metrics are for ('page', 'ig', 'fbpost', 'igmedia:REELS'...), so a metric
   // that is invalid for one kind (e.g. a story) is not dropped for the others.
@@ -142,9 +180,9 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     try {
       return (await graphOne(`${path}/insights`, { metric: ok.join(','), ...params }, token)).data ?? [];
     } catch (e) {
-      if (e.code !== 100 || ok.length === 1) { if (e.code === 100) markBad(scope, ok[0], sticky); else throw e; return []; }
+      if (e.code !== 100 || ok.length === 1) { if (e.code === 100) markBad(scope, ok[0], sticky, e.message); else throw e; return []; }
       const each = await Promise.all(ok.map((m) => graphOne(`${path}/insights`, { metric: m, ...params }, token)
-        .then((r) => r.data ?? []).catch((err) => { if (err.code === 100) { markBad(scope, m, sticky); return []; } throw err; })));
+        .then((r) => r.data ?? []).catch((err) => { if (err.code === 100) { markBad(scope, m, sticky, err.message); return []; } throw err; })));
       return each.flat();
     }
   }
@@ -184,11 +222,11 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     }
   }
 
-  async function fbPosts(o, since) {
-    const posts = await pagedGraph(`${o.object_id}/posts`, {
+  async function fbPosts(o, since, done = new Set()) {
+    const posts = (await pagedGraph(`${o.object_id}/posts`, {
       fields: 'id,created_time,message,permalink_url,status_type,shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)',
       since, access_token: o.token, // Page posts allow at most 100 per page of results
-    });
+    })).filter((p) => !done.has(p.id));
     const rows = await pool(posts, 4, async (p) => {
       const m = lifetimeValues(await insights('fbpost', p.id, FB_POST, { period: 'lifetime' }, o.token));
       m.shares = p.shares?.count ?? 0;
@@ -200,11 +238,11 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     return rows.filter((r) => r.ok).map((r) => r.value);
   }
 
-  async function igMedia(o, since) {
-    const media = await pagedGraph(`${o.object_id}/media`, {
+  async function igMedia(o, since, done = new Set()) {
+    const media = (await pagedGraph(`${o.object_id}/media`, {
       fields: 'id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count',
       since, access_token: o.token,
-    });
+    })).filter((p) => !done.has(p.id));
     const rows = await pool(media, 4, async (p) => {
       const reels = p.media_product_type === 'REELS';
       const m = lifetimeValues(await insights(`igmedia:${reels ? 'REELS' : p.media_type}`, p.id, reels ? [...IG_MEDIA, ...IG_REELS_EXTRA] : IG_MEDIA, {}, o.token));
