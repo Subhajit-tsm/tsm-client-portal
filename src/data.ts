@@ -1469,6 +1469,40 @@ export async function listApiAccounts(): Promise<{ accounts: ApiAcct[]; organic:
   const accounts = [...byId.values()].map((r) => ({ ...r, name: r.name || 'Unnamed account' })).sort((x, y) => x.name.localeCompare(y.name))
   return { accounts, organic: o.error ? null : ((o.data ?? []) as OrganicAccount[]) }
 }
+// Test site: which client owns a Page / Instagram account (organic_links) and which ones are marked lost (organic_status).
+export async function listOrganicLinks(): Promise<Map<string, string>> {
+  if (isDemo()) return new Map()
+  const { data, error } = await db().from('organic_links').select('platform,object_id,client_id').limit(5000)
+  if (error) fail('Could not load the Page links', error)
+  return new Map(((data ?? []) as { platform: string; object_id: string; client_id: string }[]).map((r) => [`${r.platform}:${r.object_id}`, r.client_id]))
+}
+export async function listOrganicLost(): Promise<Set<string>> {
+  if (isDemo()) return new Set()
+  const { data, error } = await db().from('organic_status').select('platform,object_id').limit(5000)
+  if (error) fail('Could not load lost accounts', error)
+  return new Set(((data ?? []) as { platform: string; object_id: string }[]).map((r) => `${r.platform}:${r.object_id}`))
+}
+export async function setOrganicLinks(items: { platform: string; object_id: string; client_id: string | null }[]): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Linking an account')
+  const sb = db()
+  const set = items.filter((i) => i.client_id).map((i) => ({ platform: i.platform, object_id: i.object_id, client_id: i.client_id }))
+  if (set.length) { const { error } = await sb.from('organic_links').upsert(set, { onConflict: 'platform,object_id' }); if (error) fail('Could not save the link', error) }
+  for (const i of items.filter((x) => !x.client_id)) {
+    const { error } = await sb.from('organic_links').delete().eq('platform', i.platform).eq('object_id', i.object_id)
+    if (error) fail('Could not remove the link', error)
+  }
+}
+export async function setOrganicLost(items: { platform: string; object_id: string }[], lost: boolean): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Marking an account lost')
+  const sb = db()
+  if (lost) {
+    const { error } = await sb.from('organic_status').upsert(items.map((i) => ({ ...i, status: 'lost' })), { onConflict: 'platform,object_id' })
+    if (error) fail('Could not mark lost', error)
+  } else for (const i of items) {
+    const { error } = await sb.from('organic_status').delete().eq('platform', i.platform).eq('object_id', i.object_id)
+    if (error) fail('Could not mark active', error)
+  }
+}
 export type SyncChoice = 'fetch' | 'skip' | 'pending'
 export interface OrganicAccount { platform: 'facebook' | 'instagram'; object_id: string; name: string | null; followers: number | null; sync_choice: SyncChoice; last_error: string | null; synced_at: string }
 // Admin only. Returns null when migration 0017 is not applied or not readable.

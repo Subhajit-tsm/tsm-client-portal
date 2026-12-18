@@ -4,7 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
-  apiCompareEnabled, apiOnly, listOrganicTotals, listApiAccounts, type ApiAcct, deleteGroup, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
+  apiCompareEnabled, apiOnly, listOrganicTotals, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -168,6 +168,7 @@ const state: any = {
   maFilter: 'all',
   maQ: '',
   orgTotals: {} as Record<string, any>,
+  cliKind: 'meta' as 'meta' | 'facebook' | 'instagram', orgLinks: undefined as Map<string, string> | undefined | null, orgLost: undefined as Set<string> | undefined | null,
   apiAccts: undefined as any, // test site: undefined = loading, null = unavailable
   socMode: 'facebook' as 'facebook' | 'instagram', socSel: null as string | null,
   apiCmp: undefined as any, // undefined = not loaded, null = migration 0017 not applied
@@ -1200,7 +1201,7 @@ function viewAccess() {
       <div class="access-chips" style="justify-content:flex-start">${accChips(p)}</div><div class="mrow">${actions(p)}</div></div>`).join('')}</div></section>`;
   const groupsHtml = `<section class="card" style="margin-bottom:12px"><div class="card-h"><div class="ttl"><div><h2>Groups</h2><p>Ad accounts that belong to one client company</p></div></div><button class="btn btn-ghost btn-sm press" data-modal="group">${ph('plus')} New group</button></div>
     <div class="rows">${listKnownGroups().map((g) => { const m = state.accounts.filter((a: AdAccount) => a.group_id === g.id); return `<div class="r" style="flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>${esc(g.name)}</b><span class="sub" style="display:block">${m.length ? m.map((a: AdAccount) => esc(a.client_name)).join(', ') : 'No accounts yet'}</span></div><span class="badge n">${m.length} ${m.length === 1 ? 'account' : 'accounts'}</span><button class="btn btn-ghost btn-sm press" data-modal="group:${esc(g.id)}">Edit</button></div>`; }).join('') || '<p class="empty-note">No groups yet.</p>'}</div></section>`;
-  const clientsTab = (canGroups() ? groupsHtml : '') + `<section class="card"><div class="rows">${clients.map((c) => {
+  const clientsTab = apiOnly && state.cliKind !== 'meta' ? orgAdminTab(clients) : (apiOnly ? cliKindSeg() : '') + (canGroups() ? groupsHtml : '') + `<section class="card"><div class="rows">${clients.map((c) => {
     const accs = clientAccounts(c.id);
     const ppl = (people || []).filter((p) => p.client_id === c.id);
     return `<div class="r" style="flex-wrap:wrap">
@@ -1215,8 +1216,59 @@ function viewAccess() {
   <div class="head"><div><h1>Clients &amp; access</h1><p class="sub">Who can sign in, and which ad accounts each person can see. Clients only ever see the accounts you tick for them.</p></div>
     <div class="head-actions"><button class="btn btn-dark press" data-modal="invite">${ph('user-plus')} Invite person</button></div></div>
   ${state.dataError ? notice(state.dataError) : ''}
-  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `<button class="press" data-tab="meta" aria-pressed="${state.accessTab === 'meta'}">Meta access</button>${apiCompareEnabled && !apiOnly ? `<button class="press" data-tab="apicmp" aria-pressed="${state.accessTab === 'apicmp'}">API compare</button>` : ''}<button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
-  ${state.accessTab === 'apicmp' && sup && apiCompareEnabled && !apiOnly ? apiCompareTab() : state.accessTab === 'meta' && sup ? metaAccessTab() : state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
+  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `${apiOnly ? '' : `<button class="press" data-tab="meta" aria-pressed="${state.accessTab === 'meta'}">Meta access</button>`}${apiCompareEnabled && !apiOnly ? `<button class="press" data-tab="apicmp" aria-pressed="${state.accessTab === 'apicmp'}">API compare</button>` : ''}<button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
+  ${state.accessTab === 'apicmp' && sup && apiCompareEnabled && !apiOnly ? apiCompareTab() : state.accessTab === 'meta' && sup && !apiOnly ? metaAccessTab() : state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
+}
+
+// Test site: Clients tab sub-views. Meta Ads = the clients list; Facebook / Instagram = Pages linked to clients.
+function cliKindSeg() {
+  loadOrgAdmin();
+  const n = (p: string) => state.apiAccts?.organic?.filter((o: any) => o.platform === p).length;
+  const b = (k: string, label: string, c?: number) => `<button class="press" data-clikind="${k}" aria-pressed="${state.cliKind === k}">${label}${c != null ? ` (${c})` : ''}</button>`;
+  return `<div class="seg" role="group" aria-label="Account type" style="margin-bottom:12px">${b('meta', 'Meta Ads')}${b('facebook', 'Facebook', n('facebook'))}${b('instagram', 'Instagram', n('instagram'))}</div>`;
+}
+const normName = (s: string) => String(s || '').toLowerCase().replace(/^@/, '').replace(/\b(ads?|ad account|account|pvt|ltd|llp|private|limited)\b/g, '').replace(/[^a-z0-9]/g, '');
+// Best guess for which client owns a Page: the client whose name equals or sits inside the Page name (or the other way round).
+function suggestClient(orgName: string, clients: { id: string; name: string }[]): string | null {
+  const o = normName(orgName);
+  if (o.length < 4) return null;
+  let best: { id: string; len: number } | null = null;
+  for (const c of clients) {
+    const n = normName(c.name);
+    if (n.length < 4) continue;
+    if (o === n || o.includes(n) || n.includes(o)) { const len = Math.min(n.length, o.length) + (o === n ? 100 : 0); if (!best || len > best.len) best = { id: c.id, len }; }
+  }
+  return best ? best.id : null;
+}
+function loadOrgAdmin() {
+  if (state.apiAccts === undefined) listApiAccounts().then((r) => { state.apiAccts = r; render(); }).catch(() => { state.apiAccts = null; render(); });
+  if (state.orgLinks === undefined) { state.orgLinks = null; listOrganicLinks().then((r) => { state.orgLinks = r; render(); }).catch(() => { state.orgLinks = new Map(); render(); }); }
+  if (state.orgLost === undefined) { state.orgLost = null; listOrganicLost().then((r) => { state.orgLost = r; render(); }).catch(() => { state.orgLost = new Set(); render(); }); }
+}
+function orgAdminTab(clients: { id: string; name: string }[]) {
+  const kind = state.cliKind as 'facebook' | 'instagram';
+  const label = kind === 'facebook' ? 'Facebook Pages' : 'Instagram accounts';
+  loadOrgAdmin();
+  const d = state.apiAccts, links = state.orgLinks, lost = state.orgLost;
+  if (!d?.organic || !links || !lost) return cliKindSeg() + loadingCard('Loading…');
+  const rows = d.organic.filter((o: any) => o.platform === kind).sort((a: any, b: any) => String(a.name || '').localeCompare(String(b.name || '')));
+  const key = (o: any) => `${kind}:${o.object_id}`;
+  const sugg = new Map<string, string>();
+  for (const o of rows) if (!links.has(key(o))) { const c = suggestClient(o.name, clients); if (c) sugg.set(o.object_id, c); }
+  const nameOf = (id: string) => clients.find((c) => c.id === id)?.name || '';
+  const unlinked = rows.filter((o: any) => !links.has(key(o))).length;
+  const sup = isSuper();
+  return `${cliKindSeg()}<section class="card">
+  <p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> ${label} · <b>${rows.length - unlinked}</b> linked to a client · <b>${unlinked}</b> not linked. A client sees only the accounts linked to them.</p>
+  ${sugg.size ? `<button class="btn btn-ghost btn-sm press" data-orgapply="${kind}" style="margin-bottom:12px">Link ${sugg.size} suggested ${sugg.size === 1 ? 'match' : 'matches'} by name</button>` : ''}
+  <div class="rows">${rows.map((o: any) => {
+    const cur = links.get(key(o)) || '';
+    const isL = lost.has(key(o));
+    const sg = !cur ? sugg.get(o.object_id) : '';
+    return `<div class="r" style="flex-wrap:wrap"><div class="client-cell" style="flex:1;min-width:220px"><span class="mono-av" aria-hidden="true">${esc(initials(o.name || '?'))}</span><div><b>${esc(o.name || 'Unnamed')}</b><span>${o.followers != null ? o.followers.toLocaleString('en-IN') + ' followers' : ''}${sg ? ` · suggested: ${esc(nameOf(sg))}` : ''}</span></div></div>
+    ${isL ? '<span class="badge bad">Lost</span>' : ''}${sup ? `<button class="btn btn-ghost btn-sm press" data-orglost="${kind}|${esc(o.object_id)}|${isL ? '0' : '1'}">${isL ? 'Mark active' : 'Mark lost'}</button>` : ''}
+    <label class="acct-select"><span class="sr">Client for ${esc(o.name || '')}</span><select data-orglink="${kind}|${esc(o.object_id)}"><option value="">Not linked</option>${clients.map((c) => `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></div>`;
+  }).join('') || '<p class="empty-note">No accounts yet.</p>'}</div></section>`;
 }
 
 function adminsTab() {
@@ -2235,6 +2287,27 @@ document.addEventListener('click', (e) => {
       .catch((e) => toast(errMsg(e), 'error'));
     return;
   }
+  if (d.clikind) { state.cliKind = d.clikind as any; render(); return; }
+  if (d.orglost) {
+    const [pf, id, flag] = d.orglost.split('|');
+    (b as HTMLButtonElement).disabled = true;
+    setOrganicLost([{ platform: pf, object_id: id }], flag === '1')
+      .then(async () => { state.orgLost = await listOrganicLost(); toast(flag === '1' ? 'Marked lost' : 'Marked active'); render(); })
+      .catch((e) => { toast(errMsg(e), 'error'); (b as HTMLButtonElement).disabled = false; });
+    return;
+  }
+  if (d.orgapply) {
+    const kind = d.orgapply;
+    const cl = clientList().map((c) => ({ id: c.id, name: c.name }));
+    const items = (state.apiAccts?.organic || []).filter((o: any) => o.platform === kind && !state.orgLinks?.has(`${kind}:${o.object_id}`))
+      .map((o: any) => ({ platform: kind, object_id: o.object_id, client_id: suggestClient(o.name, cl) })).filter((i: any) => i.client_id);
+    if (!items.length || !window.confirm(`Link ${items.length} ${kind === 'facebook' ? 'Pages' : 'Instagram accounts'} to the clients suggested by name? You can change each one afterwards.`)) return;
+    (b as HTMLButtonElement).disabled = true;
+    setOrganicLinks(items)
+      .then(async () => { state.orgLinks = await listOrganicLinks(); toast(`${items.length} linked`); render(); })
+      .catch((e) => { toast(errMsg(e), 'error'); (b as HTMLButtonElement).disabled = false; });
+    return;
+  }
   if (d.openapi) {
     const row = state.apiAccts?.accounts.find((r: ApiAcct) => r.id === d.openapi);
     if (!row) return;
@@ -2303,6 +2376,14 @@ document.addEventListener('change', (e) => {
         render();
       })
       .catch((e) => { toast(errMsg(e)); render(); });
+    return;
+  }
+  if (t.matches('[data-orglink]')) {
+    const [pf, id] = (t as HTMLSelectElement).dataset.orglink!.split('|');
+    const v = (t as HTMLSelectElement).value;
+    setOrganicLinks([{ platform: pf, object_id: id, client_id: v || null }])
+      .then(async () => { state.orgLinks = await listOrganicLinks(); toast(v ? 'Linked' : 'Link removed'); render(); })
+      .catch((e) => { toast(errMsg(e), 'error'); render(); });
     return;
   }
   if (t.matches('[data-socrange]')) {
