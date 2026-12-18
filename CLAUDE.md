@@ -86,12 +86,14 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Open work
 
-000. **Phase 1 fast sync + organic (branch `feat/fast-sync-organic`, PR into `dev`).** Sync fetches every ad account in the
+000. **Phase 1 fast sync + organic: MERGED to `main` 18 Dec 2026 (PR 9 into dev, PR 8 into main); the 12 am / 12 pm IST schedule is now active. Full handoff: `HANDOFF-2026-12-18-meta-api-sync.md`.** Sync fetches every ad account in the
    Business Manager except ones set to Skip; a newly seen account is Pending until an admin picks Fetch or Skip (API compare tab).
    4 accounts in parallel, usage-header throttling, async report jobs for ranges over 93 days. Organic Facebook Page + Instagram
    daily metrics and posts (`sync/organic.mjs`). Migration `0018_fetch_choice_and_organic.sql` APPLIED to live 17 Dec 2026 (Sam approved).
    First real run 17 Dec: ads 103/103 in 41 s, organic 219 accounts in ~4 min, 5 min 46 s total; organic tables 4 MB. Organic needs the system user token to have
    pages_read_engagement, read_insights, instagram_basic, instagram_manage_insights and the Pages assigned to the system user.
+   Still open: pages_read_user_content missing (posts for 48 Pages), @chroman_india no access, lifetime backfill for 13 accounts,
+   organic history backfill, Phase 2 (instant Refresh, fix API vs MCP Results mismatch, one matching week, then retire the agent).
 
 00. **Meta API sync (test track on `dev` + staging Worker).** Migration 0017 APPLIED 17 Dec 2026; sync not run yet (needs the secrets). Replaces the MCP agent once the numbers match.
    Migration `0017_api_sync_tables.sql` (separate `api_*` tables + view `v_api_vs_mcp_monthly`), `sync/meta-api-sync.mjs`,
