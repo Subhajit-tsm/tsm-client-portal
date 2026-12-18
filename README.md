@@ -9,9 +9,8 @@ A web portal where Thinksurf Media (TSM) clients see how much they spent on Meta
 | | URL | Worker | Deployed from | Command |
 |---|---|---|---|---|
 | **Live** | https://tsm-client-portal.subhajit-ghosh.workers.dev | `tsm-client-portal` | `main` | `npm run deploy:live` |
-| **Test (staging)** | https://tsm-client-portal-staging.subhajit-ghosh.workers.dev | `tsm-client-portal-staging` | `dev` | `npm run deploy:staging` |
 
-Both use the same Supabase project (see section 9). Local development: http://localhost:5173 (demo: add `?demo=1`).
+Local development: http://localhost:5173 (demo: add `?demo=1`). The test site is described in the `dev` branch README.
 
 Other documents: `WHITEBOARD.md` (one-page picture of the whole system), `CLAUDE.md` (rules and current state, read first), `HANDOFF.md` (earlier session summary), `PLAN.md` (original plan), `DEPLOY.md` (go-live steps), `supabase/AGENT-WRITE-CONTRACT.md` (what the sync agent writes).
 
@@ -224,7 +223,7 @@ DEPLOY.md            Ordered go-live checklist
 
 | | Live | Staging |
 |---|---|---|
-| Worker name | `tsm-client-portal` | `tsm-client-portal-staging` |
+| Worker name | `tsm-client-portal` | `tsm-client-portal-staging` (URL in the `dev` README) |
 | Config | top level of `wrangler.jsonc` | `env.staging` in `wrangler.jsonc` |
 | Build env file | `.env.production` (Vite `production` mode) | `.env.staging` (Vite `staging` mode) |
 | Build | `npm run build:live` | `npm run build:staging` |
