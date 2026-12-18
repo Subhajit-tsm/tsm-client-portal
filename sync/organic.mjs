@@ -4,7 +4,7 @@
 // anything that appears later is 'pending' until an admin picks 'fetch' or 'skip'.
 // Meta keeps renaming and retiring organic metrics, so metrics are asked for in one call and, if Meta rejects
 // the list, one at a time: a retired metric is skipped and logged instead of failing the whole account.
-import { addDays, dayIn, flattenDaily, lifetimeValues, pool, totalValues, windows } from './lib.mjs';
+import { addDays, dayIn, flattenDaily, lifetimeValues, pool, rangeFor, totalValues, windows } from './lib.mjs';
 
 const PAGE_DAILY = [
   'page_follows', 'page_daily_follows_unique', 'page_daily_unfollows_unique',
@@ -22,9 +22,20 @@ const IG_REELS_EXTRA = ['ig_reels_avg_watch_time', 'ig_reels_video_view_total_ti
 const TZ = 'Asia/Kolkata';
 const bad = new Set(); // 'scope:metric' Meta rejected in this run (logged once at the end)
 
-export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONCURRENCY }) {
+export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONCURRENCY, RANGE = '' }) {
   const yesterday = addDays(dayIn(TZ), -1);
   const backfill = MODE === 'backfill';
+  // Window: backfill and a manual run's chosen range (the same presets as ads) both reach back; a normal run keeps 7 days.
+  // Meta only serves about 2 years of Page / Instagram daily insights, so that part is capped at 729 days; posts have no such limit.
+  const DEEP = addDays(yesterday, -729);
+  let dStart = addDays(yesterday, -6), dStop = yesterday, postsSince = addDays(yesterday, -29);
+  if (backfill) { dStart = DEEP; postsSince = '2010-01-01'; }
+  else if (RANGE) {
+    const [s, e] = rangeFor(RANGE, yesterday);
+    dStart = s < DEEP ? DEEP : s; dStop = e;
+    postsSince = RANGE === 'lifetime' ? '2010-01-01' : s < postsSince ? s : postsSince;
+  }
+  const longRange = backfill || (Date.parse(dStop) - Date.parse(dStart)) / 864e5 > 31; // IG per-day totals only for short ranges
 
   // 1. Discover Pages and their Instagram accounts. Page tokens come from the system user's own access.
   const [owned, client] = await Promise.all([
@@ -75,9 +86,9 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   const results = await pool(todo, CONCURRENCY, async (o) => {
     const t0 = Date.now();
     const daily = o.platform === 'facebook'
-      ? await pageDaily(o, backfill ? addDays(yesterday, -729) : addDays(yesterday, -6), yesterday)
-      : await igDaily(o, backfill ? addDays(yesterday, -729) : addDays(yesterday, -6), yesterday, backfill);
-    const since = backfill ? addDays(yesterday, -729) : addDays(yesterday, -29); // post metrics still grow for ~30 days
+      ? await pageDaily(o, dStart, dStop)
+      : await igDaily(o, dStart, dStop, longRange);
+    const since = postsSince; // post metrics still grow for ~30 days, so a normal run re-reads the last 30
     // Posts need extra permission (pages_read_user_content). Without it, keep the daily metrics and skip posts.
     let posts = [];
     try { posts = o.platform === 'facebook' ? await fbPosts(o, since) : await igMedia(o, since); }
