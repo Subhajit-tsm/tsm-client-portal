@@ -165,7 +165,7 @@ const state: any = {
   maQ: '',
   orgTotals: {} as Record<string, any>,
   apiCmp: undefined as any, // undefined = not loaded, null = migration 0017 not applied
-  apiFilter: 'db', apiFrom: '', apiTo: '', // API compare date range (IST). Empty = last 30 days ending yesterday.
+  apiFilter: apiOnly ? 'all' : 'db', apiFrom: '', apiTo: '', // API compare date range (IST). Empty = last 30 days ending yesterday.
   apiBusy: false,
   actions: undefined as any, // undefined = not loaded, null = log table missing, array = rows
   modal: null as { kind: string; arg?: string } | null,
@@ -660,7 +660,7 @@ function sidebar() {
       <button class="nav-item press ${state.view === 'home' ? 'active' : ''}" data-go="home" title="Home">${i3d('house', 24)}<span class="lbl">Home</span></button>
       <button class="nav-item press" data-toggle="proj" aria-expanded="${projOpen}" aria-controls="subnav-proj" title="Projects">${i3d('folder', 24)}<span class="lbl">Projects</span>${ph('caret-down', 'caret')}</button>
       <div class="subnav" id="subnav-proj" ${projOpen ? '' : 'hidden'}>
-        <button class="nav-item press ${['meta', 'client'].includes(state.view) ? 'active' : ''}" data-go="meta" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${clientList().length}</span></button>
+        <button class="nav-item press ${(apiOnly ? ['apimeta', 'client'] : ['meta', 'client']).includes(state.view) ? 'active' : ''}" data-go="${apiOnly ? 'apimeta' : 'meta'}" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${apiOnly ? (state.apiSync?.fetchTotal ?? '') : clientList().length}</span></button>
         ${apiOnly ? `<button class="nav-item press ${state.view === 'fb' ? 'active' : ''}" data-go="fb" title="Facebook">${i3d('chart', 24)}<span class="lbl">Facebook</span></button><button class="nav-item press ${state.view === 'ig' ? 'active' : ''}" data-go="ig" title="Instagram">${i3d('chart', 24)}<span class="lbl">Instagram</span></button>` : ''}
         <span class="nav-item is-soon" title="Google Ads, coming soon">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
         <span class="nav-item is-soon" title="SEO, coming soon">${brand('seo', true)}<span class="lbl">SEO</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
@@ -1195,8 +1195,8 @@ function viewAccess() {
   <div class="head"><div><h1>Clients &amp; access</h1><p class="sub">Who can sign in, and which ad accounts each person can see. Clients only ever see the accounts you tick for them.</p></div>
     <div class="head-actions"><button class="btn btn-dark press" data-modal="invite">${ph('user-plus')} Invite person</button></div></div>
   ${state.dataError ? notice(state.dataError) : ''}
-  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `<button class="press" data-tab="meta" aria-pressed="${state.accessTab === 'meta'}">Meta access</button>${apiCompareEnabled ? `<button class="press" data-tab="apicmp" aria-pressed="${state.accessTab === 'apicmp'}">${apiOnly ? 'API data' : 'API compare'}</button>` : ''}<button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
-  ${state.accessTab === 'apicmp' && sup && apiCompareEnabled ? (apiOnly ? apiDataTab() : apiCompareTab()) : state.accessTab === 'meta' && sup ? metaAccessTab() : state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
+  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `<button class="press" data-tab="meta" aria-pressed="${state.accessTab === 'meta'}">Meta access</button>${apiCompareEnabled && !apiOnly ? `<button class="press" data-tab="apicmp" aria-pressed="${state.accessTab === 'apicmp'}">API compare</button>` : ''}<button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
+  ${state.accessTab === 'apicmp' && sup && apiCompareEnabled && !apiOnly ? apiCompareTab() : state.accessTab === 'meta' && sup ? metaAccessTab() : state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
 }
 
 function adminsTab() {
@@ -1314,23 +1314,23 @@ function apiDataTab() {
   const name = (id: string) => c.names[String(id).replace(/^act_/, '')] || 'Unnamed account';
   const BM_STATUS: Record<number, string> = { 1: 'Active', 2: 'Disabled', 3: 'Unsettled', 7: 'Risk review', 9: 'Grace period', 100: 'Pending closure', 101: 'Closed', 201: 'Active', 202: 'Closed' };
   const FILTERS: [string, string, (m: any) => boolean][] = [
-    ['db', 'In our database', (m) => m.in_db],
-    ['bmonly', 'Only in Business Manager', (m) => !m.in_db && m.bm_status !== null],
+    ['all', 'All accounts', () => true],
+    ['fetch', 'Fetching', (m) => m.choice === 'fetch'],
+    ['skip', 'Skipped', (m) => m.choice === 'skip'],
     ['pending', 'Waiting for your choice', (m) => m.choice === 'pending'],
-    ['all', 'All', () => true],
   ];
   const fl = FILTERS.find((f) => f[0] === state.apiFilter) || FILTERS[0];
   const shown = c.rows.filter(fl[2]).sort((x: any, y: any) => name(x.meta_ad_account_id).localeCompare(name(y.meta_ad_account_id)));
   const sum = (k: string) => shown.reduce((t: number, m: any) => t + m[k], 0);
   const choice = (kind: string, id: string, ch: string | null, platform = '') => (!c.choiceReady ? '—' :
     `<div class="seg" role="group" aria-label="Fetch data">${ch === 'pending' ? '<span class="badge care">New</span> ' : ''}${['fetch', 'skip'].map((v) => `<button class="press" data-syncchoice="${v}" data-kind="${kind}" data-id="${esc(id)}" data-platform="${esc(platform)}" aria-pressed="${ch === v}" ${state.apiBusy ? 'disabled' : ''}>${v === 'fetch' ? 'Fetch' : 'Skip'}</button>`).join('')}</div>`);
-  const bm = (m: any) => (m.bm_status !== null ? `<span class="badge ${m.bm_status === 1 || m.bm_status === 201 ? 'good' : 'care'}">${esc(BM_STATUS[m.bm_status] || 'Status ' + m.bm_status)}</span>` : '—');
+  const bm = (m: any) => (m.bm_status !== null ? `<span class="badge ${m.bm_status === 1 || m.bm_status === 201 ? 'good' : 'care'}">${esc(BM_STATUS[m.bm_status] || 'Status ' + m.bm_status)}</span>` : '<span class="badge n">Not in Business Manager</span>');
   const ago = (t: string) => new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   return `<section class="card">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><label class="sub">From <input type="date" data-apirange="from" value="${esc(c.from)}" max="${esc(c.to)}"></label><label class="sub">To <input type="date" data-apirange="to" value="${esc(c.to)}" min="${esc(c.from)}"></label></div>
     <div class="chips" role="group" aria-label="Which accounts">${FILTERS.map((f) => `<button class="press" data-apifilter="${f[0]}" aria-pressed="${f[0] === fl[0]}">${f[1]} (${c.rows.filter(f[2]).length})</button>`).join('')}</div>
     <p class="sub" style="margin:12px 0"><b>${shown.length}</b> accounts · spend <b>${inr(sum('api_spend'), 'INR')}</b> · results <b>${sum('api_results').toLocaleString('en-IN')}</b></p>
-    <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now</button><button class="btn btn-ghost btn-sm press" data-apisync="backfill" ${state.apiBusy ? 'disabled' : ''}>Backfill older months</button></div>
+    <div style="display:flex;gap:8px;margin-bottom:12px"><label class="sub">Fetch dates <select data-fetchrange>${[['last_7', 'Last 7 days'], ['last_14', 'Last 14 days'], ['last_28', 'Last 28 days'], ['last_30', 'Last 30 days'], ['this_month', 'This month'], ['last_month', 'Last month'], ['last_90', 'Last 90 days'], ['last_180', 'Last 6 months'], ['last_365', 'Last 1 year'], ['lifetime', 'Lifetime']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now</button></div>
     ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Fetch data</th><th>Meta (Business Manager)</th><th>Spend</th><th>Results</th></tr></thead><tbody>${shown.map((m: any) => `<tr><td>${esc(name(m.meta_ad_account_id))}</td><td>${choice('ad_account', m.meta_ad_account_id, m.choice)}</td><td>${bm(m)}</td><td>${inr(m.api_spend, 'INR')}</td><td>${m.api_results.toLocaleString('en-IN')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
     <h3 style="margin:20px 0 8px">Recent runs</h3>
     ${c.runs.length ? `<ul class="split-list">${c.runs.map((r: any) => `<li><span class="nm">${esc(r.meta_ad_account_id ? name(r.meta_ad_account_id) : 'All accounts')} · ${esc(r.trigger)} · ${esc(r.status)}</span><span class="vl">${esc(ago(r.started_at))}</span></li>`).join('')}</ul>` : '<p class="sub">No runs yet.</p>'}
@@ -1587,7 +1587,7 @@ function render(keepFocus?: string) {
   if (state.screen === 'setpw') { root.innerHTML = viewSetPw(); restoreFocus(keepFocus); return; }
   if (state.screen === 'login') { root.innerHTML = viewLogin(); bindParallax(); restoreFocus(keepFocus); return; }
   if (!isAdmin() && !['client', 'settings'].includes(state.view)) state.view = 'client';
-  const views: Record<string, () => string> = { fb: () => viewOrganic('facebook'), ig: () => viewOrganic('instagram'), home: viewHome, meta: viewMeta, access: viewAccess, settings: viewSettings, client: viewClient };
+  const views: Record<string, () => string> = { apimeta: () => `<h1 class="h1">Meta Ads</h1>${apiDataTab()}`, fb: () => viewOrganic('facebook'), ig: () => viewOrganic('instagram'), home: viewHome, meta: viewMeta, access: viewAccess, settings: viewSettings, client: viewClient };
   const v = state.bootError && state.view !== 'settings' ? bootErrorView : (views[state.view] || viewClient);
   root.innerHTML = `<div class="app ${rail() ? 'collapsed' : ''}">${sidebar()}<div class="scrim-side ${state.sideOpen ? 'open' : ''}" data-side="close"></div><div class="main">${topbar()}<main class="panel" id="panel">${v()}</main></div></div>`;
   if (state.view === 'client') bindTrend();
@@ -1710,6 +1710,7 @@ function navigate(view: string) {
 function afterNavigate() {
   if (state.view === 'access' && isAdmin()) ensurePeople();
   if (state.view === 'settings' && isAdmin()) ensureSync();
+  if (state.view === 'apimeta' && isAdmin() && state.apiCmp === undefined) loadApiCmp();
   if ((state.view === 'fb' || state.view === 'ig') && isAdmin()) {
     const pf = state.view === 'fb' ? 'facebook' : 'instagram';
     if (state.apiCmp === undefined) loadApiCmp();
@@ -2170,7 +2171,7 @@ document.addEventListener('click', (e) => {
   }
   if (d.apisync) {
     state.apiBusy = true; render();
-    triggerApiSync(d.apisync).then((r) => { toast(r.message); }).catch(() => toast('Could not start the API sync'))
+    triggerApiSync(d.apisync as any, (document.querySelector('[data-fetchrange]') as HTMLSelectElement | null)?.value || undefined).then((r) => { toast(r.message); }).catch(() => toast('Could not start the API sync'))
       .finally(() => { state.apiBusy = false; state.apiCmp = undefined; loadApiCmp(); render(); });
     return;
   }

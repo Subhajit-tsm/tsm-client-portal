@@ -1494,8 +1494,8 @@ export async function setSyncChoice(kind: 'ad_account' | 'organic', id: string, 
   return { ok: true, message: choice === 'fetch' ? 'Will be fetched from the next sync.' : 'Will be skipped from the next sync.' }
 }
 // Admin: ask GitHub Actions to run the API sync now (the force fetch). Separate from the live Refresh button.
-export async function triggerApiSync(mode: 'manual' | 'backfill'): Promise<{ ok: boolean; message: string }> {
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string }>('trigger-api-sync', { body: { mode } })
+export async function triggerApiSync(mode: 'manual' | 'backfill', range?: string): Promise<{ ok: boolean; message: string }> {
+  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string }>('trigger-api-sync', { body: { mode, range } })
   if (error) return { ok: false, message: await functionErrorMessage(error) }
   return { ok: data?.ok ?? true, message: data?.message ?? 'API sync requested.' }
 }
