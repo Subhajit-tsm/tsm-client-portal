@@ -1405,6 +1405,36 @@ export interface ApiCompare {
   choiceReady: boolean // migration 0018 applied: each account has a Fetch / Skip / Pending choice
   organic: OrganicAccount[] | null // null = migration 0018 not applied
 }
+// Test site (staging build): everything comes from the API sync tables, no MCP wording or comparison.
+export const apiOnly = import.meta.env.MODE === 'staging'
+// Per Page / Instagram account sums of three headline metrics over the last 7 days (through yesterday), paged 1000 rows at a time.
+const ORG_METRICS: Record<'facebook' | 'instagram', string[]> = {
+  facebook: ['page_media_view', 'page_post_engagements', 'page_video_views'],
+  instagram: ['reach', 'views', 'total_interactions'],
+}
+export async function listOrganicTotals(platform: 'facebook' | 'instagram'): Promise<{ metrics: string[]; byObject: Record<string, Record<string, number>>; posts: Record<string, number> } | null> {
+  if (isDemo()) return null
+  const sb = db()
+  const ist = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+  const from = ist(Date.now() - 7 * 864e5), to = ist(Date.now() - 864e5)
+  const metrics = ORG_METRICS[platform]
+  const byObject: Record<string, Record<string, number>> = {}
+  for (let off = 0; ; off += 1000) {
+    const { data, error } = await sb.from('api_organic_daily').select('object_id,metric,value').eq('platform', platform).in('metric', metrics)
+      .gte('date', from).lte('date', to).order('object_id').order('metric').order('date').range(off, off + 999)
+    if (error) return null
+    for (const x of data ?? []) { const o = (byObject[x.object_id] ??= {}); o[x.metric] = (o[x.metric] ?? 0) + Number(x.value) }
+    if (!data || data.length < 1000) break
+  }
+  const posts: Record<string, number> = {}
+  for (let off = 0; ; off += 1000) {
+    const { data, error } = await sb.from('api_organic_posts').select('object_id').eq('platform', platform).order('post_id').range(off, off + 999)
+    if (error) break
+    for (const x of data ?? []) posts[x.object_id] = (posts[x.object_id] ?? 0) + 1
+    if (!data || data.length < 1000) break
+  }
+  return { metrics, byObject, posts }
+}
 export type SyncChoice = 'fetch' | 'skip' | 'pending'
 export interface OrganicAccount { platform: 'facebook' | 'instagram'; object_id: string; name: string | null; followers: number | null; sync_choice: SyncChoice; last_error: string | null; synced_at: string }
 // Admin only. Returns null when migration 0017 is not applied or not readable.

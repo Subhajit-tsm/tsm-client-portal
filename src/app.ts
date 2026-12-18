@@ -4,7 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
-  apiCompareEnabled, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
+  apiCompareEnabled, apiOnly, listOrganicTotals, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -163,6 +163,7 @@ const state: any = {
   metaAccess: undefined as MetaAccessRow[] | null | undefined, // undefined = not loaded, null = table missing
   maFilter: 'all',
   maQ: '',
+  orgTotals: {} as Record<string, any>,
   apiCmp: undefined as any, // undefined = not loaded, null = migration 0017 not applied
   apiFilter: 'db', apiFrom: '', apiTo: '', // API compare date range (IST). Empty = last 30 days ending yesterday.
   apiBusy: false,
@@ -660,6 +661,7 @@ function sidebar() {
       <button class="nav-item press" data-toggle="proj" aria-expanded="${projOpen}" aria-controls="subnav-proj" title="Projects">${i3d('folder', 24)}<span class="lbl">Projects</span>${ph('caret-down', 'caret')}</button>
       <div class="subnav" id="subnav-proj" ${projOpen ? '' : 'hidden'}>
         <button class="nav-item press ${['meta', 'client'].includes(state.view) ? 'active' : ''}" data-go="meta" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${clientList().length}</span></button>
+        ${apiOnly ? `<button class="nav-item press ${state.view === 'fb' ? 'active' : ''}" data-go="fb" title="Facebook">${i3d('chart', 24)}<span class="lbl">Facebook</span></button><button class="nav-item press ${state.view === 'ig' ? 'active' : ''}" data-go="ig" title="Instagram">${i3d('chart', 24)}<span class="lbl">Instagram</span></button>` : ''}
         <span class="nav-item is-soon" title="Google Ads, coming soon">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
         <span class="nav-item is-soon" title="SEO, coming soon">${brand('seo', true)}<span class="lbl">SEO</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
       </div>
@@ -1193,8 +1195,8 @@ function viewAccess() {
   <div class="head"><div><h1>Clients &amp; access</h1><p class="sub">Who can sign in, and which ad accounts each person can see. Clients only ever see the accounts you tick for them.</p></div>
     <div class="head-actions"><button class="btn btn-dark press" data-modal="invite">${ph('user-plus')} Invite person</button></div></div>
   ${state.dataError ? notice(state.dataError) : ''}
-  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `<button class="press" data-tab="meta" aria-pressed="${state.accessTab === 'meta'}">Meta access</button>${apiCompareEnabled ? `<button class="press" data-tab="apicmp" aria-pressed="${state.accessTab === 'apicmp'}">API compare</button>` : ''}<button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
-  ${state.accessTab === 'apicmp' && sup && apiCompareEnabled ? apiCompareTab() : state.accessTab === 'meta' && sup ? metaAccessTab() : state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
+  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `<button class="press" data-tab="meta" aria-pressed="${state.accessTab === 'meta'}">Meta access</button>${apiCompareEnabled ? `<button class="press" data-tab="apicmp" aria-pressed="${state.accessTab === 'apicmp'}">${apiOnly ? 'API data' : 'API compare'}</button>` : ''}<button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
+  ${state.accessTab === 'apicmp' && sup && apiCompareEnabled ? (apiOnly ? apiDataTab() : apiCompareTab()) : state.accessTab === 'meta' && sup ? metaAccessTab() : state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
 }
 
 function adminsTab() {
@@ -1303,6 +1305,52 @@ function apiCompareTab() {
     <h3 style="margin:20px 0 8px">Recent API runs</h3>
     ${c.runs.length ? `<ul class="split-list">${c.runs.map((r: any) => `<li><span class="nm">${esc(r.meta_ad_account_id ? nm.get(r.meta_ad_account_id) : 'All accounts')} ·${esc(r.trigger)} · ${esc(r.status)}${r.flags?.length ? ' · ' + esc(r.flags.join(', ')) : ''}</span><span class="vl">${esc(ago(r.started_at))}</span></li>`).join('')}</ul>` : '<p class="sub">No runs yet.</p>'}
   </section>`;
+}
+// Test site only: the API sync's own data, no MCP columns. One row per ad account for the chosen dates.
+function apiDataTab() {
+  const c = state.apiCmp;
+  if (c === undefined) return '<p class="sub" role="status">Loading…</p>';
+  if (c === null) return '<p class="sub">API tables are not set up yet or not readable.</p>';
+  const name = (id: string) => c.names[String(id).replace(/^act_/, '')] || 'Unnamed account';
+  const BM_STATUS: Record<number, string> = { 1: 'Active', 2: 'Disabled', 3: 'Unsettled', 7: 'Risk review', 9: 'Grace period', 100: 'Pending closure', 101: 'Closed', 201: 'Active', 202: 'Closed' };
+  const FILTERS: [string, string, (m: any) => boolean][] = [
+    ['db', 'In our database', (m) => m.in_db],
+    ['bmonly', 'Only in Business Manager', (m) => !m.in_db && m.bm_status !== null],
+    ['pending', 'Waiting for your choice', (m) => m.choice === 'pending'],
+    ['all', 'All', () => true],
+  ];
+  const fl = FILTERS.find((f) => f[0] === state.apiFilter) || FILTERS[0];
+  const shown = c.rows.filter(fl[2]).sort((x: any, y: any) => name(x.meta_ad_account_id).localeCompare(name(y.meta_ad_account_id)));
+  const sum = (k: string) => shown.reduce((t: number, m: any) => t + m[k], 0);
+  const choice = (kind: string, id: string, ch: string | null, platform = '') => (!c.choiceReady ? '—' :
+    `<div class="seg" role="group" aria-label="Fetch data">${ch === 'pending' ? '<span class="badge care">New</span> ' : ''}${['fetch', 'skip'].map((v) => `<button class="press" data-syncchoice="${v}" data-kind="${kind}" data-id="${esc(id)}" data-platform="${esc(platform)}" aria-pressed="${ch === v}" ${state.apiBusy ? 'disabled' : ''}>${v === 'fetch' ? 'Fetch' : 'Skip'}</button>`).join('')}</div>`);
+  const bm = (m: any) => (m.bm_status !== null ? `<span class="badge ${m.bm_status === 1 || m.bm_status === 201 ? 'good' : 'care'}">${esc(BM_STATUS[m.bm_status] || 'Status ' + m.bm_status)}</span>` : '—');
+  const ago = (t: string) => new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  return `<section class="card">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><label class="sub">From <input type="date" data-apirange="from" value="${esc(c.from)}" max="${esc(c.to)}"></label><label class="sub">To <input type="date" data-apirange="to" value="${esc(c.to)}" min="${esc(c.from)}"></label></div>
+    <div class="chips" role="group" aria-label="Which accounts">${FILTERS.map((f) => `<button class="press" data-apifilter="${f[0]}" aria-pressed="${f[0] === fl[0]}">${f[1]} (${c.rows.filter(f[2]).length})</button>`).join('')}</div>
+    <p class="sub" style="margin:12px 0"><b>${shown.length}</b> accounts · spend <b>${inr(sum('api_spend'), 'INR')}</b> · results <b>${sum('api_results').toLocaleString('en-IN')}</b></p>
+    <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now</button><button class="btn btn-ghost btn-sm press" data-apisync="backfill" ${state.apiBusy ? 'disabled' : ''}>Backfill older months</button></div>
+    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Fetch data</th><th>Meta (Business Manager)</th><th>Spend</th><th>Results</th></tr></thead><tbody>${shown.map((m: any) => `<tr><td>${esc(name(m.meta_ad_account_id))}</td><td>${choice('ad_account', m.meta_ad_account_id, m.choice)}</td><td>${bm(m)}</td><td>${inr(m.api_spend, 'INR')}</td><td>${m.api_results.toLocaleString('en-IN')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
+    <h3 style="margin:20px 0 8px">Recent runs</h3>
+    ${c.runs.length ? `<ul class="split-list">${c.runs.map((r: any) => `<li><span class="nm">${esc(r.meta_ad_account_id ? name(r.meta_ad_account_id) : 'All accounts')} · ${esc(r.trigger)} · ${esc(r.status)}</span><span class="vl">${esc(ago(r.started_at))}</span></li>`).join('')}</ul>` : '<p class="sub">No runs yet.</p>'}
+  </section>`;
+}
+
+// Test site only: Facebook Pages / Instagram accounts from the API sync, last 7 days through yesterday.
+function viewOrganic(platform: 'facebook' | 'instagram') {
+  const label = platform === 'facebook' ? 'Facebook' : 'Instagram';
+  const c = state.apiCmp;
+  const t = state.orgTotals[platform];
+  if (c === undefined || t === undefined) return `<h1 class="h1">${label}</h1><p class="sub" role="status">Loading…</p>`;
+  if (c === null || c.organic === null || t === null) return `<h1 class="h1">${label}</h1><p class="sub">Organic data is not available yet.</p>`;
+  const NICE: Record<string, string> = { page_media_view: 'Views', page_post_engagements: 'Engagements', page_video_views: 'Video views', reach: 'Reach', views: 'Views', total_interactions: 'Interactions' };
+  const rows = c.organic.filter((o: any) => o.platform === platform).sort((a: any, b: any) => String(a.name || '').localeCompare(String(b.name || '')));
+  const n = (v: number | undefined) => (v == null ? '—' : v.toLocaleString('en-IN'));
+  const choice = (o: any) => `<div class="seg" role="group" aria-label="Fetch data">${['fetch', 'skip'].map((v) => `<button class="press" data-syncchoice="${v}" data-kind="organic" data-id="${esc(o.object_id)}" data-platform="${platform}" aria-pressed="${o.sync_choice === v}">${v === 'fetch' ? 'Fetch' : 'Skip'}</button>`).join('')}</div>`;
+  return `<h1 class="h1">${label}</h1>
+  <section class="card"><p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> accounts · last 7 days through yesterday, from the API sync</p>
+  ${rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Followers</th>${t.metrics.map((m: string) => `<th>${NICE[m] || m}</th>`).join('')}<th>Posts</th><th>Fetch data</th><th>Access</th></tr></thead><tbody>${rows.map((o: any) => `<tr><td>${esc(o.name || 'Unnamed')}</td><td>${n(o.followers ?? undefined)}</td>${t.metrics.map((m: string) => `<td>${n(t.byObject[o.object_id]?.[m])}</td>`).join('')}<td>${n(t.posts[o.object_id] ?? 0)}</td><td>${choice(o)}</td><td>${o.last_error ? `<span class="badge care" title="${esc(o.last_error)}">No access</span>` : '<span class="badge good">OK</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts yet.</p>'}</section>`;
 }
 function activityTab() {
   const a = state.actions;
@@ -1539,7 +1587,7 @@ function render(keepFocus?: string) {
   if (state.screen === 'setpw') { root.innerHTML = viewSetPw(); restoreFocus(keepFocus); return; }
   if (state.screen === 'login') { root.innerHTML = viewLogin(); bindParallax(); restoreFocus(keepFocus); return; }
   if (!isAdmin() && !['client', 'settings'].includes(state.view)) state.view = 'client';
-  const views: Record<string, () => string> = { home: viewHome, meta: viewMeta, access: viewAccess, settings: viewSettings, client: viewClient };
+  const views: Record<string, () => string> = { fb: () => viewOrganic('facebook'), ig: () => viewOrganic('instagram'), home: viewHome, meta: viewMeta, access: viewAccess, settings: viewSettings, client: viewClient };
   const v = state.bootError && state.view !== 'settings' ? bootErrorView : (views[state.view] || viewClient);
   root.innerHTML = `<div class="app ${rail() ? 'collapsed' : ''}">${sidebar()}<div class="scrim-side ${state.sideOpen ? 'open' : ''}" data-side="close"></div><div class="main">${topbar()}<main class="panel" id="panel">${v()}</main></div></div>`;
   if (state.view === 'client') bindTrend();
@@ -1662,6 +1710,11 @@ function navigate(view: string) {
 function afterNavigate() {
   if (state.view === 'access' && isAdmin()) ensurePeople();
   if (state.view === 'settings' && isAdmin()) ensureSync();
+  if ((state.view === 'fb' || state.view === 'ig') && isAdmin()) {
+    const pf = state.view === 'fb' ? 'facebook' : 'instagram';
+    if (state.apiCmp === undefined) loadApiCmp();
+    if (state.orgTotals[pf] === undefined) listOrganicTotals(pf).then((r) => { state.orgTotals[pf] = r; render(); }).catch(() => { state.orgTotals[pf] = null; render(); });
+  }
   ensureData();
 }
 async function ensurePeople(force = false) {
