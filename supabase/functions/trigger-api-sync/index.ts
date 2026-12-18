@@ -56,7 +56,7 @@ async function handle(req: Request): Promise<Response> {
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': 'tsm-portal-trigger-api-sync',
     },
-    body: JSON.stringify({ ref: GH_REF, inputs: { mode, account: '', dry_run: false } }),
+    body: JSON.stringify({ ref: GH_REF, inputs: { mode, dry_run: false } }),
   });
   if (res.status !== 204) {
     const text = (await res.text()).slice(0, 300);
