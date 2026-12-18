@@ -661,8 +661,8 @@ function sidebar() {
       <button class="nav-item press ${state.view === 'home' ? 'active' : ''}" data-go="home" title="Home">${i3d('house', 24)}<span class="lbl">Home</span></button>
       <button class="nav-item press" data-toggle="proj" aria-expanded="${projOpen}" aria-controls="subnav-proj" title="Projects">${i3d('folder', 24)}<span class="lbl">Projects</span>${ph('caret-down', 'caret')}</button>
       <div class="subnav" id="subnav-proj" ${projOpen ? '' : 'hidden'}>
-        <button class="nav-item press ${(apiOnly ? ['apimeta', 'client'] : ['meta', 'client']).includes(state.view) ? 'active' : ''}" data-go="${apiOnly ? 'apimeta' : 'meta'}" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${apiOnly ? (state.apiSync?.fetchTotal ?? '') : clientList().length}</span></button>
-        ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${i3d('chart', 24)}<span class="lbl">FB / IG</span></button>` : ''}
+        <button class="nav-item press ${(apiOnly ? ['apimeta', 'client'] : ['meta', 'client']).includes(state.view) ? 'active' : ''}" data-go="${apiOnly ? 'apimeta' : 'meta'}" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${apiOnly ? (state.apiAccts?.accounts.length ?? '') : clientList().length}</span></button>
+        ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${i3d('chart', 24)}<span class="lbl">FB / IG</span><span class="count">${state.apiAccts?.organic?.length ?? ''}</span></button>` : ''}
         <span class="nav-item is-soon" title="Google Ads, coming soon">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
         <span class="nav-item is-soon" title="SEO, coming soon">${brand('seo', true)}<span class="lbl">SEO</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
       </div>
@@ -1331,7 +1331,6 @@ function viewApiMeta() {
     ['fetch', 'Fetching', (m) => m.choice === 'fetch'],
     ['skip', 'Skipped', (m) => m.choice === 'skip'],
     ['pending', 'Waiting for your choice', (m) => m.choice === 'pending'],
-    ['noportal', 'Not in portal yet', (m) => !m.portal],
   ];
   const fl = FILTERS.find((f) => f[0] === state.apiFilter) || FILTERS[0];
   const q = String(state.q || '').trim().toLowerCase();
@@ -1353,7 +1352,7 @@ function viewSocial() {
   const label = mode === 'facebook' ? 'Facebook' : 'Instagram';
   const d = state.apiAccts;
   const t = state.orgTotals[mode];
-  const toggle = `<div class="seg" role="group" aria-label="Platform"><button class="press" data-socmode="facebook" aria-pressed="${mode === 'facebook'}">Facebook</button><button class="press" data-socmode="instagram" aria-pressed="${mode === 'instagram'}">Instagram</button></div>`;
+  const toggle = `<div class="seg" role="group" aria-label="Platform"><button class="press" data-socmode="facebook" aria-pressed="${mode === 'facebook'}">Facebook${d?.organic ? ` (${d.organic.filter((o: any) => o.platform === 'facebook').length})` : ''}</button><button class="press" data-socmode="instagram" aria-pressed="${mode === 'instagram'}">Instagram${d?.organic ? ` (${d.organic.filter((o: any) => o.platform === 'instagram').length})` : ''}</button></div>`;
   const head = (title: string, back = '') => `<div class="head" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div>${back}<h1 class="h1">${title}</h1></div>${toggle}${rangeBox('data-socrange')}</div>`;
   if (d === undefined || t === undefined) return `<div class="view">${head(label)}<p class="sub" role="status">Loading…</p></div>`;
   if (d === null || d.organic === null || t === null) return `<div class="view">${head(label)}<p class="sub">Organic data is not available yet.</p></div>`;
@@ -1869,6 +1868,7 @@ async function doStartSession(me: Me) {
     state.clients = clients || [];
     state.syncRuns = isAdmin() ? await listSyncRuns(50).catch(() => []) : [];
     state.apiSync = isAdmin() ? await listApiSyncToday().catch(() => null) : null;
+    if (apiOnly && isAdmin()) listApiAccounts().then((r) => { state.apiAccts = r; render(); }).catch(() => {});
     state.canGroups = false;
     state.bootError = null;
   } catch (e) {
