@@ -187,6 +187,7 @@ h2{margin:0;font-size:18px;line-height:1.3;letter-spacing:-.01em;font-weight:600
 
 /* segmented */
 .seg{display:inline-flex;padding:4px;background:var(--sunk);border-radius:999px;gap:4px;flex-wrap:wrap}
+td .seg{flex-wrap:nowrap}
 .seg button{min-height:36px;padding:0 16px;border-radius:999px;font-size:12px;font-weight:500;color:var(--ink-2);white-space:nowrap}
 .seg button[aria-pressed="true"]{background:var(--ink);color:#fff}
 
