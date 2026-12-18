@@ -14,6 +14,15 @@ Local development: http://localhost:5173 (demo: add `?demo=1`). The test site is
 
 Other documents: `WHITEBOARD.md` (one-page picture of the whole system), `CLAUDE.md` (rules and current state, read first), `HANDOFF.md` (earlier session summary), `PLAN.md` (original plan), `DEPLOY.md` (go-live steps), `supabase/AGENT-WRITE-CONTRACT.md` (what the sync agent writes).
 
+## What is new (18 Dec 2026)
+
+- **Meta API sync** (GitHub Actions workflow `meta-sync`): every ad account in the Business Manager, 12:00 AM and 12:00 PM IST, plus manual and backfill runs. Each account is Fetch or Skip (Clients & access, API compare tab). Sync log: table `api_sync_runs`.
+- **Organic data**: Facebook Page and Instagram daily metrics and posts are stored (tables `api_organic_*`). No client-facing screen yet.
+- **API compare tab** (super admin): API numbers next to the old MCP agent's numbers. On live it is switched on with `VITE_ENABLE_API_COMPARE=true`.
+- **Auto sync box** (sidebar): reads the API sync runs and counts accounts set to Fetch. On the test site first (`dev`).
+- **Workflow form**: only mode, scope, range and dry run. Fetch/Skip toggle stays on one line.
+- **Branches**: only `main` (live) and `dev` (test site). New work goes to `dev`, then to `main` when released.
+
 ---
 
 ## 1. How it works (quick view)
