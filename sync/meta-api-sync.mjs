@@ -47,7 +47,7 @@ async function call(url, init) {
     const tooBig = code === 1 && /reduce the amount/i.test(body.error.message || ''); // retrying the same request cannot help
     const retry = !tooBig && ([1, 2, 4, 17, 32, 613].includes(code) || (code >= 80000 && code <= 80014));
     if (!retry || attempt >= 4) {
-      const err = new Error(`Meta ${code}${body.error.error_subcode ? '/' + body.error.error_subcode : ''}: ${body.error.message}`);
+      const err = new Error(`Meta ${code}${body.error.error_subcode ? '/' + body.error.error_subcode : ''}: ${body.error.message}${tooBig ? ` [${String(url).split('?')[0].replace(BASE, '')}]` : ''}`); // path only: tells which call was too big, no token
       err.code = code;
       throw err;
     }
