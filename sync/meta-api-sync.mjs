@@ -44,7 +44,8 @@ async function call(url, init) {
     if (!body.error) return body;
     // 4/17/32/613/80000-80014: rate limits. 1/2: transient. Anything else is real.
     const code = body.error.code;
-    const retry = [1, 2, 4, 17, 32, 613].includes(code) || (code >= 80000 && code <= 80014);
+    const tooBig = code === 1 && /reduce the amount/i.test(body.error.message || ''); // retrying the same request cannot help
+    const retry = !tooBig && ([1, 2, 4, 17, 32, 613].includes(code) || (code >= 80000 && code <= 80014));
     if (!retry || attempt >= 4) {
       const err = new Error(`Meta ${code}${body.error.error_subcode ? '/' + body.error.error_subcode : ''}: ${body.error.message}`);
       err.code = code;

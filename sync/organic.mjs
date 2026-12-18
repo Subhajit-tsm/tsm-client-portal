@@ -124,15 +124,26 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
 
   // scope: which kind of object the metrics are for ('page', 'ig', 'fbpost', 'igmedia:REELS'...), so a metric
   // that is invalid for one kind (e.g. a story) is not dropped for the others.
-  async function insights(scope, path, metrics, params, token) {
+  // sticky=false (date windows): a rejection only affects that call. An old window can fail for a metric that works
+  // for recent days, and one such failure must not switch the metric off for every later account and window.
+  // Per-post metrics are dropped for the rest of the run only after FAIL_LIMIT different posts were rejected.
+  const failCount = new Map();
+  const FAIL_LIMIT = 20;
+  const markBad = (scope, m, sticky) => {
+    if (!sticky) return;
+    const n = (failCount.get(`${scope}:${m}`) ?? 0) + 1;
+    failCount.set(`${scope}:${m}`, n);
+    if (n >= FAIL_LIMIT) bad.add(`${scope}:${m}`);
+  };
+  async function insights(scope, path, metrics, params, token, sticky = true) {
     const ok = metrics.filter((m) => !bad.has(`${scope}:${m}`));
     if (!ok.length) return [];
     try {
       return (await graphOne(`${path}/insights`, { metric: ok.join(','), ...params }, token)).data ?? [];
     } catch (e) {
-      if (e.code !== 100 || ok.length === 1) { if (e.code === 100) bad.add(`${scope}:${ok[0]}`); else throw e; return []; }
+      if (e.code !== 100 || ok.length === 1) { if (e.code === 100) markBad(scope, ok[0], sticky); else throw e; return []; }
       const each = await Promise.all(ok.map((m) => graphOne(`${path}/insights`, { metric: m, ...params }, token)
-        .then((r) => r.data ?? []).catch((err) => { if (err.code === 100) { bad.add(`${scope}:${m}`); return []; } throw err; })));
+        .then((r) => r.data ?? []).catch((err) => { if (err.code === 100) { markBad(scope, m, sticky); return []; } throw err; })));
       return each.flat();
     }
   }
@@ -149,7 +160,9 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   async function igDaily(o, start, stop, isBackfill) {
     const out = [];
     for (const [s, e] of windows(start, stop, 30)) { // IG allows at most 30 days per call
-      const data = await insights('ig', o.object_id, IG_SERIES, { period: 'day', since: s, until: addDays(e, 1) }, o.token);
+      // follower_count is only served for the last 30 days, so older windows ask for reach alone.
+      const series = e >= addDays(yesterday, -29) ? IG_SERIES : IG_SERIES.filter((m) => m !== 'follower_count');
+      const data = await insights('ig', o.object_id, series, { period: 'day', since: s, until: addDays(e, 1) }, o.token, false);
       for (const r of flattenDaily(data)) if (r.date >= s && r.date <= e) out.push({ platform: 'instagram', object_id: o.object_id, ...r });
     }
     // total_value metrics are one number per span: ask one day at a time (recent days only, not in backfill).
@@ -162,10 +175,18 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     return out;
   }
 
+  // Meta sometimes answers "reduce the amount of data" for a big account: retry with smaller pages.
+  async function pagedGraph(path, params) {
+    for (const limit of ['100', '25', '10']) {
+      try { return await graph(path, { ...params, limit }); }
+      catch (e) { if (!(e.code === 1 && /reduce the amount/i.test(e.message)) || limit === '10') throw e; }
+    }
+  }
+
   async function fbPosts(o, since) {
-    const posts = await graph(`${o.object_id}/posts`, {
+    const posts = await pagedGraph(`${o.object_id}/posts`, {
       fields: 'id,created_time,message,permalink_url,status_type,shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)',
-      since, limit: '100', access_token: o.token, // Page posts allow at most 100 per page of results
+      since, access_token: o.token, // Page posts allow at most 100 per page of results
     });
     const rows = await pool(posts, 4, async (p) => {
       const m = lifetimeValues(await insights('fbpost', p.id, FB_POST, { period: 'lifetime' }, o.token));
@@ -179,9 +200,9 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   }
 
   async function igMedia(o, since) {
-    const media = await graph(`${o.object_id}/media`, {
+    const media = await pagedGraph(`${o.object_id}/media`, {
       fields: 'id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count',
-      since, limit: '100', access_token: o.token,
+      since, access_token: o.token,
     });
     const rows = await pool(media, 4, async (p) => {
       const reels = p.media_product_type === 'REELS';
