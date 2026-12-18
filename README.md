@@ -240,7 +240,7 @@ Edge Functions are deployed to Supabase (not Cloudflare). Secrets live in Supaba
 ## 10. Changelog
 
 **15 Dec 2026**
-- Lost client: a super admin can mark accounts Lost or Active (single, or tick several and bulk mark) in Meta access and Clients; lost accounts are listed apart with counts in Meta Ads and Meta access. Only super admins see it. Migration `0014_client_status.sql` (new table, super-admin-only RLS) is written but not applied; until it is, nothing shows as lost.
+- Lost client: a super admin can mark accounts Lost or Active (single, or tick several and bulk mark) in Meta access and Clients; lost accounts are listed apart with counts in Meta Ads and Meta access. Only super admins see it. On by default (flag `VITE_ENABLE_LOST_CLIENT`; set it to `false` to hide it). Migration `0014_client_status.sql` (new table, super-admin-only RLS) is applied on live.
 - Client sidebar: Projects > Meta Ads (expandable, lists the login's accounts, plus All accounts when there are two or more), Google Ads and SEO marked Soon. Per-account list and standalone All accounts item removed from the sidebar; the dashboard dropdown keeps the combined All accounts option.
 - Combined All accounts campaign table and cards show the account name beside each campaign.
 - A client login that loads with fewer than two accounts re-reads the list once after about 2.5 seconds.
@@ -260,4 +260,4 @@ Edge Functions are deployed to Supabase (not Cloudflare). Secrets live in Supaba
 - Meta access tab: every ad account the Meta login can see and its state, with Add to portal.
 - Campaign status badges (migration 0008), client groups (0009), dates in IST, per-account daily rows (0007), UI audit.
 
-Migrations 0011 (roles) and 0013 (drop group managers) are applied on the live project, as is 0012 (group managers, later dropped by 0013). 0014 (lost client) is written but not applied. The applied list is the Supabase migration history; the repo files are the source.
+Migrations 0011 (roles) and 0013 (drop group managers) are applied on the live project, as is 0012 (group managers, later dropped by 0013). 0014 (lost client) is applied on live. The applied list is the Supabase migration history; the repo files are the source.
