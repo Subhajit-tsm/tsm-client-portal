@@ -1186,6 +1186,12 @@ export async function listAdminActions(limit = 100): Promise<AdminAction[] | nul
 }
 
 // Admin: put a client in the group called `name` (created if new), or take it out with null.
+export async function deleteGroup(id: string): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Deleting a group')
+  const { error } = await db().from('client_groups').delete().eq('id', id) // clients keep their accounts; group_id is set to null
+  if (error) fail('Could not delete the group', error)
+}
+
 export async function setClientGroup(clientId: string, name: string | null): Promise<void> {
   if (isDemo()) throw demo.readOnlyError('Changing groups')
   const sb = db()

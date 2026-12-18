@@ -4,7 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
-  apiCompareEnabled, apiOnly, listOrganicTotals, listApiAccounts, type ApiAcct, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
+  apiCompareEnabled, apiOnly, listOrganicTotals, listApiAccounts, type ApiAcct, deleteGroup, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -78,6 +78,8 @@ const LOW_FUNDS_DAYS = 5;
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const i3d = (k: string, s = 28, alt = '') => (I3D[k] ? `<img class="i3d" src="${I3D[k]}" width="${s}" height="${s}" alt="${alt}" loading="lazy" decoding="async">` : '');
 const ph = (n: string, cls = '') => `<i class="ph ph-${n} ${cls}" aria-hidden="true"></i>`;
+// Facebook and Instagram logos side by side (sidebar entry of the test site).
+const FBIG_ICON = '<span class="brand-ic"><svg width="26" height="24" viewBox="0 0 26 24" aria-hidden="true"><circle cx="8" cy="12" r="7.5" fill="#1877F2"/><path fill="#fff" d="M9.1 19.5v-6.2h2.1l.3-2.4H9.1V9.4c0-.7.2-1.2 1.2-1.2h1.3V6.1c-.2 0-1-.1-1.9-.1-1.9 0-3.1 1.100-3.1 3.200v1.700H4.600v2.400h2v6.200z"/><defs><linearGradient id="ig" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#FEDA75"/><stop offset=".35" stop-color="#FA7E1E"/><stop offset=".6" stop-color="#D62976"/><stop offset="1" stop-color="#4F5BD5"/></linearGradient></defs><rect x="14" y="8" width="11" height="11" rx="3.200" fill="url(#ig)"/><circle cx="19.500" cy="13.500" r="2.500" fill="none" stroke="#fff" stroke-width="1.100"/><circle cx="22.200" cy="10.700" r=".7" fill="#fff"/></svg></span>';
 const brand = (k: keyof typeof ASSET, crop?: boolean) => `<span class="brand-ic ${crop ? 'crop' : ''}"><img src="${ASSET[k]}" alt="" height="24"></span>`;
 const errMsg = (e: unknown) => (e && (e as Error).message) || String(e) || 'Something went wrong.';
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -119,7 +121,7 @@ const greeting = () => { const h = istHour(new Date()); return h < 12 ? 'Good mo
 const dlt = (a: number | null, b: number | null) => (a != null && b != null && b !== 0 ? (a - b) / b : null);
 const isAdmin = () => state.role === 'admin'; // staff: super admin or admin
 const isSuper = () => state.me?.role === 'super_admin';
-const canGroups = () => isSuper() || state.canGroups;
+const canGroups = () => isAdmin(); // super admins and admins can add, edit and delete groups
 const ROLE_LABEL: Record<Role, string> = { super_admin: 'Super admin', admin: 'Admin', client: 'Client' };
 
 /* ---------- state ---------- */
@@ -613,6 +615,21 @@ function snapshotNote() {
   if (!s || !s.date_start || !s.date_stop) return '';
   return `<p class="note" style="margin:12px 0 0">Data period: ${esc(fmtRange(parseISO(s.date_start), parseISO(s.date_stop)))} · synced ${fmtDT(s.synced_at)}</p>`;
 }
+// Test site: the sync log lists the API runs (one line per run, all accounts of that run folded together).
+function apiLogRows(): string {
+  const groups = new Map<string, { at: string; trigger: string; ok: number; bad: number; running: number }>();
+  for (const r of state.apiSync.runs as { trigger: string; started_at: string; status: string }[]) {
+    const k = `${r.trigger}|${r.started_at.slice(0, 15)}`; // 10-minute bucket
+    const g = groups.get(k) ?? { at: r.started_at, trigger: r.trigger, ok: 0, bad: 0, running: 0 };
+    if (r.started_at < g.at) g.at = r.started_at;
+    if (r.status === 'failed') g.bad++; else if (r.status === 'running') g.running++; else g.ok++;
+    groups.set(k, g);
+  }
+  const rows = [...groups.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 6);
+  if (!rows.length) return '<p class="muted">No API runs in the last 36 hours.</p>';
+  const nm: Record<string, string> = { schedule: 'Scheduled', manual: 'Manual', backfill: 'Backfill' };
+  return rows.map((g) => `<div class="r"><div class="t"><b>${fmtDT(g.at)} · ${nm[g.trigger] || g.trigger}</b><span>${g.ok + g.bad + g.running} accounts · ${g.ok} updated${g.bad ? ` · ${g.bad} failed` : ''}</span></div><span class="badge ${g.bad ? 'care' : g.running ? 'n' : 'good'}">${g.bad ? 'Partly failed' : g.running ? 'Running' : 'Done'}</span></div>`).join('');
+}
 function datePop(where: string) {
   const open = state.dateOpen === where;
   const R = rangeInfo();
@@ -662,7 +679,7 @@ function sidebar() {
       <button class="nav-item press" data-toggle="proj" aria-expanded="${projOpen}" aria-controls="subnav-proj" title="Projects">${i3d('folder', 24)}<span class="lbl">Projects</span>${ph('caret-down', 'caret')}</button>
       <div class="subnav" id="subnav-proj" ${projOpen ? '' : 'hidden'}>
         <button class="nav-item press ${(apiOnly ? ['apimeta', 'client'] : ['meta', 'client']).includes(state.view) ? 'active' : ''}" data-go="${apiOnly ? 'apimeta' : 'meta'}" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${apiOnly ? (state.apiAccts?.accounts.length ?? '') : clientList().length}</span></button>
-        ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${i3d('chart', 24)}<span class="lbl">FB / IG</span><span class="count">${state.apiAccts?.organic?.length ?? ''}</span></button>` : ''}
+        ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${FBIG_ICON}<span class="lbl">FB / IG</span><span class="count">${state.apiAccts?.organic?.length ?? ''}</span></button>` : ''}
         <span class="nav-item is-soon" title="Google Ads, coming soon">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
         <span class="nav-item is-soon" title="SEO, coming soon">${brand('seo', true)}<span class="lbl">SEO</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
       </div>
@@ -693,7 +710,7 @@ function sidebar() {
     </nav>${syncCard()}</aside>`;
 }
 function topbar() {
-  const showDate = ['home', 'meta', 'client'].includes(state.view);
+  const showDate = ['home', 'meta', 'client', 'social'].includes(state.view);
   const R = rangeInfo();
   const me = state.me || { full_name: '', email: '' };
   const who = isAdmin() ? (me.full_name || 'Admin') : (me.full_name || me.email);
@@ -826,11 +843,11 @@ function viewHome() {
         <li>Items clear on their own once the next sync succeeds or funds are topped up.</li></ul></details>
     </div>
       <div class="card sync-log"><div class="card-h"><div class="ttl">${i3d('sync', 32)}<div><h2>Sync log</h2><p>Latest runs, newest first</p></div></div></div>
-        <div class="rows">${state.syncRuns.slice(0, 5).map((r: SyncRun) => `<div class="r"><div class="t"><b>${fmtDT(r.started_at)} · ${r.trigger === 'manual' ? 'Manual' : 'Scheduled'}</b><span>${esc(r.requested_by_email || 'Scheduled run')}${r.note ? ' · ' + esc(r.note) : ''}</span></div><span class="badge ${r.status === 'ok' ? 'good' : r.status === 'failed' ? 'care' : 'n'}">${r.status === 'ok' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</span></div>`).join('') || '<p class="muted">No runs recorded yet.</p>'}</div>
-        ${state.syncRuns.length > 5 ? `<details class="how"><summary class="press">Show ${state.syncRuns.length - 5} older ${pl(state.syncRuns.length - 5, 'run', 'runs')}</summary><div class="rows">${state.syncRuns.slice(5).map((r: SyncRun) => `<div class="r"><div class="t"><b>${fmtDT(r.started_at)} · ${r.trigger === 'manual' ? 'Manual' : 'Scheduled'}</b><span>${esc(r.requested_by_email || 'Scheduled run')}${r.note ? ' · ' + esc(r.note) : ''}</span></div><span class="badge ${r.status === 'ok' ? 'good' : r.status === 'failed' ? 'care' : 'n'}">${r.status === 'ok' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</span></div>`).join('')}</div></details>` : ''}</div>
+        <div class="rows">${apiOnly && state.apiSync ? apiLogRows() : state.syncRuns.slice(0, 5).map((r: SyncRun) => `<div class="r"><div class="t"><b>${fmtDT(r.started_at)} · ${r.trigger === 'manual' ? 'Manual' : 'Scheduled'}</b><span>${esc(r.requested_by_email || 'Scheduled run')}${r.note ? ' · ' + esc(r.note) : ''}</span></div><span class="badge ${r.status === 'ok' ? 'good' : r.status === 'failed' ? 'care' : 'n'}">${r.status === 'ok' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</span></div>`).join('') || '<p class="muted">No runs recorded yet.</p>'}</div>
+        ${!(apiOnly && state.apiSync) && state.syncRuns.length > 5 ? `<details class="how"><summary class="press">Show ${state.syncRuns.length - 5} older ${pl(state.syncRuns.length - 5, 'run', 'runs')}</summary><div class="rows">${state.syncRuns.slice(5).map((r: SyncRun) => `<div class="r"><div class="t"><b>${fmtDT(r.started_at)} · ${r.trigger === 'manual' ? 'Manual' : 'Scheduled'}</b><span>${esc(r.requested_by_email || 'Scheduled run')}${r.note ? ' · ' + esc(r.note) : ''}</span></div><span class="badge ${r.status === 'ok' ? 'good' : r.status === 'failed' ? 'care' : 'n'}">${r.status === 'ok' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</span></div>`).join('')}</div></details>` : ''}</div>
     </div>
     <div class="stack">
-      <div class="card"><div class="card-h"><div class="ttl">${i3d('calendar', 32)}<div><h2>Today's syncs</h2><p>Scheduled agent runs, IST</p></div></div></div>
+      <div class="card"><div class="card-h"><div class="ttl">${i3d('calendar', 32)}<div><h2>Today's syncs</h2><p>${apiOnly ? 'Scheduled runs, IST' : 'Scheduled agent runs, IST'}</p></div></div></div>
         <div class="sync-today">
           ${slots.map((s) => `<div class="st-row">${i3d(s.ic === 'done' ? 'done' : s.ic === 'sync' ? 'sync' : 'pending', 28)}<div class="t"><b>${s.label}</b><span>${s.label === '12:00 AM' ? amLine : pmLine}</span></div><span class="badge ${s.badge}">${s.txt}</span></div>`).join('')}
         </div></div>
@@ -1351,9 +1368,10 @@ function viewSocial() {
   const mode = state.socMode;
   const label = mode === 'facebook' ? 'Facebook' : 'Instagram';
   const d = state.apiAccts;
-  const t = state.orgTotals[mode];
+  const R = rangeInfo();
+  const t = state.orgTotals[`${mode}|${R.fromS}|${R.toS}`];
   const toggle = `<div class="seg" role="group" aria-label="Platform"><button class="press" data-socmode="facebook" aria-pressed="${mode === 'facebook'}">Facebook${d?.organic ? ` (${d.organic.filter((o: any) => o.platform === 'facebook').length})` : ''}</button><button class="press" data-socmode="instagram" aria-pressed="${mode === 'instagram'}">Instagram${d?.organic ? ` (${d.organic.filter((o: any) => o.platform === 'instagram').length})` : ''}</button></div>`;
-  const head = (title: string, back = '') => `<div class="head" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div>${back}<h1 class="h1">${title}</h1></div>${toggle}${rangeBox('data-socrange')}</div>`;
+  const head = (title: string, back = '') => `<div class="head" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div>${back}<h1 class="h1">${title}</h1></div>${toggle}</div>`;
   if (d === undefined || t === undefined) return `<div class="view">${head(label)}<p class="sub" role="status">Loading…</p></div>`;
   if (d === null || d.organic === null || t === null) return `<div class="view">${head(label)}<p class="sub">Organic data is not available yet.</p></div>`;
   const rows = d.organic.filter((o: any) => o.platform === mode).sort((a: any, b: any) => String(a.name || '').localeCompare(String(b.name || '')));
@@ -1373,10 +1391,11 @@ function viewSocial() {
   ${rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Access</th><th>Fetch data</th></tr></thead><tbody>${rows.map((o: any) => `<tr class="row-link" data-socopen="${esc(o.object_id)}"><td>${esc(o.name || 'Unnamed')}</td><td>${access(o)}</td><td>${choiceSeg('organic', o.object_id, o.sync_choice, mode)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts yet.</p>'}</section></div>`;
 }
 function loadSocial() {
-  loadRangeDefaults();
+  const R = rangeInfo();
   const pf = state.socMode;
+  const key = `${pf}|${R.fromS}|${R.toS}`;
   if (state.apiAccts === undefined) listApiAccounts().then((r) => { state.apiAccts = r; render(); }).catch(() => { state.apiAccts = null; render(); });
-  if (state.orgTotals[pf] === undefined) listOrganicTotals(pf, state.apiFrom, state.apiTo).then((r) => { state.orgTotals[pf] = r; render(); }).catch(() => { state.orgTotals[pf] = null; render(); });
+  if (state.orgTotals[key] === undefined) listOrganicTotals(pf, R.fromS, R.toS).then((r) => { state.orgTotals[key] = r; render(); }).catch(() => { state.orgTotals[key] = null; render(); });
 }
 function activityTab() {
   const a = state.actions;
@@ -1500,7 +1519,7 @@ function modalHTML() {
       <div class="field"><label for="gname">Group name</label><input id="gname" name="gname" value="${esc(g?.name || '')}" placeholder="e.g. Overbooked Academy" autocomplete="off" ${g ? 'readonly' : ''} required></div>
       <div class="checks">${clientList().map((c) => `<label class="check"><input type="checkbox" name="gc" value="${esc(c.id)}" ${members.has(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('')}</div>
       <p class="form-error" id="modalErr" role="alert"></p>
-      <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Save group</button></div>
+      <div class="modal-f">${g ? `<button type="button" class="btn btn-quiet btn-remove press" data-delgroup="${esc(g.id)}">Delete group</button>` : ''}<button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Save group</button></div>
     </form></div>`;
   }
   if (kind === 'edit') {
@@ -1608,11 +1627,27 @@ function restoreFocus(sel?: string) {
   const el = document.querySelector<HTMLElement>(sel);
   if (el) { el.focus(); const i = el as HTMLInputElement; if (i.setSelectionRange && i.value != null) i.setSelectionRange(i.value.length, i.value.length); }
 }
+// Each page keeps its own date range: picking one on a client page must not change Home or another client.
+const rangeByScope: Record<string, { preset: string; custom: { from: string; to: string } | null }> = {};
+let lastScope = '';
+function syncRangeScope(): boolean {
+  const scope = state.view === 'client' ? `c:${state.accountId}` : state.view === 'home' ? 'home' : 'other';
+  if (scope === lastScope) return false;
+  if (lastScope) rangeByScope[lastScope] = { preset: state.preset, custom: state.custom };
+  lastScope = scope;
+  const dp = store.get('tsm.defaultRange');
+  const r = rangeByScope[scope] ?? { preset: dp && PRESETS[dp] ? dp : '30d', custom: null };
+  const changed = r.preset !== state.preset || r.custom?.from !== state.custom?.from || r.custom?.to !== state.custom?.to;
+  state.preset = r.preset; state.custom = r.custom;
+  return changed;
+}
+
 function render(keepFocus?: string) {
   if (state.screen === 'boot') { root.innerHTML = splash(); return; }
   if (state.screen === 'setpw') { root.innerHTML = viewSetPw(); restoreFocus(keepFocus); return; }
   if (state.screen === 'login') { root.innerHTML = viewLogin(); bindParallax(); restoreFocus(keepFocus); return; }
   if (!isAdmin() && !['client', 'settings'].includes(state.view)) state.view = 'client';
+  if (syncRangeScope()) queueMicrotask(() => { void ensureData(); });
   const views: Record<string, () => string> = { apimeta: viewApiMeta, social: viewSocial, home: viewHome, meta: viewMeta, access: viewAccess, settings: viewSettings, client: viewClient };
   const v = state.bootError && state.view !== 'settings' ? bootErrorView : (views[state.view] || viewClient);
   root.innerHTML = `<div class="app ${rail() ? 'collapsed' : ''}">${sidebar()}<div class="scrim-side ${state.sideOpen ? 'open' : ''}" data-side="close"></div><div class="main">${topbar()}<main class="panel" id="panel">${v()}</main></div></div>`;
@@ -1706,6 +1741,7 @@ function closeDate(returnFocus = true) {
 function applyRange(where: string) {
   state.dateOpen = null;
   document.body.classList.remove('sheet-open');
+  if (state.view === 'social' && apiOnly) loadSocial();
   render();
   (document.querySelector(`[data-date="${where}"]`) as HTMLElement)?.focus();
   ensureData();
@@ -2189,6 +2225,14 @@ document.addEventListener('click', (e) => {
   if (d.socmode) { state.socMode = d.socmode as any; state.socSel = null; loadSocial(); render(); return; }
   if (d.socopen) { state.socSel = d.socopen; render(); return; }
   if (d.socback !== undefined) { state.socSel = null; render(); return; }
+  if (d.delgroup) {
+    const g = listKnownGroups().find((x) => x.id === d.delgroup);
+    if (!g || !window.confirm(`Delete the group "${g.name}"? Its accounts stay; they just leave the group.`)) return;
+    deleteGroup(g.id)
+      .then(async () => { state.accounts = await listAccounts(); state.groupAccts = listGroupAccounts(state.accounts); toast('Group deleted'); closeModal(); render(); })
+      .catch((e) => toast(errMsg(e), 'error'));
+    return;
+  }
   if (d.openapi) {
     const row = state.apiAccts?.accounts.find((r: ApiAcct) => r.id === d.openapi);
     if (!row) return;
