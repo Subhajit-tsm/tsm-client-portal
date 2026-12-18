@@ -8,9 +8,9 @@ A web portal where Thinksurf Media (TSM) clients see how much they spent on Meta
 
 | | URL | Worker | Deployed from | Command |
 |---|---|---|---|---|
-| **Live** | https://tsm-client-portal.subhajit-ghosh.workers.dev | `tsm-client-portal` | `main` | `npm run deploy:live` |
+| **Test site** | https://tsm-client-portal-staging.subhajit-ghosh.workers.dev | `tsm-client-portal-staging` | `dev` | `npm run deploy:staging` |
 
-Local development: http://localhost:5173 (demo: add `?demo=1`). The test site is described in the `dev` branch README.
+Local development: http://localhost:5173 (demo: add `?demo=1`). The live site is described in the `main` branch README.
 
 Other documents: `WHITEBOARD.md` (one-page picture of the whole system), `CLAUDE.md` (rules and current state, read first), `HANDOFF.md` (earlier session summary), `PLAN.md` (original plan), `DEPLOY.md` (go-live steps), `supabase/AGENT-WRITE-CONTRACT.md` (what the sync agent writes).
 
@@ -24,7 +24,7 @@ Other documents: `WHITEBOARD.md` (one-page picture of the whole system), `CLAUDE
 - **Campaign breakdown**: the Objective column is removed (live and test).
 - **Date range per page**: choosing a range on one client no longer changes Home or other clients.
 - **Groups**: super admins and admins can add, edit and delete groups.
-- **API compare tab**: removed from the live site (the API sync's data is shown on the test site).
+- **Clients tab (test site)**: Meta Ads, Facebook and Instagram sub-tabs; link a Page or Instagram account to a client (with suggested matches by name), mark lost. The Meta access tab is hidden on the test site.
 - **Workflow form**: only mode, scope, range and dry run. Fetch/Skip toggle stays on one line.
 - **Branches**: only `main` (live) and `dev` (test site). New work goes to `dev`, then to `main` when released.
 
