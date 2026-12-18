@@ -938,6 +938,21 @@ export async function getDaily(accountId: string, from: string, to: string): Pro
   }))
 }
 
+// Auto sync box: runs of the API sync (api_sync_runs, one row per account per run) from the last 36 hours, and how many accounts are set to Fetch.
+// Returns null before migration 0017 or on any read error, so the box falls back to the old agent log.
+export interface ApiRunRow { trigger: string; started_at: string; status: string; meta_ad_account_id: string | null }
+export async function listApiSyncToday(): Promise<{ runs: ApiRunRow[]; fetchTotal: number } | null> {
+  if (isDemo()) return null
+  const sb = db()
+  const since = new Date(Date.now() - 36 * 3600 * 1000).toISOString()
+  const [r, t] = await Promise.all([
+    sb.from('api_sync_runs').select('trigger,started_at,status,meta_ad_account_id').gte('started_at', since).order('started_at', { ascending: false }).limit(1000),
+    sb.from('api_ad_accounts').select('meta_ad_account_id', { count: 'exact', head: true }).eq('sync_choice', 'fetch'),
+  ])
+  if (r.error || t.error) return null
+  return { runs: (r.data ?? []) as ApiRunRow[], fetchTotal: t.count ?? 0 }
+}
+
 export async function listSyncRuns(limit = 20): Promise<SyncRun[]> {
   const n = Math.min(Math.max(1, Math.floor(limit)), 200)
   if (isDemo()) return demo.listSyncRuns(n)

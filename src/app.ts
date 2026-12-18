@@ -4,7 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
-  apiCompareEnabled, listApiCompare, triggerApiSync, setSyncChoice,
+  apiCompareEnabled, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -132,6 +132,7 @@ const state: any = {
   clients: [] as Client[],
   people: null as Person[] | null,
   syncRuns: [] as SyncRun[],
+  apiSync: null as Awaited<ReturnType<typeof listApiSyncToday>>,
   view: 'home',
   clientId: null as string | null,
   accountId: null as string | null,
@@ -557,7 +558,15 @@ function slotState(s: any) {
 function todaySlots() {
   if (isAdmin()) {
     const now = new Date();
-    const todays = state.syncRuns.filter((r: SyncRun) => r.trigger === 'scheduled' && r.started_at && sameISTDay(new Date(r.started_at), now));
+    // API sync rows are one per account: fold each scheduled run (same hour, same half of the day) into one entry.
+    const slotKey = (t: string) => t.slice(0, 13) + (istHour(new Date(t)) < 12 ? 'am' : 'pm');
+    const api = (state.apiSync?.runs ?? []).filter((r) => r.trigger === 'schedule' && sameISTDay(new Date(r.started_at), now));
+    const apiRuns: SyncRun[] = [...new Set(api.map((r) => slotKey(r.started_at)))].map((k) => {
+      const rows = api.filter((r) => slotKey(r.started_at) === k);
+      const status = rows.some((r) => r.status === 'running') ? 'running' : rows.some((r) => r.status === 'success') ? 'ok' : 'failed';
+      return { id: k, trigger: 'scheduled', requested_by_email: null, started_at: rows[rows.length - 1].started_at, finished_at: null, status, note: null } as SyncRun;
+    });
+    const todays = [...state.syncRuns, ...apiRuns].filter((r: SyncRun) => r.trigger === 'scheduled' && r.started_at && sameISTDay(new Date(r.started_at), now));
     const pick = (lo: number, hi: number) => todays
       .filter((r: SyncRun) => { const h = istHour(new Date(r.started_at)); return h >= lo && h < hi; })
       .sort((a: SyncRun, b: SyncRun) => (a.started_at < b.started_at ? 1 : -1))[0];
@@ -625,8 +634,10 @@ function syncCard() {
   const slots = todaySlots();
   let summary = '';
   if (isAdmin()) {
-    const ok = state.accounts.filter(syncedToday).length;
-    summary = `<p>${ok} of ${state.accounts.length} ${pl(state.accounts.length, 'account', 'accounts')} updated today</p>`;
+    const a = state.apiSync;
+    const ok = a ? new Set(a.runs.filter((r) => r.status === 'success' && r.meta_ad_account_id && sameISTDay(new Date(r.started_at), new Date())).map((r) => r.meta_ad_account_id)).size : state.accounts.filter(syncedToday).length;
+    const total = a ? a.fetchTotal : state.accounts.length;
+    summary = `<p>${ok} of ${total} ${pl(total, 'account', 'accounts')} updated today</p>`;
   }
   const label = slots.map((s) => `${s.label} ${s.txt}`).join(', ');
   return `<div class="sync-card" role="group" aria-label="Auto sync today: ${esc(label)}" title="Auto sync today">
@@ -1661,7 +1672,7 @@ async function ensurePeople(force = false) {
   render();
 }
 async function ensureSync() {
-  try { state.syncRuns = await listSyncRuns(50); }
+  try { state.syncRuns = await listSyncRuns(50); state.apiSync = await listApiSyncToday().catch(() => null); }
   catch (e) { state.dataError = errMsg(e); }
   render();
 }
@@ -1780,6 +1791,7 @@ async function doStartSession(me: Me) {
     state.groupAccts = listGroupAccounts(state.accounts);
     state.clients = clients || [];
     state.syncRuns = isAdmin() ? await listSyncRuns(50).catch(() => []) : [];
+    state.apiSync = isAdmin() ? await listApiSyncToday().catch(() => null) : null;
     state.canGroups = false;
     state.bootError = null;
   } catch (e) {
