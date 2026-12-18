@@ -20,7 +20,8 @@ Other documents: `WHITEBOARD.md` (one-page picture of the whole system), `CLAUDE
 - **Organic data**: Facebook Page and Instagram daily metrics and posts are stored (tables `api_organic_*`). No client-facing screen yet.
 - **API compare tab** (super admin): API numbers next to the old MCP agent's numbers. On live it is switched on with `VITE_ENABLE_API_COMPARE=true`.
 - **Auto sync box** (sidebar): reads the API sync runs and counts accounts set to Fetch. On the test site first (`dev`).
-- **Test site only (`dev`, not on live yet)**: Projects now has Facebook and Instagram pages (followers, 7-day views, reach, engagement, posts, Fetch/Skip). The API compare tab became "API data": API numbers only, no MCP comparison.
+- **Test site only (`dev`, not on live yet)**: every number comes from the API sync, none from the MCP agent. Meta Ads lists every API account (Fetch/Skip, Fetch now with a date range, Add to portal) and each account's dashboard reads API data. One FB / IG project (Facebook | Instagram) with an account page: followers, views, engagement, posts, access.
+- **Campaign breakdown**: the Objective column is removed (live and test).
 - **Workflow form**: only mode, scope, range and dry run. Fetch/Skip toggle stays on one line.
 - **Branches**: only `main` (live) and `dev` (test site). New work goes to `dev`, then to `main` when released.
 
