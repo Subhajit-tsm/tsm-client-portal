@@ -21,6 +21,15 @@ const IG_REELS_EXTRA = ['ig_reels_avg_watch_time', 'ig_reels_video_view_total_ti
 
 const TZ = 'Asia/Kolkata';
 const bad = new Set(); // 'scope:metric' Meta rejected in this run (logged once at the end)
+// Declared at module level: the per-account fetch starts before the helper functions inside syncOrganic are reached.
+const failCount = new Map();
+const FAIL_LIMIT = 20;
+const markBad = (scope, m, sticky) => {
+  if (!sticky) return;
+  const n = (failCount.get(`${scope}:${m}`) ?? 0) + 1;
+  failCount.set(`${scope}:${m}`, n);
+  if (n >= FAIL_LIMIT) bad.add(`${scope}:${m}`);
+};
 
 export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONCURRENCY, RANGE = '' }) {
   const yesterday = addDays(dayIn(TZ), -1);
@@ -127,14 +136,6 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   // sticky=false (date windows): a rejection only affects that call. An old window can fail for a metric that works
   // for recent days, and one such failure must not switch the metric off for every later account and window.
   // Per-post metrics are dropped for the rest of the run only after FAIL_LIMIT different posts were rejected.
-  const failCount = new Map();
-  const FAIL_LIMIT = 20;
-  const markBad = (scope, m, sticky) => {
-    if (!sticky) return;
-    const n = (failCount.get(`${scope}:${m}`) ?? 0) + 1;
-    failCount.set(`${scope}:${m}`, n);
-    if (n >= FAIL_LIMIT) bad.add(`${scope}:${m}`);
-  };
   async function insights(scope, path, metrics, params, token, sticky = true) {
     const ok = metrics.filter((m) => !bad.has(`${scope}:${m}`));
     if (!ok.length) return [];
