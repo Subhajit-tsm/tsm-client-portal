@@ -1337,13 +1337,12 @@ function viewApiMeta() {
   const q = String(state.q || '').trim().toLowerCase();
   const shown = d.accounts.filter(fl[2]).filter((m: ApiAcct) => !q || `${m.name} ${m.id}`.toLowerCase().includes(q));
   const bm = (m: ApiAcct) => (m.bm_status !== null ? `<span class="badge ${m.bm_status === 1 || m.bm_status === 201 ? 'good' : 'care'}">${esc(BM_STATUS[m.bm_status] || 'Status ' + m.bm_status)}</span>` : '<span class="badge n">Not in Business Manager</span>');
-  const open = (m: ApiAcct) => (m.portal && m.client_id ? `<button class="btn btn-ghost btn-sm press" data-open="${esc(m.client_id)}">Open dashboard</button>` : `<button class="btn btn-ghost btn-sm press" data-addapi="${esc(m.id)}">Add to portal</button>`);
   const range = [['last_7', 'Last 7 days'], ['last_14', 'Last 14 days'], ['last_28', 'Last 28 days'], ['last_30', 'Last 30 days'], ['this_month', 'This month'], ['last_month', 'Last month'], ['last_90', 'Last 90 days'], ['last_180', 'Last 6 months'], ['last_365', 'Last 1 year'], ['lifetime', 'Lifetime']];
   return `<div class="view"><div class="head" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div><h1 class="h1">Meta Ads</h1><p class="sub">${d.accounts.length} accounts from the API sync</p></div></div>
   <section class="card">
     <div class="chips" role="group" aria-label="Which accounts">${FILTERS.map((f) => `<button class="press" data-apifilter="${f[0]}" aria-pressed="${f[0] === fl[0]}">${f[1]} (${d.accounts.filter(f[2]).length})</button>`).join('')}</div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0"><label class="sub">Fetch dates <select data-fetchrange>${range.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now</button></div>
-    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th><th>Fetch data</th><th></th></tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr><td>${esc(m.name)}</td><td>${bm(m)}</td><td>${m.choice ? choiceSeg('ad_account', m.id, m.choice) : '—'}</td><td>${open(m)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
+    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th><th>Fetch data</th></tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr class="row-link" data-openapi="${esc(m.id)}"><td>${esc(m.name)}</td><td>${bm(m)}</td><td>${m.choice ? choiceSeg('ad_account', m.id, m.choice) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
   </section></div>`;
 }
 
@@ -1966,7 +1965,7 @@ async function handleForgot() {
 document.addEventListener('click', (e) => {
   const target = e.target as HTMLElement;
   if (target === scrim) { closeModal(); return; }
-  const b = target.closest('button,[data-open],[data-side]') as HTMLElement | null;
+  const b = target.closest('button,[data-open],[data-openapi],[data-socopen],[data-side]') as HTMLElement | null;
   if (state.dateOpen && !target.closest('.pop-anchor .pop,[data-date]')) closeDate(false);
   if (!b) return;
   const d = b.dataset;
@@ -2190,13 +2189,15 @@ document.addEventListener('click', (e) => {
   if (d.socmode) { state.socMode = d.socmode as any; state.socSel = null; loadSocial(); render(); return; }
   if (d.socopen) { state.socSel = d.socopen; render(); return; }
   if (d.socback !== undefined) { state.socSel = null; render(); return; }
-  if (d.addapi) {
-    const row = state.apiAccts?.accounts.find((r: ApiAcct) => r.id === d.addapi);
+  if (d.openapi) {
+    const row = state.apiAccts?.accounts.find((r: ApiAcct) => r.id === d.openapi);
     if (!row) return;
-    (b as HTMLButtonElement).disabled = true;
+    const go = (cid: string) => { state.clientId = cid; state.accountId = row.id; state.view = 'client'; render(); window.scrollTo(0, 0); afterNavigate(); };
+    if (row.client_id && row.portal) { go(row.client_id); return; }
+    // An admin opening an account that is not a portal client yet adds it first.
     addToPortal({ meta_ad_account_id: row.id, name: row.name, currency: row.currency })
-      .then(async () => { toast(`${row.name} added to the portal`); state.apiAccts = await listApiAccounts(); await ensureData(true); render(); })
-      .catch((e) => { toast(errMsg(e), 'error'); (b as HTMLButtonElement).disabled = false; });
+      .then(async () => { state.apiAccts = await listApiAccounts(); await ensureData(true); const r = state.apiAccts?.accounts.find((x: ApiAcct) => x.id === row.id); if (r?.client_id) go(r.client_id); })
+      .catch((e) => toast(errMsg(e), 'error'));
     return;
   }
   if (d.syncchoice) {
