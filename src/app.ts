@@ -1417,12 +1417,14 @@ function viewApiMeta() {
   <section class="card">
     <div class="chips" role="group" aria-label="Which accounts">${FILTERS.map((f) => `<button class="press" data-apifilter="${f[0]}" aria-pressed="${f[0] === fl[0]}">${f[1]} (${d.accounts.filter(f[2]).length})</button>`).join('')}</div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0"><label class="sub">Fetch dates <select data-fetchrange>${range.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now</button></div>
-    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th><th>Fetch data</th></tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr class="row-link" data-openapi="${esc(m.id)}"><td>${esc(m.name)}</td><td>${bm(m)}</td><td>${m.choice ? choiceSeg('ad_account', m.id, m.choice) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
+    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th><th title="Meta's balance field: the amount currently owed or held on the account">Balance</th><th>Amount spent</th><th>Spend cap</th><th>Fetch data</th></tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr class="row-link" data-openapi="${esc(m.id)}"><td>${esc(m.name)}</td><td>${bm(m)}</td><td>${inr2(m.balance, m.currency || 'INR')}</td><td>${inr2(m.amount_spent, m.currency || 'INR')}</td><td>${m.spend_cap == null ? '<span class="muted">No cap</span>' : inr2(m.spend_cap, m.currency || 'INR')}</td><td>${m.choice ? choiceSeg('ad_account', m.id, m.choice) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
   </section></div>`;
 }
 
 // Test site only: one Projects entry for Facebook and Instagram (organic data from the API sync).
 const ORG_NICE: Record<string, string> = { page_media_view: 'Views', page_post_engagements: 'Engagements', page_video_views: 'Video views', reach: 'Reach', views: 'Views', total_interactions: 'Interactions' };
+// Facebook Pages and Instagram accounts have no prepaid balance or credit in Meta's API, so organic shows n/a.
+const ORG_BALANCE_NOTE = 'Facebook Pages and Instagram accounts have no balance in Meta. Only ad accounts do.';
 function viewSocial() {
   const mode = state.socMode;
   const label = mode === 'facebook' ? 'Facebook' : 'Instagram';
@@ -1441,13 +1443,13 @@ function viewSocial() {
     const stat = (l: string, v: string) => `<article class="kpi"><div class="kpi-top"><div class="kpi-label"><span>${l}</span></div></div><div class="kpi-val">${v}</div></article>`;
     return `<div class="view">${head(esc(sel.name || 'Unnamed'), `<button class="link press" data-socback>← ${label} accounts</button>`)}
     <section class="kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px">
-      ${stat('Followers', n(sel.followers))}${t.metrics.map((m: string) => stat(ORG_NICE[m] || m, n(t.byObject[sel.object_id]?.[m]))).join('')}${stat('Posts', n(t.posts[sel.object_id] ?? 0))}${stat('Access', access(sel))}
+      ${stat('Balance', `<span class="muted" title="${ORG_BALANCE_NOTE}">n/a</span>`)}${stat('Followers', n(sel.followers))}${t.metrics.map((m: string) => stat(ORG_NICE[m] || m, n(t.byObject[sel.object_id]?.[m]))).join('')}${stat('Posts', n(t.posts[sel.object_id] ?? 0))}${stat('Access', access(sel))}
     </section>
     <section class="card"><p class="sub" style="margin:0 0 12px">Fetch data</p>${choiceSeg('organic', sel.object_id, sel.sync_choice, mode)}</section></div>`;
   }
   return `<div class="view">${head(label)}
   <section class="card"><p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> accounts</p>
-  ${rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Access</th><th>Fetch data</th></tr></thead><tbody>${rows.map((o: any) => `<tr class="row-link" data-socopen="${esc(o.object_id)}"><td>${esc(o.name || 'Unnamed')}</td><td>${access(o)}</td><td>${choiceSeg('organic', o.object_id, o.sync_choice, mode)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts yet.</p>'}</section></div>`;
+  ${rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th title="${ORG_BALANCE_NOTE}">Balance</th><th>Access</th><th>Fetch data</th></tr></thead><tbody>${rows.map((o: any) => `<tr class="row-link" data-socopen="${esc(o.object_id)}"><td>${esc(o.name || 'Unnamed')}</td><td><span class="muted" title="${ORG_BALANCE_NOTE}">n/a</span></td><td>${access(o)}</td><td>${choiceSeg('organic', o.object_id, o.sync_choice, mode)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts yet.</p>'}</section></div>`;
 }
 function loadSocial() {
   const R = rangeInfo();
