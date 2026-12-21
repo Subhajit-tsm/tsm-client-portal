@@ -141,8 +141,16 @@ async function syncAds() {
     for (const c of data) clientByAcct.set(String(c.meta_ad_account_id).replace(/^act_/, ''), c.id);
   }
   const choice = await catalogAndChoices(all, clientByAcct);
+  // A client marked lost is never fetched, not even on request, until an admin marks it active again.
+  const lostAcct = new Set();
+  if (db) {
+    const { data: ls } = await db.from('client_status').select('client_id').eq('status', 'lost');
+    const lostIds = new Set((ls ?? []).map((r) => r.client_id));
+    for (const [acct, cid] of clientByAcct) if (lostIds.has(cid)) lostAcct.add(acct);
+  }
   // ACCOUNT=<id> is an admin asking for that account explicitly: fetch it unless it was set to skip.
-  const todo = all.filter((a) => (ACCOUNT ? choice.get(a.account_id) !== 'skip' : choice.get(a.account_id) === 'fetch'));
+  const todo = all.filter((a) => !lostAcct.has(a.account_id) && (ACCOUNT ? choice.get(a.account_id) !== 'skip' : choice.get(a.account_id) === 'fetch'));
+  if (lostAcct.size) console.log(`${lostAcct.size} account(s) belong to lost clients and are not fetched`);
   const pending = all.filter((a) => choice.get(a.account_id) === 'pending');
   console.log(`Business Manager ${BM}: ${all.length} ad account(s), ${todo.length} to fetch, ` +
     `${pending.length} waiting for an admin's choice, mode ${MODE}, ${CONCURRENCY} at a time${DRY_RUN ? ' (dry run)' : ''}`);

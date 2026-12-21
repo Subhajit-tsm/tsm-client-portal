@@ -308,6 +308,8 @@ details.how ul{margin:4px 0 0;padding-left:20px;line-height:1.7}
 .searchbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .big-search{flex:1 1 320px;display:flex;align-items:center;gap:12px;height:52px;padding:0 16px;background:var(--card);border:1px solid var(--line);border-radius:16px;color:var(--ink-3)}
 .big-search input{flex:1;border:0;outline:0;background:none;color:var(--ink);font-size:16px;min-width:0}
+.mads-bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 16px}.mads-bar .big-search{flex:1 1 300px;height:48px}.mads-bar .btn{height:48px;padding:0 22px;border-radius:14px}
+.mads-range{display:flex;align-items:center;gap:8px;height:48px;padding:0 6px 0 16px;background:var(--card);border:1px solid var(--line);border-radius:14px;color:var(--ink-3);font-size:14px}.mads-range select{height:36px;border:0;background:var(--bg,#f4f3ee);border-radius:10px;padding:0 10px;color:var(--ink);font:inherit}
 .big-search:focus-within{border-color:var(--lime-ink);box-shadow:0 0 0 4px rgba(115,247,0,.18)}
 .camp-th{display:inline-flex;align-items:center;gap:8px;font:inherit;color:inherit}
 .camp-sel{min-height:44px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);font:inherit;font-size:12px;font-weight:500;color:var(--ink-2)}

@@ -1,7 +1,6 @@
 // Organic Facebook Page + Instagram data -> api_organic_* tables (migration 0018).
 // Every Page the Business Manager can see (owned + client Pages) and each Page's linked Instagram
-// business account. Same fetch choice as ad accounts: the very first discovery marks everything 'fetch';
-// anything that appears later is 'pending' until an admin picks 'fetch' or 'skip'.
+// business account. Everything is fetched except accounts marked lost (directly or through a lost client).
 // Meta keeps renaming and retiring organic metrics, so metrics are asked for in one call and, if Meta rejects
 // the list, one at a time: a retired metric is skipped and logged instead of failing the whole account.
 import { addDays, dayIn, flattenDaily, lifetimeValues, pool, rangeFor, totalValues, windows } from './lib.mjs';
@@ -88,9 +87,20 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     for (const r of data) choice.set(`${r.platform}:${r.object_id}`, r.sync_choice);
   } else for (const o of objects) choice.set(key(o), 'fetch');
 
-  const todo = objects.filter((o) => o.token && choice.get(key(o)) === 'fetch');
-  const pending = objects.filter((o) => choice.get(key(o)) === 'pending');
-  console.log(`organic: ${todo.length} to fetch, ${pending.length} waiting for an admin's choice, ${objects.filter((o) => o.error).length} without access`);
+  // Organic has no Fetch/Skip choice: everything is fetched except accounts marked lost, directly or through a lost client.
+  const lost = new Set();
+  if (db) {
+    const [os, ln, cs] = await Promise.all([
+      db.from('organic_status').select('platform, object_id'),
+      db.from('organic_links').select('platform, object_id, client_id'),
+      db.from('client_status').select('client_id').eq('status', 'lost'),
+    ]);
+    for (const r of os.data ?? []) lost.add(`${r.platform}:${r.object_id}`);
+    const lostClients = new Set((cs.data ?? []).map((r) => r.client_id));
+    for (const r of ln.data ?? []) if (lostClients.has(r.client_id)) lost.add(`${r.platform}:${r.object_id}`);
+  }
+  const todo = objects.filter((o) => o.token && !lost.has(key(o)));
+  console.log(`organic: ${todo.length} to fetch, ${lost.size} lost (not fetched), ${objects.filter((o) => o.error).length} without access`);
 
   // Skip what is already stored: only the days before the first stored day, and the last 7 days (data is revised), are read again.
   const coverage = async (o) => {

@@ -166,7 +166,7 @@ const state: any = {
   roleSettings: undefined as RoleSettings | null | undefined, // undefined = not loaded, null = migration 0011 not applied
   metaAccess: undefined as MetaAccessRow[] | null | undefined, // undefined = not loaded, null = table missing
   maFilter: 'all',
-  maQ: '', apiQ: '', socQ: '',
+  maQ: '', apiQ: '', socQ: '', fetchRange: 'last_7',
   orgTotals: {} as Record<string, any>,
   cliKind: 'meta' as 'meta' | 'facebook' | 'instagram', orgLinks: undefined as Map<string, string> | undefined | null, orgLost: undefined as Set<string> | undefined | null,
   apiAccts: undefined as any, // test site: undefined = loading, null = unavailable
@@ -721,7 +721,6 @@ function topbar() {
   return `<header class="topbar">
     <button class="tb-btn tb-icon menu-btn press" data-side="open" aria-label="Open menu" aria-expanded="${state.sideOpen}" aria-controls="side">${ph('list')}</button>
     <img class="mob-logo" src="${ASSET.tsmFull}" alt="tsm.">
-    ${isAdmin() ? `<label class="tb-search">${ph('magnifying-glass')}<input placeholder="Search clients or ad accounts…" data-gsearch value="${esc(state.q)}" aria-label="Search clients"><kbd>/</kbd></label>` : ''}
     <div class="spacer"></div>
     ${showDate ? `<div class="pop-anchor"><button class="tb-btn press" data-date="top" aria-haspopup="dialog" aria-expanded="${state.dateOpen === 'top'}" aria-controls="pop-top" aria-label="Date range: ${R.label}">${ph('calendar-blank')}<span class="lbl">${R.label}</span>${ph('caret-down')}</button>${datePop('top')}</div>` : ''}
     <div class="user"><span class="avatar" aria-hidden="true">${esc(initials(who))}</span><div><b>${esc(who)}</b><span>${esc(sub)}</span></div></div>
@@ -795,15 +794,16 @@ function viewHome() {
   // Accounts without daily rows only hold the synced 28-day window, so they drop out of any other range.
   const covered = (a: AdAccount) => isDemo() || !!state.daily[a.id] || (state.preset === LIVE_PRESET && !state.custom);
   const excluded = accs.filter((a) => !covered(a));
-  const coverage = excluded.length
+  const coverage = excluded.length && !apiOnly // accounts with no stored days just add 0, so the list is only useful on the old pages
     ? `<p class="note" style="margin:0">Totals include ${accs.length - excluded.length} of ${accs.length} accounts for this range. Not included: ${excluded.map((a) => esc(a.client_name)).join(', ')}.</p>`
     : '';
   const soleKind: any = merged.length === 1 ? merged[0] : null;
   const soleDelta = soleKind ? dlt(soleKind.results, prevKinds.find((k: any) => k.key === soleKind.key)?.results ?? null) : undefined;
   const cur = accs[0].currency || 'INR';
   const spendByCur = new Map<string, number>(); // each currency on its own, never added into one number
+  accs.forEach((a) => spendByCur.set(a.currency || 'INR', 0));
   rows.forEach((r) => spendByCur.set(r.a.currency || 'INR', (spendByCur.get(r.a.currency || 'INR') || 0) + (r.t.spend || 0)));
-  const spendVal = !mixed ? inr(sp, cur) : `<div class="mix">${[...spendByCur].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([c, v]) => `<div class="mix-row"><b>${inr(v, c)}</b><span>${esc(c)}</span></div>`).join('')}</div>`;
+  const spendVal = !mixed ? inr(sp, cur) : `<div class="mix">${[...spendByCur].sort((a, b) => b[1] - a[1]).map(([c, v]) => `<div class="mix-row"><b>${inr(v, c)}</b><span>${esc(c)}</span></div>`).join('')}</div>`;
   const look: any[] = [];
   rows.forEach((r) => {
     if (r.a.balance != null && r.dl != null && r.dl < LOW_FUNDS_DAYS) {
@@ -1420,9 +1420,12 @@ function viewApiMeta() {
   const range = [['last_7', 'Last 7 days'], ['last_14', 'Last 14 days'], ['last_28', 'Last 28 days'], ['last_30', 'Last 30 days'], ['this_month', 'This month'], ['last_month', 'Last month'], ['last_90', 'Last 90 days'], ['last_180', 'Last 6 months'], ['last_365', 'Last 1 year'], ['lifetime', 'Lifetime']];
   return `<div class="view"><div class="head" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div><h1 class="h1">Meta Ads</h1><p class="sub">${accts.length} accounts from the API sync</p></div></div>
   <section class="card">
-    <label class="field" style="max-width:420px;margin:0 auto 16px"><span class="sr">Search accounts</span><input type="search" data-apiq placeholder="Search by account name or ID" value="${esc(state.apiQ)}"></label>
+    <div class="mads-bar"><label class="big-search">${ph('magnifying-glass')}<input type="search" data-apiq placeholder="Search by account name or ID" value="${esc(state.apiQ)}" aria-label="Search accounts"></label>
+      <label class="mads-range"><span>Fetch dates</span><select data-fetchrange>${range.map(([v, l]) => `<option value="${v}"${v === state.fetchRange ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <button class="btn btn-dark press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>${state.apiBusy ? 'Starting…' : 'Fetch now'}</button></div>
+    <p class="sub" style="margin:-8px 0 14px">Fetch now runs the sync: it reads the chosen dates from Meta again and saves them. The dashboards then show the saved data.</p>
     <div class="chips" role="group" aria-label="Which accounts">${FILTERS.map((f) => `<button class="press" data-apifilter="${f[0]}" aria-pressed="${f[0] === fl[0]}">${f[1]} (${accts.filter(f[2]).length})</button>`).join('')}</div>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0"><label class="sub">Fetch dates <select data-fetchrange>${range.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now</button></div>
+    <div style="height:12px"></div>
     ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th>${isAdmin() ? `<th title="Meta's balance field: the amount currently owed or held on the account">Balance</th><th title="Prepaid accounts: the available balance as Meta shows it">Available funds</th><th>Amount spent</th><th>Spend cap</th>` : ''}<th>Fetch data</th></tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr class="row-link" data-openapi="${esc(m.id)}"><td>${esc(m.name)}</td><td>${bm(m)}</td>${isAdmin() ? `<td>${inr2(m.balance, m.currency || 'INR')}</td><td>${m.funding_text ? esc(m.funding_text) : '<span class="muted">—</span>'}</td><td>${inr2(m.amount_spent, m.currency || 'INR')}</td><td>${m.spend_cap == null ? '<span class="muted">No cap</span>' : inr2(m.spend_cap, m.currency || 'INR')}</td>` : ''}<td>${m.choice ? choiceSeg('ad_account', m.id, m.choice) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
   </section></div>`;
 }
@@ -1450,11 +1453,11 @@ function viewSocial() {
     <section class="kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px">
       ${stat('Followers', n(sel.followers))}${t.metrics.map((m: string) => stat(ORG_NICE[m] || m, n(t.byObject[sel.object_id]?.[m]))).join('')}${stat('Posts', n(t.posts[sel.object_id] ?? 0))}${stat('Access', access(sel))}
     </section>
-    <section class="card"><p class="sub" style="margin:0 0 12px">Fetch data</p>${choiceSeg('organic', sel.object_id, sel.sync_choice, mode)}</section></div>`;
+</div>`;
   }
   return `<div class="view">${head(label)}
   <section class="card"><label class="field" style="max-width:420px;margin:0 auto 16px"><span class="sr">Search accounts</span><input type="search" data-socq placeholder="Search by account name or ID" value="${esc(state.socQ)}"></label><p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> accounts</p>
-  ${rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Access</th><th>Fetch data</th></tr></thead><tbody>${rows.map((o: any) => `<tr class="row-link" data-socopen="${esc(o.object_id)}"><td>${esc(o.name || 'Unnamed')}</td><td>${access(o)}</td><td>${choiceSeg('organic', o.object_id, o.sync_choice, mode)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts yet.</p>'}</section></div>`;
+  ${rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Access</th></tr></thead><tbody>${rows.map((o: any) => `<tr class="row-link" data-socopen="${esc(o.object_id)}"><td>${esc(o.name || 'Unnamed')}</td><td>${access(o)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts yet.</p>'}</section></div>`;
 }
 function loadSocial() {
   const R = rangeInfo();
@@ -2364,8 +2367,9 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.apisync) {
+    const range = (document.querySelector('[data-fetchrange]') as HTMLSelectElement | null)?.value || undefined; // read before render() resets the select
     state.apiBusy = true; render();
-    triggerApiSync(d.apisync as any, (document.querySelector('[data-fetchrange]') as HTMLSelectElement | null)?.value || undefined).then((r) => { toast(r.message); }).catch(() => toast('Could not start the API sync'))
+    triggerApiSync(d.apisync as any, range, apiOnly && state.view === 'apimeta' ? 'ads' : undefined).then((r) => { toast(r.message); }).catch(() => toast('Could not start the API sync'))
       .finally(() => { state.apiBusy = false; state.apiCmp = undefined; if (apiOnly) { state.apiAccts = undefined; navigate(state.view); } else loadApiCmp(); render(); });
     return;
   }
@@ -2491,6 +2495,7 @@ document.addEventListener('input', (e) => {
     return;
   }
   if (t.matches('[data-loginemail]')) { state.loginEmail = t.value; return; }
+  if (t.matches('[data-fetchrange]')) { state.fetchRange = (t as HTMLSelectElement).value; return; }
   if (t.matches('[data-apiq]')) { state.apiQ = t.value; render('[data-apiq]'); return; }
   if (t.matches('[data-socq]')) { state.socQ = t.value; render('[data-socq]'); return; }
   if (t.matches('[data-maq]')) { state.maQ = t.value; render('[data-maq]'); return; }
@@ -2515,10 +2520,6 @@ document.addEventListener('input', (e) => {
 
 document.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;
-  if (e.key === '/' && !state.modal && !t.matches('input,select,textarea') && isAdmin() && state.screen === 'app') {
-    e.preventDefault();
-    (document.querySelector('[data-gsearch]') as HTMLElement | null)?.focus();
-  }
   if (e.key === 'Escape') {
     if (state.modal) { closeModal(); return; }
     if (state.dateOpen) { closeDate(); return; }
