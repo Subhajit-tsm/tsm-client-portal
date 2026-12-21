@@ -225,13 +225,8 @@ function requestMatchesSnapshot(from: string, to: string, start: string | null, 
 // ---------- client groups (display only) ----------
 // A group ties several ad accounts to one client company. "All accounts" sums the members' rows on
 // screen only; nothing is copied or stored. Groups come from the live tables client_groups and
-// clients.group_id (migration 0009). If the tables are absent or empty, GROUP_FALLBACK below applies.
+// clients.group_id (migration 0009). 
 const GROUP_PREFIX = 'group:'
-// shortcut: hard-coded by Meta account id so the test site shows a combined view before any group rows
-// exist; remove once admins create groups in the database.
-const GROUP_FALLBACK: { name: string; meta: string[] }[] = [
-  { name: 'Overbooked Academy + ThinkSurf Media', meta: ['1677730166706809', '276529237823791'] },
-]
 const groupMembers = new Map<string, string[]>() // group id -> member portal account ids
 const groupNames = new Map<string, string>()
 let knownGroups = new Map<string, string>() // every group, even with fewer than 2 visible members
@@ -761,14 +756,6 @@ export async function listAccounts(): Promise<AdAccount[]> {
   const dbg = await dbGroups()
   const groupOf = new Map<string, string>(dbg.byClient)
   const gnames = new Map<string, string>(dbg.names)
-  // Fallback group applies to clients that have no database group, unless a database group has the same name.
-  const dbNames = new Set([...dbg.names.values()].map((n) => n.trim().toLowerCase()))
-  GROUP_FALLBACK.forEach((g, i) => {
-    if (dbNames.has(g.name.trim().toLowerCase())) return
-    const gid = `fallback-${i}`
-    gnames.set(gid, g.name)
-    for (const c of idx.clients) if (!groupOf.has(c.id) && g.meta.includes((c.meta_ad_account_id || '').trim())) groupOf.set(c.id, gid)
-  })
   knownGroups = gnames
 
   const list = idx.clients
@@ -1428,6 +1415,16 @@ export async function listOrganicTotals(platform: 'facebook' | 'instagram', from
   const sb = db()
   const metrics = ORG_METRICS[platform]
   const byObject: Record<string, Record<string, number>> = {}
+  const posts: Record<string, number> = {}
+  const [sums, counts] = await Promise.all([
+    sb.rpc('api_organic_totals', { p_platform: platform, p_from: from, p_to: to, p_metrics: metrics }),
+    sb.rpc('api_organic_post_counts', { p_platform: platform }),
+  ])
+  if (!sums.error && !counts.error) {
+    for (const x of (sums.data ?? []) as { object_id: string; metric: string; total: number | string }[]) (byObject[x.object_id] ??= {})[x.metric] = Number(x.total)
+    for (const x of (counts.data ?? []) as { object_id: string; n: number | string }[]) posts[x.object_id] = Number(x.n)
+    return { metrics, byObject, posts }
+  }
   for (let off = 0; ; off += 1000) {
     const { data, error } = await sb.from('api_organic_daily').select('object_id,metric,value').eq('platform', platform).in('metric', metrics)
       .gte('date', from).lte('date', to).order('object_id').order('metric').order('date').range(off, off + 999)
@@ -1435,7 +1432,6 @@ export async function listOrganicTotals(platform: 'facebook' | 'instagram', from
     for (const x of data ?? []) { const o = (byObject[x.object_id] ??= {}); o[x.metric] = (o[x.metric] ?? 0) + Number(x.value) }
     if (!data || data.length < 1000) break
   }
-  const posts: Record<string, number> = {}
   for (let off = 0; ; off += 1000) {
     const { data, error } = await sb.from('api_organic_posts').select('object_id').eq('platform', platform).order('post_id').range(off, off + 999)
     if (error) break
