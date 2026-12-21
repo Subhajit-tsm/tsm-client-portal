@@ -759,11 +759,11 @@ export async function listAccounts(): Promise<AdAccount[]> {
   const latestRun = await latestRunByClient()
 
   // Meta's balance, lifetime amount spent and spend cap, by ad account. Admin-only table: a client user just gets none.
-  const apiBal = new Map<string, { balance: number | null; amount_spent: number | null; spend_cap: number | null }>()
+  const apiBal = new Map<string, { balance: number | null; amount_spent: number | null; spend_cap: number | null; funding_text: string | null }>()
   {
-    const { data: ab } = await sb.from('api_ad_accounts').select('meta_ad_account_id,balance,amount_spent,spend_cap').limit(5000)
-    for (const x of (ab ?? []) as { meta_ad_account_id: string; balance: unknown; amount_spent: unknown; spend_cap: unknown }[])
-      apiBal.set(String(x.meta_ad_account_id).replace(/^act_/, ''), { balance: optNum(x.balance), amount_spent: optNum(x.amount_spent), spend_cap: optNum(x.spend_cap) })
+    const { data: ab } = await sb.from('api_ad_accounts').select('meta_ad_account_id,balance,amount_spent,spend_cap,funding_text').limit(5000)
+    for (const x of (ab ?? []) as { meta_ad_account_id: string; balance: unknown; amount_spent: unknown; spend_cap: unknown; funding_text?: string | null }[])
+      apiBal.set(String(x.meta_ad_account_id).replace(/^act_/, ''), { balance: optNum(x.balance), amount_spent: optNum(x.amount_spent), spend_cap: optNum(x.spend_cap), funding_text: x.funding_text ?? null })
   }
 
   const dbg = await dbGroups()
@@ -796,6 +796,7 @@ export async function listAccounts(): Promise<AdAccount[]> {
         meta_balance: apiBal.get(String(c.meta_ad_account_id ?? '').replace(/^act_/, ''))?.balance ?? null,
         amount_spent: apiBal.get(String(c.meta_ad_account_id ?? '').replace(/^act_/, ''))?.amount_spent ?? null,
         spend_cap: apiBal.get(String(c.meta_ad_account_id ?? '').replace(/^act_/, ''))?.spend_cap ?? null,
+        funding_text: apiBal.get(String(c.meta_ad_account_id ?? '').replace(/^act_/, ''))?.funding_text ?? null,
         last_sync_at: snap?.synced_at ?? null,
         last_sync_ok: runOk(run?.status),
         group_id: groupOf.get(c.id) ?? null,

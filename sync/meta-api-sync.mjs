@@ -91,7 +91,7 @@ const major = (v) => (v == null ? null : Number(v) / 100); // Meta money fields 
 const CAMPAIGN_FIELDS = 'campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,actions';
 
 async function discoverAccounts() {
-  const fields = 'account_id,name,account_status,disable_reason,currency,timezone_name,balance,amount_spent,spend_cap';
+  const fields = 'account_id,name,account_status,disable_reason,currency,timezone_name,balance,amount_spent,spend_cap,is_prepay_account,funding_source_details';
   const [owned, shared] = await Promise.all([
     graph(`${BM}/owned_ad_accounts`, { fields }),
     graph(`${BM}/client_ad_accounts`, { fields }),
@@ -110,6 +110,7 @@ async function catalogAndChoices(accounts, clientByAcct) {
     account_status: a.account_status, disable_reason: a.disable_reason, currency: a.currency,
     timezone_name: a.timezone_name || 'Asia/Kolkata', balance: major(a.balance), amount_spent: major(a.amount_spent),
     spend_cap: Number(a.spend_cap) ? major(a.spend_cap) : null, synced_at: now,
+    is_prepay: a.is_prepay_account ?? null, funding_text: a.funding_source_details?.display_string ?? null, // prepaid: Meta's own text, e.g. "Available balance (₹1,234)"
   }));
   const { error } = await db.from('api_ad_accounts').upsert(rows, { onConflict: 'meta_ad_account_id' });
   if (error) throw error;

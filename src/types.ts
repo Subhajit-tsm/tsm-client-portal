@@ -33,6 +33,7 @@ export interface AdAccount {
   meta_balance?: number | null
   amount_spent?: number | null
   spend_cap?: number | null
+  funding_text?: string | null // prepaid accounts: Meta's own funding text (available balance), shown as is
   last_sync_at: string | null
   last_sync_ok: boolean | null
   group_id?: string | null // set when the account belongs to a client group

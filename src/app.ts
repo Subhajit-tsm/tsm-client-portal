@@ -1064,8 +1064,8 @@ function viewClient() {
       ${kindRows.length > 1 ? typeCard : ''}
     </div>
     <div class="stack">
-      ${a.meta_balance == null && a.amount_spent == null && a.spend_cap == null ? '' : `<div class="card"><div class="card-h" style="margin-bottom:8px"><div class="ttl">${i3d('funds', 32)}<div><h2>Account balance</h2><p>From Meta, all time</p></div></div></div>
-        <div class="rows"><div class="r"><span class="t"><b>Balance</b><span>Amount currently due on the account</span></span><b class="num" style="font-weight:500">${inr2(a.meta_balance ?? null, cur)}</b></div>
+      ${a.meta_balance == null && a.amount_spent == null && a.spend_cap == null && !a.funding_text ? '' : `<div class="card"><div class="card-h" style="margin-bottom:8px"><div class="ttl">${i3d('funds', 32)}<div><h2>Account balance</h2><p>From Meta, all time</p></div></div></div>
+        <div class="rows">${a.funding_text ? `<div class="r"><span class="t"><b>Available funds</b><span>Prepaid account, as Meta shows it</span></span><b class="num" style="font-weight:500">${esc(a.funding_text)}</b></div>` : ''}<div class="r"><span class="t"><b>Balance</b><span>Amount currently due on the account</span></span><b class="num" style="font-weight:500">${inr2(a.meta_balance ?? null, cur)}</b></div>
         <div class="r"><span class="t"><b>Amount spent</b><span>Total spent since the account began</span></span><b class="num" style="font-weight:500">${inr2(a.amount_spent ?? null, cur)}</b></div>
         <div class="r"><span class="t"><b>Spend cap</b><span>${a.spend_cap == null ? 'No cap set' : a.amount_spent != null ? `${inr2(Math.max(a.spend_cap - a.amount_spent, 0), cur)} left under the cap` : 'Meta stops spend at this total'}</span></span><b class="num" style="font-weight:500">${a.spend_cap == null ? '—' : inr2(a.spend_cap, cur)}</b></div></div></div>`}
       ${a.balance == null ? '' : `<div class="card"><div class="card-h" style="margin-bottom:8px"><div class="ttl">${i3d('funds', 32)}<div><h2>Available funds</h2><p>Meta ad account balance</p></div></div></div>
