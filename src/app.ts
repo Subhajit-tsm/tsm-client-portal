@@ -1210,7 +1210,7 @@ function viewAccess() {
     ${sup && lostEnabled ? `${isLost(c.id) ? '<span class="badge bad">Lost client</span>' : ''}<button class="btn btn-ghost btn-sm press" data-lostone="${esc(c.id)}|${isLost(c.id) ? '0' : '1'}">${isLost(c.id) ? 'Mark active' : 'Mark lost'}</button>` : ''}
     ${canGroups() ? `<label class="acct-select"><span class="sr">Group for ${esc(c.name)}</span><select data-clientgroup="${esc(c.id)}"><option value="">No group</option>${listKnownGroups().map((g) => `<option value="${esc(g.id)}" ${accs[0]?.group_id === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}<option value="__new">New group…</option></select>${ph('caret-down')}</label>` : ''}
     <span class="badge n">${ppl.length} ${ppl.length === 1 ? 'person' : 'people'}</span><button class="btn btn-ghost btn-sm press" data-modal="invite:${esc(c.id)}">${ph('plus')} Invite</button></div>`;
-  }).join('') || '<p class="empty-note">No clients yet.</p>'}</div></section>`;
+  }).join('') || '<p class="empty-note">No clients yet.</p>'}${apiOnly ? apiOnlyRows() : ''}</div></section>`;
   return `<div class="view">
   ${demoPill()}
   <div class="head"><div><h1>Clients &amp; access</h1><p class="sub">Who can sign in, and which ad accounts each person can see. Clients only ever see the accounts you tick for them.</p></div>
@@ -1221,11 +1221,16 @@ function viewAccess() {
 }
 
 // Test site: Clients tab sub-views. Meta Ads = the clients list; Facebook / Instagram = Pages linked to clients.
+// Meta ad accounts the API sync fetches that are not portal clients yet: listed here so the tab shows all of them.
+function apiOnlyRows() {
+  const rest = (state.apiAccts?.accounts || []).filter((a: ApiAcct) => !(a.client_id && a.portal));
+  return rest.map((a: ApiAcct) => `<div class="r" style="flex-wrap:wrap"><div class="client-cell" style="flex:1;min-width:220px"><span class="mono-av" aria-hidden="true">${esc(initials(a.name))}</span><div><b>${esc(a.name)}</b><span>1 Meta ad account · ${esc(a.id)}</span></div></div><span class="badge n">Not a client yet</span><button class="btn btn-ghost btn-sm press" data-addapi="${esc(a.id)}">${ph('plus')} Add as client</button></div>`).join('');
+}
 function cliKindSeg() {
   loadOrgAdmin();
   const n = (p: string) => state.apiAccts?.organic?.filter((o: any) => o.platform === p).length;
   const b = (k: string, label: string, c?: number) => `<button class="press" data-clikind="${k}" aria-pressed="${state.cliKind === k}">${label}${c != null ? ` (${c})` : ''}</button>`;
-  return `<div class="seg" role="group" aria-label="Account type" style="margin-bottom:12px">${b('meta', 'Meta Ads')}${b('facebook', 'Facebook', n('facebook'))}${b('instagram', 'Instagram', n('instagram'))}</div>`;
+  return `<div class="seg" role="group" aria-label="Account type" style="margin-bottom:12px">${b('meta', 'Meta Ads', state.apiAccts?.accounts.length)}${b('facebook', 'Facebook', n('facebook'))}${b('instagram', 'Instagram', n('instagram'))}</div>`;
 }
 const normName = (s: string) => String(s || '').toLowerCase().replace(/^@/, '').replace(/\b(ads?|ad account|account|pvt|ltd|llp|private|limited)\b/g, '').replace(/[^a-z0-9]/g, '');
 // Best guess for which client owns a Page: the client whose name equals or sits inside the Page name (or the other way round).
@@ -2305,6 +2310,15 @@ document.addEventListener('click', (e) => {
     (b as HTMLButtonElement).disabled = true;
     setOrganicLinks(items)
       .then(async () => { state.orgLinks = await listOrganicLinks(); toast(`${items.length} linked`); render(); })
+      .catch((e) => { toast(errMsg(e), 'error'); (b as HTMLButtonElement).disabled = false; });
+    return;
+  }
+  if (d.addapi) {
+    const row = state.apiAccts?.accounts.find((r: ApiAcct) => r.id === d.addapi);
+    if (!row) return;
+    (b as HTMLButtonElement).disabled = true;
+    addToPortal({ meta_ad_account_id: row.id, name: row.name, currency: row.currency })
+      .then(async () => { toast(`${row.name} added as a client`); state.apiAccts = await listApiAccounts(); await ensureData(true); render(); })
       .catch((e) => { toast(errMsg(e), 'error'); (b as HTMLButtonElement).disabled = false; });
     return;
   }
