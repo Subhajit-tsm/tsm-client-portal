@@ -12,6 +12,7 @@ import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettin
 /* ---------- assets & icons ---------- */
 const ASSET = {
   tsmFull: '/assets/tsm-logo-on-dark.png',
+  tsmFullLight: '/assets/tsm-logo-on-light.png', // new UI: the sidebar and top bar are light
   tsmMark: '/assets/tsm-mark-square.png',
   meta: 'https://upload.wikimedia.org/wikipedia/commons/0/05/Meta_Platforms_Inc._logo_%28cropped%29.svg',
   googleAds: 'https://upload.wikimedia.org/wikipedia/commons/c/c7/Google_Ads_logo.svg',
@@ -172,6 +173,7 @@ const state: any = {
   apiAccts: undefined as any, // test site: undefined = loading, null = unavailable
   socMode: 'facebook' as 'facebook' | 'instagram', socSel: null as string | null,
   apiCmp: undefined as any, // undefined = not loaded, null = migration 0017 not applied
+  apiPay: 'all', // new UI: payment type filter on the admin Meta Ads list (all, prepaid, postpaid)
   apiFilter: apiOnly ? 'all' : 'db', apiFrom: '', apiTo: '', // API compare date range (IST). Empty = last 30 days ending yesterday.
   apiBusy: false,
   actions: undefined as any, // undefined = not loaded, null = log table missing, array = rows
@@ -670,7 +672,7 @@ function syncCard() {
 function sidebar() {
   const phone = isPhone();
   const r = rail();
-  const top = `<div class="side-top"><img class="logo-full" src="${ASSET.tsmFull}" alt="tsm."><img class="logo-mark" src="${ASSET.tsmMark}" alt="tsm.">
+  const top = `<div class="side-top"><img class="logo-full" src="${ASSET.tsmFullLight}" alt="tsm."><img class="logo-mark" src="${ASSET.tsmMark}" alt="tsm.">
     <button class="collapse-btn press" data-collapse aria-label="${state.collapsed ? 'Expand' : 'Collapse'} sidebar" title="${state.collapsed ? 'Expand' : 'Collapse'} sidebar">${ph(state.collapsed ? 'caret-double-right' : 'caret-double-left')}</button>
     <button class="side-close press" data-side="close" aria-label="Close menu">${ph('x')}</button></div>`;
   const attrs = `id="side" class="side ${state.sideOpen ? 'open' : ''}" aria-label="Sidebar" ${phone && !state.sideOpen ? 'inert' : ''}`;
@@ -720,7 +722,7 @@ function topbar() {
   const sub = isAdmin() ? `${isSuper() ? 'Super admin' : 'Admin'} · TSM` : clientInfo(state.clientId).name;
   return `<header class="topbar">
     <button class="tb-btn tb-icon menu-btn press" data-side="open" aria-label="Open menu" aria-expanded="${state.sideOpen}" aria-controls="side">${ph('list')}</button>
-    <img class="mob-logo" src="${ASSET.tsmFull}" alt="tsm.">
+    <img class="mob-logo" src="${ASSET.tsmFullLight}" alt="tsm.">
     <div class="spacer"></div>
     ${showDate ? `<div class="pop-anchor"><button class="tb-btn press" data-date="top" aria-haspopup="dialog" aria-expanded="${state.dateOpen === 'top'}" aria-controls="pop-top" aria-label="Date range: ${R.label}">${ph('calendar-blank')}<span class="lbl">${R.label}</span>${ph('caret-down')}</button>${datePop('top')}</div>` : ''}
     <div class="user"><span class="avatar" aria-hidden="true">${esc(initials(who))}</span><div><b>${esc(who)}</b><span>${esc(sub)}</span></div></div>
@@ -1400,6 +1402,11 @@ const BM_STATUS: Record<number, string> = { 1: 'Active', 2: 'Disabled', 3: 'Unse
 const choiceSeg = (kind: string, id: string, ch: string | null, platform = '') =>
   `<div class="seg" role="group" aria-label="Fetch data">${ch === 'pending' ? '<span class="badge care">New</span> ' : ''}${['fetch', 'skip'].map((v) => `<button class="press" data-syncchoice="${v}" data-kind="${kind}" data-id="${esc(id)}" data-platform="${esc(platform)}" aria-pressed="${ch === v}" ${state.apiBusy ? 'disabled' : ''}>${v === 'fetch' ? 'Fetch' : 'Skip'}</button>`).join('')}</div>`;
 
+// Prepaid or postpaid, read from Meta's funding text (prepaid accounts show "Available balance"); null when Meta gives no text.
+function payType(m: ApiAcct): 'prepaid' | 'postpaid' | null {
+  if (!m.funding_text) return null;
+  return /available balance|prepaid|funds/i.test(m.funding_text) ? 'prepaid' : 'postpaid';
+}
 // Test site only: Meta Ads = every account the API sync knows. Spend, results and campaigns are on each account's dashboard.
 function viewApiMeta() {
   const d = state.apiAccts;
@@ -1415,7 +1422,9 @@ function viewApiMeta() {
   const q = String(state.q || '').trim().toLowerCase();
   const q2 = String(state.apiQ || '').trim().toLowerCase();
   const accts: ApiAcct[] = d.accounts.filter((m: ApiAcct) => m.bm_status !== null); // not in the Business Manager = no access, not listed
-  const shown = accts.filter(fl[2]).filter((m: ApiAcct) => (!q || `${m.name} ${m.id}`.toLowerCase().includes(q)) && (!q2 || `${m.name} ${m.id}`.toLowerCase().includes(q2)));
+  const PAYS: [string, string][] = [['all', 'All'], ['prepaid', 'Prepaid'], ['postpaid', 'Postpaid']];
+  const payOf = isAdmin() ? state.apiPay : 'all'; // balances and payment type are for admins and super admins only
+  const shown = accts.filter(fl[2]).filter((m: ApiAcct) => payOf === 'all' || payType(m) === payOf).filter((m: ApiAcct) => (!q || `${m.name} ${m.id}`.toLowerCase().includes(q)) && (!q2 || `${m.name} ${m.id}`.toLowerCase().includes(q2)));
   const bm = (m: ApiAcct) => (m.bm_status !== null ? `<span class="badge ${m.bm_status === 1 || m.bm_status === 201 ? 'good' : 'care'}">${esc(BM_STATUS[m.bm_status] || 'Status ' + m.bm_status)}</span>` : '<span class="badge n">Not in Business Manager</span>');
   const range = [['last_7', 'Last 7 days'], ['last_14', 'Last 14 days'], ['last_28', 'Last 28 days'], ['last_30', 'Last 30 days'], ['this_month', 'This month'], ['last_month', 'Last month'], ['last_90', 'Last 90 days'], ['last_180', 'Last 6 months'], ['last_365', 'Last 1 year'], ['lifetime', 'Lifetime']];
   return `<div class="view"><div class="head" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div><h1 class="h1">Meta Ads</h1><p class="sub">${accts.length} accounts from the API sync</p></div></div>
@@ -1425,8 +1434,9 @@ function viewApiMeta() {
       <button class="btn btn-dark press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>${state.apiBusy ? 'Starting…' : 'Fetch now'}</button></div>
     <p class="sub" style="margin:-8px 0 14px">Fetch now runs the sync: it reads the chosen dates from Meta again and saves them. The dashboards then show the saved data.</p>
     <div class="chips" role="group" aria-label="Which accounts">${FILTERS.map((f) => `<button class="press" data-apifilter="${f[0]}" aria-pressed="${f[0] === fl[0]}">${f[1]} (${accts.filter(f[2]).length})</button>`).join('')}</div>
+    ${isAdmin() ? `<div class="chips" role="group" aria-label="Payment type" style="margin-top:8px"><span class="sub" style="align-self:center">Payment type</span>${PAYS.map(([v, l]) => `<button class="press" data-apipay="${v}" aria-pressed="${v === payOf}">${l} (${accts.filter(fl[2]).filter((m: ApiAcct) => v === 'all' || payType(m) === v).length})</button>`).join('')}</div>` : ''}
     <div style="height:12px"></div>
-    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th>${isAdmin() ? `<th title="Meta's balance field: the amount currently owed or held on the account">Balance</th><th title="Prepaid accounts: the available balance as Meta shows it">Available funds</th><th>Amount spent</th><th>Spend cap</th>` : ''}<th>Fetch data</th></tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr class="row-link" data-openapi="${esc(m.id)}"><td>${esc(m.name)}</td><td>${bm(m)}</td>${isAdmin() ? `<td>${inr2(m.balance, m.currency || 'INR')}</td><td>${m.funding_text ? esc(m.funding_text) : '<span class="muted">—</span>'}</td><td>${inr2(m.amount_spent, m.currency || 'INR')}</td><td>${m.spend_cap == null ? '<span class="muted">No cap</span>' : inr2(m.spend_cap, m.currency || 'INR')}</td>` : ''}<td>${m.choice ? choiceSeg('ad_account', m.id, m.choice) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
+    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th>${isAdmin() ? `<th>Payment</th><th title="Meta's balance field: the amount currently owed or held on the account">Balance</th><th title="Prepaid accounts: the available balance as Meta shows it">Available funds</th><th>Amount spent</th><th>Spend cap</th>` : ''}<th>Fetch data</th></tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr class="row-link" data-openapi="${esc(m.id)}"><td>${esc(m.name)}</td><td>${bm(m)}</td>${isAdmin() ? `<td>${payType(m) ? `<span class="badge ${payType(m) === 'prepaid' ? 'good' : 'n'}">${payType(m) === 'prepaid' ? 'Prepaid' : 'Postpaid'}</span>` : '<span class="muted">—</span>'}</td><td>${inr2(m.balance, m.currency || 'INR')}</td><td>${m.funding_text ? esc(m.funding_text) : '<span class="muted">—</span>'}</td><td>${inr2(m.amount_spent, m.currency || 'INR')}</td><td>${m.spend_cap == null ? '<span class="muted">No cap</span>' : inr2(m.spend_cap, m.currency || 'INR')}</td>` : ''}<td>${m.choice ? choiceSeg('ad_account', m.id, m.choice) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
   </section></div>`;
 }
 
@@ -2308,6 +2318,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.apifilter) { state.apiFilter = d.apifilter; render(); return; }
+  if (d.apipay) { state.apiPay = d.apipay; render(); return; }
   if (d.socmode) { state.socMode = d.socmode as any; state.socSel = null; loadSocial(); render(); return; }
   if (d.socopen) { state.socSel = d.socopen; render(); return; }
   if (d.socback !== undefined) { state.socSel = null; render(); return; }

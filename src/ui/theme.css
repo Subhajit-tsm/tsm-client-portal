@@ -1,0 +1,70 @@
+/* ============================================================
+   New UI skin for the tsm. client portal (dev + test server only).
+   Loaded after styles.css. It only re-points design tokens and
+   restyles surfaces; no screens or data logic live here.
+   Look: light grey shell, white cards, deep green accent.
+   Super admin, admin and client all use these same tokens.
+   ============================================================ */
+:root{
+  --lime:#145A3A; --lime-ink:#145A3A; --lime-soft:#DCEFE3;
+  --shell:#E6EAE6; --shell-2:#F3F5F3; --shell-3:#DCE3DC; --shell-line:rgba(15,60,35,.11);
+  --shell-ink:#1B2A29; --shell-ink-2:rgba(27,42,41,.76); --shell-ink-3:rgba(27,42,41,.58);
+  --panel:#F2F4F2; --card:#fff; --sunk:#ECEFEC;
+  --ink:#1B2A29; --ink-2:rgba(27,42,41,.76); --ink-3:rgba(27,42,41,.62); --line:rgba(15,60,35,.09);
+  --good:#1F7A4D; --good-soft:#DCEFE3; --care:#8A5009; --care-soft:#FBEFD9;
+  --r-card:20px; --r-panel:28px;
+  --ui-grad:linear-gradient(180deg,#14683F 0%,#5BB97F 100%);
+}
+/* The sign-in screen keeps its own dark artwork. */
+.login{--shell:#161516;--shell-2:#1f1e20;--shell-3:#2a292b;--shell-line:rgba(255,255,255,.09);--shell-ink:#f4f4f1;--shell-ink-2:rgba(244,244,241,.72);--shell-ink-3:rgba(244,244,241,.52);--lime:#73f700;--lime-ink:#2f6b00;--lime-soft:#f0fbe2;--ink:#161516;--ink-2:rgba(22,21,22,.74);--ink-3:rgba(22,21,22,.62)}
+.login .btn-dark{background:#161516}
+
+body{background:var(--shell)}
+.app{padding:12px 0 12px 12px}
+.side{border-radius:24px}
+.side-top{padding-left:4px}
+.nav-label{text-transform:none;letter-spacing:0;font-size:12.5px;font-weight:500}
+.nav-item{border-radius:12px}
+.nav-item:hover:not(.active):not(.is-soon){background:var(--shell-3);color:var(--shell-ink)}
+.nav-item.active,.nav-item[aria-current="true"]{background:transparent;color:#0E4429;font-weight:650}
+.nav-item.active::before{background:var(--lime);width:5px}
+.subnav{border-left-color:var(--shell-line)}
+.sync-card{background:#fff;border:0;box-shadow:0 1px 2px rgba(15,60,35,.05)}
+.sync-row .st.missed{color:#8A5009}
+.sync-row .st.done{color:var(--good)}
+.collapse-btn,.side-close{background:#fff;border-color:transparent}
+
+/* top bar: white pill with the user on the right */
+.topbar{background:#fff;border-radius:22px;padding:8px 8px 8px 16px}
+.tb-btn,.tb-search{background:var(--shell-2);border-color:transparent}
+.avatar{background:linear-gradient(135deg,#9ED2AE,#145A3A);color:#fff}
+
+/* surfaces */
+.main{padding:0 12px calc(96px + var(--safe-b)) 0}
+.panel{background:var(--panel)}
+.kpi,.card{border-color:transparent;box-shadow:none}
+.kpi-val{font-weight:600}
+.kpi.hero{background:var(--ui-grad);border-color:transparent;color:#fff}
+.kpi.hero .kpi-val{color:#fff}
+.kpi.hero .kpi-label,.kpi.hero .delta{color:rgba(255,255,255,.86)}
+.kpi.hero .delta .tone.good{background:rgba(255,255,255,.2);color:#fff}
+.kpi.hero .delta .tone.care{background:rgba(255,255,255,.2);color:#FFF2D6}
+.kpi.hero .delta .tone.n{background:rgba(255,255,255,.16);color:#fff}
+.kpi.hero .mix-row span{color:rgba(255,255,255,.86)}
+
+/* controls */
+.btn-dark{background:#145A3A;color:#fff}
+.btn-dark:hover{background:#0E4429}
+.btn-ghost{border:1.5px solid #145A3A;color:#0E4429;background:transparent}
+.chips button[aria-pressed="true"]{background:#145A3A;border-color:#145A3A;color:#fff}
+.big-search,.mads-range select{border-color:transparent;background:#fff}
+.big-search:focus-within,.field input:focus,.field select:focus{box-shadow:0 0 0 4px rgba(20,90,58,.16)}
+.tb-search:focus-within{box-shadow:0 0 0 3px rgba(20,90,58,.18)}
+.switch[aria-checked="true"]{background:#145A3A}
+.toast{background:#0E4429;color:#fff}.toast button{color:#BFF0CF}
+.badge.n{background:var(--sunk)}
+.trend .tg-s0,.trend .tg-s1{stop-color:#145A3A}
+.split-row:first-child .track i{background:#145A3A}
+.mono-av{background:var(--lime-soft);color:#0E4429}
+th{letter-spacing:.04em}
+@media (max-width:900px){.app{padding:0}.side{border-radius:0}.topbar{border-radius:0 0 20px 20px}}
