@@ -758,6 +758,14 @@ export async function listAccounts(): Promise<AdAccount[]> {
 
   const latestRun = await latestRunByClient()
 
+  // Meta's balance, lifetime amount spent and spend cap, by ad account. Admin-only table: a client user just gets none.
+  const apiBal = new Map<string, { balance: number | null; amount_spent: number | null; spend_cap: number | null; funding_text: string | null }>()
+  {
+    const { data: ab } = await sb.from('api_ad_accounts').select('meta_ad_account_id,balance,amount_spent,spend_cap,funding_text').limit(5000)
+    for (const x of (ab ?? []) as { meta_ad_account_id: string; balance: unknown; amount_spent: unknown; spend_cap: unknown; funding_text?: string | null }[])
+      apiBal.set(String(x.meta_ad_account_id).replace(/^act_/, ''), { balance: optNum(x.balance), amount_spent: optNum(x.amount_spent), spend_cap: optNum(x.spend_cap), funding_text: x.funding_text ?? null })
+  }
+
   const dbg = await dbGroups()
   const groupOf = new Map<string, string>(dbg.byClient)
   const gnames = new Map<string, string>(dbg.names)
@@ -785,6 +793,10 @@ export async function listAccounts(): Promise<AdAccount[]> {
         currency: snap?.currency || c.currency || 'INR',
         status: 'active',
         balance: optNum(snap?.available_funds),
+        meta_balance: apiBal.get(String(c.meta_ad_account_id ?? '').replace(/^act_/, ''))?.balance ?? null,
+        amount_spent: apiBal.get(String(c.meta_ad_account_id ?? '').replace(/^act_/, ''))?.amount_spent ?? null,
+        spend_cap: apiBal.get(String(c.meta_ad_account_id ?? '').replace(/^act_/, ''))?.spend_cap ?? null,
+        funding_text: apiBal.get(String(c.meta_ad_account_id ?? '').replace(/^act_/, ''))?.funding_text ?? null,
         last_sync_at: snap?.synced_at ?? null,
         last_sync_ok: runOk(run?.status),
         group_id: groupOf.get(c.id) ?? null,
@@ -1445,24 +1457,25 @@ export async function listOrganicTotals(platform: 'facebook' | 'instagram', from
   return { metrics, byObject, posts }
 }
 // Test site: every ad account the API sync knows plus every portal client, without totals (the dashboards hold the numbers).
-export interface ApiAcct { id: string; name: string; bm_status: number | null; choice: SyncChoice | null; currency: string | null; client_id: string | null; portal: boolean }
+// balance, amount_spent and spend_cap are Meta's own ad account fields, already in major units (null = Meta gave none).
+export interface ApiAcct { id: string; name: string; bm_status: number | null; choice: SyncChoice | null; currency: string | null; client_id: string | null; portal: boolean; balance: number | null; amount_spent: number | null; spend_cap: number | null }
 export async function listApiAccounts(): Promise<{ accounts: ApiAcct[]; organic: OrganicAccount[] | null } | null> {
   if (isDemo()) return null
   const sb = db()
   const [a, c, o] = await Promise.all([
-    sb.from('api_ad_accounts').select('meta_ad_account_id,name,account_status,sync_choice,currency').limit(2000),
+    sb.from('api_ad_accounts').select('meta_ad_account_id,name,account_status,sync_choice,currency,balance,amount_spent,spend_cap').limit(2000),
     sb.from('clients').select('id,name,meta_ad_account_id,portal_enabled').limit(2000),
     sb.from('api_organic_accounts').select('platform,object_id,name,followers,sync_choice,last_error,synced_at').order('name').limit(2000),
   ])
   if (a.error || c.error) return null
   const bare = (id: unknown) => String(id ?? '').replace(/^act_/, '')
   const byId = new Map<string, ApiAcct>()
-  for (const x of (a.data ?? []) as { meta_ad_account_id: string; name: string | null; account_status: number | null; sync_choice?: SyncChoice | null; currency: string | null }[])
-    byId.set(bare(x.meta_ad_account_id), { id: bare(x.meta_ad_account_id), name: x.name || '', bm_status: x.account_status, choice: x.sync_choice ?? null, currency: x.currency, client_id: null, portal: false })
+  for (const x of (a.data ?? []) as { meta_ad_account_id: string; name: string | null; account_status: number | null; sync_choice?: SyncChoice | null; currency: string | null; balance: number | string | null; amount_spent: number | string | null; spend_cap: number | string | null }[])
+    byId.set(bare(x.meta_ad_account_id), { id: bare(x.meta_ad_account_id), name: x.name || '', bm_status: x.account_status, choice: x.sync_choice ?? null, currency: x.currency, client_id: null, portal: false, balance: optNum(x.balance), amount_spent: optNum(x.amount_spent), spend_cap: optNum(x.spend_cap) })
   for (const x of (c.data ?? []) as { id: string; name: string | null; meta_ad_account_id: string | null; portal_enabled: boolean }[]) {
     const id = bare(x.meta_ad_account_id)
     if (!id) continue
-    const r = byId.get(id) ?? { id, name: '', bm_status: null, choice: null, currency: null, client_id: null, portal: false }
+    const r = byId.get(id) ?? { id, name: '', bm_status: null, choice: null, currency: null, client_id: null, portal: false, balance: null, amount_spent: null, spend_cap: null }
     r.client_id = x.id; r.portal = !!x.portal_enabled; if (x.name) r.name = x.name
     byId.set(id, r)
   }
