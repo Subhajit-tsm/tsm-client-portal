@@ -27,7 +27,7 @@ const FAIL_LIMIT = 20;
 const firstError = new Map(); // 'scope:metric' -> Meta's first rejection message, to see why a metric is refused
 const markBad = (scope, m, sticky, msg = '') => {
   if (msg && !firstError.has(`${scope}:${m}`)) firstError.set(`${scope}:${m}`, msg);
-  if (!sticky) return;
+  if (!sticky || /2108006/.test(msg)) return;
   const n = (failCount.get(`${scope}:${m}`) ?? 0) + 1;
   failCount.set(`${scope}:${m}`, n);
   if (n >= FAIL_LIMIT) bad.add(`${scope}:${m}`);
@@ -141,6 +141,9 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
       postsDenied.push(`${o.platform} ${o.name}`);
       if (db) await db.from('api_organic_accounts').update({ last_error: `posts: ${e.message}` }).eq('platform', o.platform).eq('object_id', o.object_id);
     }
+    const uniq = (rows, k) => [...new Map(rows.map((r) => [k(r), r])).values()];
+    daily.splice(0, daily.length, ...uniq(daily, (r) => `${r.date}|${r.metric}`));
+    posts.splice(0, posts.length, ...uniq(posts, (r) => r.post_id));
     if (db) {
       for (let i = 0; i < daily.length; i += 1000) {
         const { error } = await db.from('api_organic_daily').upsert(daily.slice(i, i + 1000), { onConflict: 'platform,object_id,date,metric' });
@@ -198,6 +201,8 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
 
   async function igDaily(o, start, stop, isBackfill) {
     const out = [];
+    const floor = addDays(yesterday, -700); // Meta: IG metrics data is available for the last 2 years only
+    if (start < floor) start = floor;
     for (const [s, e] of windows(start, stop, 30)) { // IG allows at most 30 days per call
       // follower_count is only served for the last 30 days, so older windows ask for reach alone.
       const series = e >= addDays(yesterday, -29) ? IG_SERIES : IG_SERIES.filter((m) => m !== 'follower_count');
@@ -207,7 +212,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     // total_value metrics are one number per span: ask one day at a time (recent days only, not in backfill).
     if (!isBackfill) {
       for (let d = start; d <= stop; d = addDays(d, 1)) {
-        const vals = totalValues(await insights('ig', o.object_id, IG_TOTALS, { period: 'day', metric_type: 'total_value', since: d, until: addDays(d, 1) }, o.token));
+        const vals = totalValues(await insights('ig', o.object_id, IG_TOTALS, { period: 'day', metric_type: 'total_value', since: d, until: addDays(d, 1) }, o.token, false));
         for (const [metric, value] of Object.entries(vals)) out.push({ platform: 'instagram', object_id: o.object_id, date: d, metric, value });
       }
     }
@@ -216,10 +221,17 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
 
   // Meta sometimes answers "reduce the amount of data" for a big account: retry with smaller pages.
   async function pagedGraph(path, params) {
+    const tooBig = (e) => e.code === 1 && /reduce the amount/i.test(e.message);
     for (const limit of ['100', '25', '10']) {
       try { return await graph(path, { ...params, limit }); }
-      catch (e) { if (!(e.code === 1 && /reduce the amount/i.test(e.message)) || limit === '10') throw e; }
+      catch (e) { if (!tooBig(e)) throw e; }
     }
+    // Still too big (a huge media history): read it one year at a time.
+    const out = [];
+    for (let y = new Date(params.since ?? '2010-01-01').getUTCFullYear(); y <= new Date().getUTCFullYear(); y++) {
+      out.push(...await graph(path, { ...params, limit: '10', since: `${y}-01-01`, until: `${y + 1}-01-01` }));
+    }
+    return out;
   }
 
   async function fbPosts(o, since, done = new Set()) {
