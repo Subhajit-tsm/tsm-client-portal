@@ -85,7 +85,7 @@ export interface SnapshotInfo {
 // ---------- helpers ----------
 
 // Test site (staging build): every number comes from the API sync tables (api_*), never from the MCP agent's tables.
-export const apiOnly = import.meta.env.MODE === 'staging'
+export const apiOnly = import.meta.env.MODE === 'staging' || import.meta.env.VITE_API_ONLY === 'true' // live can switch it on at build time
 // api_daily_insights has no client_id column (rows are keyed by Meta ad account id only).
 const DAILY_TABLE = apiOnly ? 'api_daily_insights' : 'meta_daily_insights'
 const clientScope = (cid: string): Record<string, string> => (apiOnly ? {} : { client_id: cid })
