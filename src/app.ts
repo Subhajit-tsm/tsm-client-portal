@@ -681,7 +681,7 @@ function sidebar() {
       <button class="nav-item press ${state.view === 'home' ? 'active' : ''}" data-go="home" title="Home">${i3d('house', 24)}<span class="lbl">Home</span></button>
       <button class="nav-item press" data-toggle="proj" aria-expanded="${projOpen}" aria-controls="subnav-proj" title="Projects">${i3d('folder', 24)}<span class="lbl">Projects</span>${ph('caret-down', 'caret')}</button>
       <div class="subnav" id="subnav-proj" ${projOpen ? '' : 'hidden'}>
-        <button class="nav-item press ${(apiOnly ? ['apimeta', 'client'] : ['meta', 'client']).includes(state.view) ? 'active' : ''}" data-go="${apiOnly ? 'apimeta' : 'meta'}" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${apiOnly ? (state.apiAccts?.accounts.length ?? '') : clientList().length}</span>${apiOnly ? newBadge(state.apiAccts?.accounts.filter((m: ApiAcct) => m.choice === 'pending').length) : ''}</button>
+        <button class="nav-item press ${(apiOnly ? ['apimeta', 'client'] : ['meta', 'client']).includes(state.view) ? 'active' : ''}" data-go="${apiOnly ? 'apimeta' : 'meta'}" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${apiOnly ? (state.apiAccts?.accounts.filter((m: ApiAcct) => m.bm_status !== null).length ?? '') : clientList().length}</span>${apiOnly ? newBadge(state.apiAccts?.accounts.filter((m: ApiAcct) => m.bm_status !== null && m.choice === 'pending').length) : ''}</button>
         ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${FBIG_ICON}<span class="lbl">FB / IG</span><span class="count">${state.apiAccts?.organic?.length ?? ''}</span>${newBadge(state.apiAccts?.organic?.filter((o: any) => o.sync_choice === 'pending').length)}</button>` : ''}
         <span class="nav-item is-soon" title="Google Ads, coming soon">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
         <span class="nav-item is-soon" title="SEO, coming soon">${brand('seo', true)}<span class="lbl">SEO</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
@@ -801,6 +801,9 @@ function viewHome() {
   const soleKind: any = merged.length === 1 ? merged[0] : null;
   const soleDelta = soleKind ? dlt(soleKind.results, prevKinds.find((k: any) => k.key === soleKind.key)?.results ?? null) : undefined;
   const cur = accs[0].currency || 'INR';
+  const spendByCur = new Map<string, number>(); // each currency on its own, never added into one number
+  rows.forEach((r) => spendByCur.set(r.a.currency || 'INR', (spendByCur.get(r.a.currency || 'INR') || 0) + (r.t.spend || 0)));
+  const spendVal = !mixed ? inr(sp, cur) : `<div class="mix">${[...spendByCur].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([c, v]) => `<div class="mix-row"><b>${inr(v, c)}</b><span>${esc(c)}</span></div>`).join('')}</div>`;
   const look: any[] = [];
   rows.forEach((r) => {
     if (r.a.balance != null && r.dl != null && r.dl < LOW_FUNDS_DAYS) {
@@ -827,11 +830,11 @@ function viewHome() {
   ${demoPill()}
   ${head(statusTxt)}
   ${state.dataError ? notice(state.dataError) : ''}
-  ${mixed ? `<p class="note" style="margin:0">Totals combine accounts in different currencies. Check each account for its own figures.</p>` : ''}
+  ${mixed ? `<p class="note" style="margin:0">Total spend is shown per currency. Cost per result still mixes currencies, so check each account for its own figures.</p>` : ''}
   ${coverage}
   <section class="kpis" aria-label="Totals across all clients">
     ${kpi({ hero: 1, label: merged.length === 1 ? 'Total ' + N.p : 'Totals by type', hint: merged.length > 1 ? 'Each result type on its own, never added together' : merged.length ? `Meta ${N.p} in this range` : 'No outcome results yet', icon: 'chart', value: merged.length ? `<div class="mix">${merged.map((k: any) => `<div class="mix-row"><b>${num(k.results)}</b><span>${esc(k.plural)}</span></div>`).join('')}</div>` : '—', delta: soleDelta })}
-    ${kpi({ label: 'Total spend', hint: 'All Meta ad accounts', icon: 'spend', value: inr(sp, cur), delta: dlt(sp, psp), mode: 'neutral' })}
+    ${kpi({ label: 'Total spend', hint: 'All Meta ad accounts', icon: 'spend', value: spendVal, delta: mixed ? undefined : dlt(sp, psp), mode: 'neutral' })}
     ${kpi({ label: merged.length === 1 ? 'Cost per ' + N.s : 'Cost per result', hint: "By type, so different results aren't mixed", icon: 'cpl', value: merged.length ? `<div class="mix">${merged.map((k: any) => `<div class="mix-row"><b>${inr2(k.results > 0 ? k.spend / k.results : null, cur)}</b><span>per ${esc(k.label.toLowerCase())}</span></div>`).join('')}</div>` : '—' })}
   </section>
 
@@ -1411,13 +1414,14 @@ function viewApiMeta() {
   const fl = FILTERS.find((f) => f[0] === state.apiFilter) || FILTERS[0];
   const q = String(state.q || '').trim().toLowerCase();
   const q2 = String(state.apiQ || '').trim().toLowerCase();
-  const shown = d.accounts.filter(fl[2]).filter((m: ApiAcct) => (!q || `${m.name} ${m.id}`.toLowerCase().includes(q)) && (!q2 || `${m.name} ${m.id}`.toLowerCase().includes(q2)));
+  const accts: ApiAcct[] = d.accounts.filter((m: ApiAcct) => m.bm_status !== null); // not in the Business Manager = no access, not listed
+  const shown = accts.filter(fl[2]).filter((m: ApiAcct) => (!q || `${m.name} ${m.id}`.toLowerCase().includes(q)) && (!q2 || `${m.name} ${m.id}`.toLowerCase().includes(q2)));
   const bm = (m: ApiAcct) => (m.bm_status !== null ? `<span class="badge ${m.bm_status === 1 || m.bm_status === 201 ? 'good' : 'care'}">${esc(BM_STATUS[m.bm_status] || 'Status ' + m.bm_status)}</span>` : '<span class="badge n">Not in Business Manager</span>');
   const range = [['last_7', 'Last 7 days'], ['last_14', 'Last 14 days'], ['last_28', 'Last 28 days'], ['last_30', 'Last 30 days'], ['this_month', 'This month'], ['last_month', 'Last month'], ['last_90', 'Last 90 days'], ['last_180', 'Last 6 months'], ['last_365', 'Last 1 year'], ['lifetime', 'Lifetime']];
-  return `<div class="view"><div class="head" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div><h1 class="h1">Meta Ads</h1><p class="sub">${d.accounts.length} accounts from the API sync</p></div></div>
+  return `<div class="view"><div class="head" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div><h1 class="h1">Meta Ads</h1><p class="sub">${accts.length} accounts from the API sync</p></div></div>
   <section class="card">
     <label class="field" style="max-width:420px;margin:0 auto 16px"><span class="sr">Search accounts</span><input type="search" data-apiq placeholder="Search by account name or ID" value="${esc(state.apiQ)}"></label>
-    <div class="chips" role="group" aria-label="Which accounts">${FILTERS.map((f) => `<button class="press" data-apifilter="${f[0]}" aria-pressed="${f[0] === fl[0]}">${f[1]} (${d.accounts.filter(f[2]).length})</button>`).join('')}</div>
+    <div class="chips" role="group" aria-label="Which accounts">${FILTERS.map((f) => `<button class="press" data-apifilter="${f[0]}" aria-pressed="${f[0] === fl[0]}">${f[1]} (${accts.filter(f[2]).length})</button>`).join('')}</div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0"><label class="sub">Fetch dates <select data-fetchrange>${range.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now</button></div>
     ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th>${isAdmin() ? `<th title="Meta's balance field: the amount currently owed or held on the account">Balance</th><th title="Prepaid accounts: the available balance as Meta shows it">Available funds</th><th>Amount spent</th><th>Spend cap</th>` : ''}<th>Fetch data</th></tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr class="row-link" data-openapi="${esc(m.id)}"><td>${esc(m.name)}</td><td>${bm(m)}</td>${isAdmin() ? `<td>${inr2(m.balance, m.currency || 'INR')}</td><td>${m.funding_text ? esc(m.funding_text) : '<span class="muted">—</span>'}</td><td>${inr2(m.amount_spent, m.currency || 'INR')}</td><td>${m.spend_cap == null ? '<span class="muted">No cap</span>' : inr2(m.spend_cap, m.currency || 'INR')}</td>` : ''}<td>${m.choice ? choiceSeg('ad_account', m.id, m.choice) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
   </section></div>`;
@@ -1704,11 +1708,28 @@ function syncRangeScope(): boolean {
   return changed;
 }
 
+// Browser Back/Forward: one history entry per screen (view + client + account).
+let navKey = '', restoring = false;
+function trackHistory() {
+  const k = `${state.view}|${state.clientId ?? ''}|${state.accountId ?? ''}`;
+  if (k === navKey) return;
+  const st = { v: state.view, c: state.clientId, a: state.accountId };
+  if (!restoring) { if (navKey) history.pushState(st, ''); else history.replaceState(st, ''); }
+  navKey = k;
+}
+window.addEventListener('popstate', (e) => {
+  const st = e.state;
+  if (!st || state.screen !== 'app') return;
+  restoring = true; state.view = st.v; state.clientId = st.c; state.accountId = st.a;
+  state.socSel = null;
+  render(); restoring = false; window.scrollTo(0, 0); afterNavigate();
+});
 function render(keepFocus?: string) {
   if (state.screen === 'boot') { root.innerHTML = splash(); return; }
   if (state.screen === 'setpw') { root.innerHTML = viewSetPw(); restoreFocus(keepFocus); return; }
   if (state.screen === 'login') { root.innerHTML = viewLogin(); bindParallax(); restoreFocus(keepFocus); return; }
   if (!isAdmin() && !['client', 'settings'].includes(state.view)) state.view = 'client';
+  trackHistory();
   if (syncRangeScope()) queueMicrotask(() => { void ensureData(); });
   const views: Record<string, () => string> = { apimeta: viewApiMeta, social: viewSocial, home: viewHome, meta: viewMeta, access: viewAccess, settings: viewSettings, client: viewClient };
   const v = state.bootError && state.view !== 'settings' ? bootErrorView : (views[state.view] || viewClient);
