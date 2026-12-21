@@ -29,6 +29,10 @@ export interface AdAccount {
   currency: string
   status: 'active' | 'paused'
   balance: number | null
+  // Meta's own ad account fields from api_ad_accounts (admin read only). meta_balance is Meta's `balance` (amount due), kept apart from `balance` (funds left) so it never feeds the low-funds alerts.
+  meta_balance?: number | null
+  amount_spent?: number | null
+  spend_cap?: number | null
   last_sync_at: string | null
   last_sync_ok: boolean | null
   group_id?: string | null // set when the account belongs to a client group

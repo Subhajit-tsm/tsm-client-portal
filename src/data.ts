@@ -758,6 +758,14 @@ export async function listAccounts(): Promise<AdAccount[]> {
 
   const latestRun = await latestRunByClient()
 
+  // Meta's balance, lifetime amount spent and spend cap, by ad account. Admin-only table: a client user just gets none.
+  const apiBal = new Map<string, { balance: number | null; amount_spent: number | null; spend_cap: number | null }>()
+  {
+    const { data: ab } = await sb.from('api_ad_accounts').select('meta_ad_account_id,balance,amount_spent,spend_cap').limit(5000)
+    for (const x of (ab ?? []) as { meta_ad_account_id: string; balance: unknown; amount_spent: unknown; spend_cap: unknown }[])
+      apiBal.set(String(x.meta_ad_account_id).replace(/^act_/, ''), { balance: optNum(x.balance), amount_spent: optNum(x.amount_spent), spend_cap: optNum(x.spend_cap) })
+  }
+
   const dbg = await dbGroups()
   const groupOf = new Map<string, string>(dbg.byClient)
   const gnames = new Map<string, string>(dbg.names)
@@ -785,6 +793,9 @@ export async function listAccounts(): Promise<AdAccount[]> {
         currency: snap?.currency || c.currency || 'INR',
         status: 'active',
         balance: optNum(snap?.available_funds),
+        meta_balance: apiBal.get(String(c.meta_ad_account_id ?? '').replace(/^act_/, ''))?.balance ?? null,
+        amount_spent: apiBal.get(String(c.meta_ad_account_id ?? '').replace(/^act_/, ''))?.amount_spent ?? null,
+        spend_cap: apiBal.get(String(c.meta_ad_account_id ?? '').replace(/^act_/, ''))?.spend_cap ?? null,
         last_sync_at: snap?.synced_at ?? null,
         last_sync_ok: runOk(run?.status),
         group_id: groupOf.get(c.id) ?? null,
