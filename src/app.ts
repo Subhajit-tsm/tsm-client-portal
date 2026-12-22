@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange, takeSignOutReason,
-  listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient, assignOrganic, goneClients,
+  listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient, assignOrganic, goneClients,
   apiOnly, listOrganicTotals, listOrganicPostCounts, getDailyAll, listTopPosts, listAccountPosts, listOrganicDaily, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, triggerApiSync,
   hasDailyData, getDataBounds, getRecentCampaignStatus, resultKind,
 } from './data';
@@ -11,19 +11,17 @@ import { orgBuckets } from './org-buckets';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
 
 /* ---------- assets & icons ---------- */
+// Every icon in src/icons by file name, bundled with the app so none of them waits for another website.
+const SVGS = import.meta.glob('./icons/*.svg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+const SVG = (k: string) => SVGS[`./icons/${k}.svg`];
 const ASSET = {
   tsmFull: '/assets/tsm-logo-on-dark.png',
   tsmFullLight: '/assets/tsm-logo-on-light.png', // new UI: the sidebar and top bar are light
   tsmMark: '/assets/tsm-mark-square.png',
-  meta: 'https://upload.wikimedia.org/wikipedia/commons/0/05/Meta_Platforms_Inc._logo_%28cropped%29.svg',
-  googleAds: 'https://upload.wikimedia.org/wikipedia/commons/c/c7/Google_Ads_logo.svg',
-  googleG: 'https://upload.wikimedia.org/wikipedia/commons/c/c1/Google_%22G%22_logo.svg',
-  seo: 'https://upload.wikimedia.org/wikipedia/commons/5/5c/Google_Search_Console_Logo_2025.svg',
-};
-const ICONS: Record<string, string> = {
-  house: 'house', folder: 'folder', people: 'users', gear: 'gear', lead: 'user', call: 'phone', message: 'chat-circle', cpl: 'tag', spend: 'money', ctr: 'cursor-click', cpc: 'coin', c2l: 'target',
-  funds: 'wallet', done: 'check-circle', pending: 'hourglass', sync: 'arrows-clockwise', calendar: 'calendar-blank', chart: 'chart-line-up', bars: 'chart-bar', bell: 'bell', lock: 'lock', key: 'key',
-  sparkles: 'sparkle', calm: 'leaf', door: 'sign-out', building: 'buildings', invite: 'envelope-simple', eye: 'eye', heart: 'heart', post: 'article',
+  meta: SVG('brand-meta'),
+  googleAds: SVG('brand-googleAds'),
+  googleG: SVG('brand-googleG'),
+  seo: SVG('brand-seo'),
 };
 
 /* ---------- constants ---------- */
@@ -72,7 +70,7 @@ const LOW_FUNDS_DAYS = 5;
 
 /* ---------- helpers ---------- */
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-const i3d = (k: string, s = 28) => (ICONS[k] ? `<span class="ic-chip" style="width:${s}px;height:${s}px;font-size:${Math.round(s * 0.6)}px">${ph(ICONS[k])}</span>` : '');
+const i3d = (k: string, s = 28) => (SVG(k) ? `<span class="ic-chip" style="width:${s}px;height:${s}px"><img src="${SVG(k)}" alt=""></span>` : '');
 const ph = (n: string, cls = '') => `<i class="ph ph-${n} ${cls}" aria-hidden="true"></i>`;
 // Facebook and Instagram logos side by side (sidebar entry of the test site).
 const FBIG_ICON = '<span class="brand-ic"><svg width="26" height="24" viewBox="0 0 26 24" aria-hidden="true"><circle cx="8" cy="12" r="7.5" fill="#1877F2"/><path fill="#fff" d="M9.1 19.5v-6.2h2.1l.3-2.4H9.1V9.4c0-.7.2-1.2 1.2-1.2h1.3V6.1c-.2 0-1-.1-1.9-.1-1.9 0-3.1 1.100-3.1 3.200v1.700H4.600v2.400h2v6.200z"/><defs><linearGradient id="ig" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#FEDA75"/><stop offset=".35" stop-color="#FA7E1E"/><stop offset=".6" stop-color="#D62976"/><stop offset="1" stop-color="#4F5BD5"/></linearGradient></defs><rect x="14" y="8" width="11" height="11" rx="3.200" fill="url(#ig)"/><circle cx="19.500" cy="13.500" r="2.500" fill="none" stroke="#fff" stroke-width="1.100"/><circle cx="22.200" cy="10.700" r=".7" fill="#fff"/></svg></span>';
@@ -744,8 +742,8 @@ function mailLink() {
 }
 function topMenus() {
   const look = lookItems();
-  const menu = (k: 'bell' | 'mail', icon: string, label: string, body: () => string, dot = false) => `<div class="pop-anchor"><button class="tb-btn tb-icon press" data-menu="${k}" aria-haspopup="dialog" aria-expanded="${state.menu === k}" aria-label="${label}">${ph(icon)}${dot ? '<span class="tb-dot"></span>' : ''}</button>${state.menu === k ? `<div class="menu-pop" role="dialog" aria-label="${label}">${body()}</div>` : ''}</div>`;
-  return menu('mail', 'envelope-simple', 'Email a report', () => `<h3>Email a report</h3><p>Opens your mail app with the numbers for ${esc(rangeInfo().label)} filled in.</p><a class="btn btn-dark press" href="${esc(mailLink())}">Write email</a>`)
+  const menu = (k: 'bell' | 'mail', icon: string, label: string, body: () => string, dot = false) => `<div class="pop-anchor"><button class="tb-btn tb-icon press" data-menu="${k}" aria-haspopup="dialog" aria-expanded="${state.menu === k}" aria-label="${label}">${i3d(icon, 26)}${dot ? '<span class="tb-dot"></span>' : ''}</button>${state.menu === k ? `<div class="menu-pop" role="dialog" aria-label="${label}">${body()}</div>` : ''}</div>`;
+  return menu('mail', 'invite', 'Email a report', () => `<h3>Email a report</h3><p>Opens your mail app with the numbers for ${esc(rangeInfo().label)} filled in.</p><a class="btn btn-dark press" href="${esc(mailLink())}">Write email</a>`)
     + menu('bell', 'bell', look.length ? `Notifications, ${look.length} new` : 'Notifications', () => `<h3>Notifications</h3>${lookButtons(look)}`, look.length > 0);
 }
 function topbar() {
@@ -1021,7 +1019,7 @@ function viewClient() {
     ${admin ? `<div class="crumbs"><button class="press" data-go="meta">Projects</button>${ph('caret-right')}<button class="press" data-go="meta">Meta Ads</button>${ph('caret-right')}<span>${esc(c.name)}</span></div>` : ''}
     <h1>${admin ? esc(a.is_group ? a.client_name : c.name) : `${greeting()}, ${esc(firstName(state.me?.full_name))}`}</h1>
     <p class="sub">${esc(a.name)} · ${esc(NOUN[a.result_type]?.P || a.result_type)} campaigns · ${esc(R.label)}</p>
-    <div class="status-line">${i3d(iconKey, 28)}<span>${statusHTML}</span></div></div>
+    ${statusHTML ? `<div class="status-line">${i3d(iconKey, 28)}<span>${statusHTML}</span></div>` : ''}</div>
   <div class="head-actions">
     ${multi ? `<label class="acct-select"><span class="sr">Ad account</span><select data-acctsel>${opts.map((x) => `<option value="${esc(x.id)}" ${x.id === a.id ? 'selected' : ''}>${x.is_group ? 'All accounts · ' + esc(x.client_name) : esc(shortName(x)) + ' account'}</option>`).join('')}</select>${ph('caret-down')}</label>` : ''}
     ${admin ? refreshButton('Refresh now') : ''}
@@ -1070,7 +1068,7 @@ function viewClient() {
   const parts: [string, number, string][] = sorted.slice(0, 3).map((x: any) => [x.name, x.spend, inr(x.spend, cur)]);
   const rest = sorted.slice(3).reduce((s: number, x: any) => s + x.spend, 0);
   if (rest > 0) parts.push(['Other campaigns', rest, inr(rest, cur)]);
-  const balHint = a.balance == null ? 'This account pays by card or later, so Meta shows no balance' : dl == null ? 'Money left in the ad account' : `Money left. Lasts ${runway(dl)}`;
+  const balHint = a.card ? `${a.card}, charged by Meta. No top-up` : a.balance == null ? (a.is_group ? 'Open one account to see its balance' : 'Meta shows no balance for this account') : dl == null ? 'Money left in the ad account' : `Money left. Lasts ${runway(dl)}`;
   const series = trendOf(data);
   const late = data.length && data[0].date > R.fromS ? `Data starts ${fmtD(data[0].d)}` : esc(R.label);
   const trend = `<section class="card"><div class="card-h"><div class="ttl"><div><h2>${series.weekly ? 'Week by week' : 'Day by day'}</h2><p>${late}</p></div></div>
@@ -1078,13 +1076,13 @@ function viewClient() {
       ${!isDemo() && !dailyMode() && data.length <= 1 ? '<p class="empty-note">The graph appears once daily data is synced</p>' : series.rows.length ? `<div class="trend">${trendSVG(series, cur, n)}</div>` : `<p class="empty-note">No ${esc(n.p)} on these days yet, so there is no cost to show.</p>`}</section>`;
   return `<div class="view tight">
   ${demoPill()}
-  ${head(status, failed ? 'sync' : low ? 'funds' : 'calm')}
+  ${head(admin || failed || low ? status : '', failed ? 'sync' : low ? 'funds' : 'done')}
   ${state.dataError ? notice(state.dataError) : ''}
   <section class="kpis four" aria-label="Key numbers">
     ${kpi({ hero: 1, label: cap(hasRes ? n.p : 'results'), hint: hasRes ? 'What your ads brought in' : 'No leads or sales in this range', icon: hasRes ? n.icon : 'c2l', value: V(() => num(t.results)), delta: empty || !hasRes ? undefined : dlt(t.results, pv.results) })}
     ${kpi({ tone: 't1', label: 'Amount spent', hint: 'What Meta charged for the ads', icon: 'spend', value: empty ? '—' : inr(t.spend, cur) })}
     ${kpi({ tone: 't2', label: 'Cost per ' + (hasRes ? n.s : 'result'), hint: 'Spend ÷ ' + (hasRes ? n.p : 'results') + '. Lower is better', icon: 'cpl', value: V(() => inr2(t.cpr, cur)), delta: empty || !hasRes ? undefined : dlt(t.cpr, pv.cpr), mode: 'down' })}
-    ${kpi({ tone: 't3', label: 'Balance left', hint: balHint, icon: 'funds', value: a.balance == null ? '—' : inr(a.balance, cur) })}
+    ${kpi({ tone: 't3', label: a.card ? 'Payment' : 'Balance left', hint: balHint, icon: 'funds', value: a.card ? 'Pays by card' : a.balance == null ? '—' : inr(a.balance, cur) })}
   </section>
   ${empty ? emptyRangeCard(a.id) : `
   <section class="duo">${trend}
@@ -1171,7 +1169,7 @@ function trendSVG({ rows, weekly }: { rows: any[]; weekly: boolean }, cur: strin
   const every = weekly ? 'Weekly' : 'Daily';
   // Visually hidden table of the same points, so the chart's values are readable without pointer or hover.
   const srRows = rows.map((x: any, i: number) => `<tr><td>${weekly ? 'Week to ' : ''}${fmtDY(x.d)}</td><td>${esc(trendValue(vals[i], m, cur, n))}</td></tr>`).join('');
-  const srTable = `<table class="sr"><caption>${every} ${esc(label)} for ${esc(rangeInfo().label)}</caption><thead><tr><th scope="col">Date</th><th scope="col">${esc(label)}</th></tr></thead><tbody>${srRows}</tbody></table>`;
+  const srTable = `<div class="sr"><table><caption>${every} ${esc(label)} for ${esc(rangeInfo().label)}</caption><thead><tr><th scope="col">Date</th><th scope="col">${esc(label)}</th></tr></thead><tbody>${srRows}</tbody></table></div>`;
   return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${every} ${esc(label)} for ${esc(rangeInfo().label)}"><defs><linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop class="tg-s0" offset="0"/><stop class="tg-s1" offset="1"/></linearGradient></defs>
    ${grid}${xl}<path class="trend-area" d="${line} L${endX},${H - B} L${pts[0][0]},${H - B} Z"/><path class="trend-line" d="${line}"/>${marks}
    <line id="guide" class="trend-guide" x1="0" x2="0" y1="${T}" y2="${H - B}" opacity="0"/><circle id="gdot" class="trend-dot" r="5" opacity="0"/>
@@ -1422,13 +1420,13 @@ function viewApiMeta() {
       isAdmin() ? filterPop('fpay', 'Payment', 'data-apipay', payOf, PAYS.map(([v, l]): [string, string, number] => [v, l, forPay.filter((m: ApiAcct) => v === 'all' || payType(m) === v).length])) : ''}${
       isSuper() && lostEnabled ? filterPop('fkind', 'Clients', 'data-apifilter', fl[0], FILTERS.map((f): [string, string, number] => [f[0], f[1], forKind.filter(f[2]).length])) : ''}<span class="muted" role="status">${shown.length} ${pl(shown.length, 'account', 'accounts')} shown</span></div>
     <div style="height:12px"></div>
-    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th>${isAdmin() ? `<th>Payment</th><th title="Meta's balance field: the amount currently owed or held on the account">Balance</th><th title="Prepaid accounts: the available balance as Meta shows it">Available funds</th><th>Amount spent</th><th>Spend cap</th>` : ''}</tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr class="row-link" data-openapi="${esc(m.id)}"><td>${esc(m.name)}${isLost(m.client_id) ? ' <span class="badge bad">Lost</span>' : ''}</td><td>${bm(m)}</td>${isAdmin() ? `<td>${payType(m) ? `<span class="badge ${payType(m) === 'prepaid' ? 'good' : 'n'}">${payType(m) === 'prepaid' ? 'Prepaid' : 'Postpaid'}</span>` : '<span class="muted">—</span>'}</td><td>${inr2(m.balance, m.currency || 'INR')}</td><td>${m.funding_text ? esc(m.funding_text) : '<span class="muted">—</span>'}</td><td>${inr2(m.amount_spent, m.currency || 'INR')}</td><td>${m.spend_cap == null ? '<span class="muted">No cap</span>' : inr2(m.spend_cap, m.currency || 'INR')}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
+    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th>${isAdmin() ? `<th>Payment</th><th title="Meta's balance field: the amount currently owed or held on the account">Balance</th><th title="Prepaid accounts: the available balance as Meta shows it">Available funds</th><th>Amount spent</th><th>Spend cap</th>` : ''}</tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr class="row-link" data-openapi="${esc(m.id)}"><td>${esc(m.name)}${isLost(m.client_id) ? ' <span class="badge bad">Lost</span>' : ''}</td><td>${bm(m)}</td>${isAdmin() ? `<td>${payType(m) ? `<span class="badge ${payType(m) === 'prepaid' ? 'good' : 'n'}">${payType(m) === 'prepaid' ? 'Prepaid' : 'Postpaid'}</span>` : '<span class="muted">—</span>'}</td><td>${inr2(m.balance, m.currency || 'INR')}</td><td>${m.funding_text ? (payType(m) === 'postpaid' ? 'Pays by card · ' : '') + esc(m.funding_text) : '<span class="muted">—</span>'}</td><td>${inr2(m.amount_spent, m.currency || 'INR')}</td><td>${m.spend_cap == null ? '<span class="muted">No cap</span>' : inr2(m.spend_cap, m.currency || 'INR')}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
   </section></div>`;
 }
 
 // Test site only: one Projects entry for Facebook and Instagram (organic data from the API sync).
 const PF_NAME: Record<string, string> = { facebook: 'Facebook', instagram: 'Instagram' };
-const orgHelp = () => `<details class="how"><summary>What do these numbers mean? ${ph('caret-down')}</summary><div class="gloss">${[['people', 'Followers', 'People who chose to see your posts.'], ['eye', 'Views', 'Times your content was seen. One person can add many.'], ['c2l', 'Reach', 'How many different people saw it.'], ['heart', 'Interactions', 'Likes, comments, shares and saves.']].map(([ic, l, x]) => `<div>${i3d(ic, 32)}<span><b>${l}</b>${x}</span></div>`).join('')}</div></details>`;
+const orgHelp = (note = '') => `<details class="how"><summary>What do these numbers mean? ${ph('caret-down')}</summary><div class="gloss">${[['people', 'Followers', 'People who chose to see your posts.'], ['eye', 'Views', 'Times your content was seen. One person can add many.'], ['reach', 'Reach', 'How many different people saw it.'], ['heart', 'Interactions', 'Likes, comments, shares and saves.']].map(([ic, l, x]) => `<div>${i3d(ic, 32)}<span><b>${l}</b>${x}</span></div>`).join('')}</div>${note ? `<p class="note">${note}</p>` : ''}</details>`;
 const postsKey = (o: any, R: any) => `${o.platform}:${o.object_id}|${R.fromS}|${R.toS}`;
 function loadAcctPosts(o: any, more = false) {
   const R = rangeInfo(), k = postsKey(o, R), had = state.acctPosts[k];
@@ -1465,6 +1463,7 @@ const ORG_SERIES: Record<string, [string, string][]> = {
 };
 const orgMetric = (pf: string) => (ORG_SERIES[pf].some(([k]) => k === state.orgMetric) ? state.orgMetric : ORG_SERIES[pf][0][0]);
 const orgDayKey = (o: any, R: any) => `${o.platform}:${o.object_id}|${R.fromS}|${R.toS}`;
+const IG_GAP = 'Instagram gives views and interactions one day at a time, so older days can be missing from long ranges.';
 const igNote = (text: string) => `<p class="note">${text}${isAdmin() ? ` <button class="link press" data-orgfetch ${state.apiBusy ? 'disabled' : ''}>${state.apiBusy ? 'Starting…' : 'Fetch the last 30 days'}</button>` : ''}</p>`;
 function orgBars(o: any, R: any) {
   const d = state.orgDays[orgDayKey(o, R)];
@@ -1523,10 +1522,10 @@ function viewSocial() {
   const totals = pfs.map((p) => { const t = state.orgTotals[`${p}|${R.fromS}|${R.toS}`]; return t && !t.posts ? { ...t, posts: state.orgCounts[p] ?? null } : t; });
   const toggle = `<div class="seg" role="group" aria-label="Platform">${([['all', 'All'], ['instagram', 'Instagram'], ['facebook', 'Facebook']] as const).map(([k, l]) => `<button class="press" data-socmode="${k}" aria-pressed="${mode === k}">${l}${d?.organic ? ` (${k === 'all' ? d.organic.length : d.organic.filter((o: any) => o.platform === k).length})` : ''}</button>`).join('')}</div>`;
   const head = (title: string, back = '') => `<div class="head"><div>${back}<h1 class="h1">${title}</h1><p class="sub">Facebook and Instagram activity · ${esc(R.label)}</p></div><div class="head-actions">${toggle}</div></div>`;
-  if (d === undefined || totals.some((t) => t === undefined)) return `<div class="view">${head(label)}<p class="sub" role="status">Loading…</p></div>`;
-  if (d === null || d.organic === null || totals.some((t) => t === null)) return `<div class="view">${head(label)}<p class="sub">Organic data is not available yet.</p></div>`;
+  if (d === undefined || totals.some((t) => t === undefined)) return `<div class="view tight">${head(label)}<p class="sub" role="status">Loading…</p></div>`;
+  if (d === null || d.organic === null || totals.some((t) => t === null)) return `<div class="view tight">${head(label)}<p class="sub">Organic data is not available yet.</p></div>`;
   const rows = d.organic.filter((o: any) => pfs.includes(o.platform));
-  if (!rows.length) return `<div class="view">${head(label)}<section class="card"><p class="empty-note">No ${mode === 'all' ? 'Facebook or Instagram' : label} account is linked yet.${isAdmin() ? '' : ' Your TSM account manager can link it.'}</p></section></div>`;
+  if (!rows.length) return `<div class="view tight">${head(label)}<section class="card"><p class="empty-note">No ${mode === 'all' ? 'Facebook or Instagram' : label} account is linked yet.${isAdmin() ? '' : ' Your TSM account manager can link it.'}</p></section></div>`;
   const T = (o: any) => totals[pfs.indexOf(o.platform)];
   const m = (o: any, k: string) => T(o)?.byObject[o.object_id]?.[k] ?? 0;
   const views = (o: any) => m(o, o.platform === 'facebook' ? 'page_media_view' : 'views');
@@ -1542,17 +1541,17 @@ function viewSocial() {
     const say = V <= 0 ? 'No views were recorded in these dates.' : A <= 0 ? 'No one interacted in these dates yet.' : per < 1.5 ? `About <em>${(A / V).toFixed(1)}</em> interactions for every view` : `<em>1 in every ${num(Math.round(per))}</em> views became an interaction`;
     const story = `<section class="card story"><div class="card-h"><h2>${say}</h2><div class="seg" role="group" aria-label="What the graph shows">${ORG_SERIES[sel.platform].map(([k, l]) => `<button class="press" data-orgmetric="${k}" aria-pressed="${orgMetric(sel.platform) === k}">${l}</button>`).join('')}</div></div>
       ${orgChart(sel, R)}${fb ? '<p class="muted">Views can include people who saw it as an ad.</p>' : ''}${orgHelp()}</section>`;
-    return `<div class="view">${head(esc(sel.name || 'Unnamed'), `<button class="link press" data-socback>← All accounts</button>`)}
+    return `<div class="view tight">${head(esc(sel.name || 'Unnamed'), `<button class="link press" data-socback>← All accounts</button>`)}
     ${isAdmin() && sel.last_error ? `<p class="note">Meta did not give full access to this account, so some numbers can be missing. ${esc(sel.last_error)}</p>` : ''}
     ${story}
     <section class="kpis four">${card('hero', 'Followers', 'people', sel.followers, PF_NAME[sel.platform])}${card('t1', 'Views', 'eye', V, 'Times the content was seen')}${
-      fb ? card('t2', 'Video views', 'chart', m(sel, 'page_video_views'), 'Videos watched') : card('t2', 'Reach', 'c2l', m(sel, 'reach'), 'Daily reach, added up')}${card('t3', 'Interactions', 'heart', A, fb ? 'Reactions, comments, shares and clicks' : 'Likes, comments, shares and saves')}</section>${acctPostsCard(sel, R)}</div>`;
+      fb ? card('t2', 'Video views', 'chart', m(sel, 'page_video_views'), 'Videos watched') : card('t2', 'Reach', 'reach', m(sel, 'reach'), 'Daily reach, added up')}${card('t3', 'Interactions', 'heart', A, fb ? 'Reactions, comments, shares and clicks' : 'Likes, comments, shares and saves')}</section>${acctPostsCard(sel, R)}</div>`;
   }
   const of = (p: string) => rows.filter((o: any) => o.platform === p);
   const followers = sum((o) => o.followers);
   const posts = totals.some((t) => !t.posts) ? null : sum((o) => T(o).posts[o.object_id] ?? 0);
   const kpis = `<section class="kpis four">${card('hero', 'Followers', 'people', followers, `Across ${num(rows.length)} ${pl(rows.length, 'account', 'accounts')}`)}${card('t1', 'Views', 'eye', sum(views), 'Times your content was seen')}${
-    mode === 'instagram' ? card('t2', 'Accounts reached', 'c2l', sum((o) => m(o, 'reach')), 'Daily reach, added up') + card('t3', 'Likes, comments, shares', 'heart', sum(acts), 'Total interactions')
+    mode === 'instagram' ? card('t2', 'Accounts reached', 'reach', sum((o) => m(o, 'reach')), 'Daily reach, added up') + card('t3', 'Likes, comments, shares', 'heart', sum(acts), 'Total interactions')
       : mode === 'facebook' ? card('t2', 'Post engagements', 'heart', sum(acts), 'Reactions, comments, shares and clicks') + card('t3', 'Video views', 'chart', sum((o) => m(o, 'page_video_views')), 'Videos watched')
         : card('t2', 'Interactions', 'heart', sum(acts), 'Likes, comments, shares and more') + card('t3', 'Posts on record', 'post', posts, 'All posts the sync has saved')}</section>`;
   const split = (f: (o: any) => number): [string, number, string][] => [['Instagram', sum(f, of('instagram')), num(sum(f, of('instagram')))], ['Facebook', sum(f, of('facebook')), num(sum(f, of('facebook')))]];
@@ -1566,7 +1565,7 @@ function viewSocial() {
     ? `<div class="posts">${top.map((p: any) => { const link = /^https:/.test(p.permalink || ''); return `<${link ? `a class="post press" target="_blank" rel="noopener noreferrer" href="${esc(p.permalink)}"` : 'div class="post"'}><p>${esc(p.caption || 'Post without a caption')}</p><span>${p.platform === 'facebook' ? 'Facebook' : 'Instagram'} · ${fmtD(new Date(p.created_at))}</span><span>${num(p.score)} likes, comments and shares</span></${link ? 'a' : 'div'}>`; }).join('')}</div>`
     : '<p class="muted">No posts in this range.</p>');
   const charts = mode === 'all' ? `<section class="grid-2">${panelCard('eye', 'Where people see you', 'Views by platform', donut(split(views), 'Views by platform'))}${panelCard('people', 'Where your followers are', 'Followers by platform', donut(split((o) => o.followers), 'Followers by platform'))}</section>` : '';
-  return `<div class="view">${head(label)}${kpis}${mode === 'facebook' ? '' : igNote('Instagram gives views and interactions one day at a time, so older days can be missing from long ranges.')}${orgHelp()}${charts}${best}${list}</div>`;
+  return `<div class="view tight">${head(label)}${kpis}${mode !== 'facebook' && isAdmin() ? igNote(IG_GAP) : ''}${orgHelp(mode === 'facebook' || isAdmin() ? '' : IG_GAP)}${charts}${best}${list}</div>`;
 }
 function loadSocial() {
   const R = rangeInfo();
@@ -1616,11 +1615,11 @@ function viewSettings() {
     <section class="card"><div class="card-h"><div class="ttl">${i3d('lock', 32)}<div><h2>Sign-in &amp; security</h2><p>Ways you can log in</p></div></div></div>
       <div class="checks">
         <div class="method"><img src="${ASSET.googleG}" alt="" width="24" height="24"><div class="t"><b>Google</b><span>Use “Continue with Google” with ${esc(me.email)}</span></div></div>
-        <div class="method">${i3d('key', 24)}<div class="t"><b>Email &amp; password</b><span>We email a reset link to ${esc(me.email)}</span></div><button class="btn btn-ghost btn-sm press" data-reset>Send reset link</button></div>
+        <div class="method">${i3d('key', 24)}<div class="t"><b>Email &amp; password</b><span>We email a link to ${esc(me.email)} to set a new password</span></div><button class="btn btn-ghost btn-sm press" data-reset>Request reset link</button></div>
       </div>
       <div class="setting" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line)"><div class="t"><b>Sign out</b><span>Signs you out on this device</span></div><button class="btn btn-ghost btn-sm press" data-signout>Sign out</button></div></section>
 
-    ${isSuper() ? `<section class="card" style="grid-column:1/-1"><div class="card-h"><div class="ttl">${i3d('sparkles', 32)}<div><h2>Appearance</h2><p>Only a super admin sees this. Saved on this device.</p></div></div></div>
+    ${isSuper() ? `<section class="card" style="grid-column:1/-1"><div class="card-h"><div class="ttl">${i3d('paint', 32)}<div><h2>Appearance</h2><p>Only a super admin sees this. Saved on this device.</p></div></div></div>
       <div class="seg" role="group" aria-label="Theme">${[['light', 'sun', 'Light'], ['dark', 'moon', 'Dark']].map(([k, i, l]) => `<button class="press" data-theme-set="${k}" aria-pressed="${document.documentElement.dataset.theme === k}">${ph(i)} ${l}</button>`).join('')}</div></section>` : ''}
 
     ${admin ? `<section class="card"><div class="card-h"><div class="ttl">${i3d('sync', 32)}<div><h2>Data sync</h2><p>Claude agent that pulls Meta data into the portal</p></div></div><span class="badge good">Scheduled</span></div>
@@ -1633,7 +1632,7 @@ function viewSettings() {
       ${state.accounts.some((a: AdAccount) => a.balance != null) ? sw('funds', 'Funds running low', 'When the balance covers less than 5 days') : ''}
       ${sw('weekly', 'Weekly summary', "Monday morning, last week's key numbers")}</section>
 
-    <section class="card"><div class="card-h"><div class="ttl">${i3d('sparkles', 32)}<div><h2>Display</h2><p>Defaults for your dashboard, saved on this device</p></div></div></div>
+    <section class="card"><div class="card-h"><div class="ttl">${i3d('paint', 32)}<div><h2>Display</h2><p>Defaults for your dashboard, saved on this device</p></div></div></div>
       <div class="${admin ? 'two' : ''}"><div class="field"><label for="dr">Default date range</label><select id="dr" data-defrange>${Object.entries(presetOptions()).map(([k, p]) => `<option value="${k}" ${state.preset === k ? 'selected' : ''}>${p.label}</option>`).join('')}</select></div>
       ${admin ? `<div class="field"><label for="tz">Time zone</label><select id="tz" disabled><option>India (IST, UTC+5:30)</option></select><span class="hint">Fixed to India time (IST).</span></div>` : ''}</div>
       ${admin ? '<div class="field" style="margin-top:12px"><label for="cur">Currency</label><select id="cur" disabled><option>Follows each Meta ad account</option></select></div>' : ''}</section>
@@ -1682,14 +1681,14 @@ function roleBlock(p: Person) {
   const opts = (['client', 'admin', 'super_admin'] as Role[]).filter((r) => r !== p.role);
   return `<div class="field"><label for="nrole">Change role</label><select id="nrole" data-newrole>${opts.map((r) => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}</select></div>
     <div class="field" id="keepWrap" ${opts[0] === 'client' ? '' : 'hidden'}><label for="dcl">Client they keep</label><select id="dcl"><option value="">No client (keep the login only)</option>${clientOptions('')}</select></div>
-    <button type="button" class="btn btn-quiet press" data-changerole>Change role</button>
+    <button type="button" class="btn btn-ghost press" data-changerole>Change role</button>
     <p class="hint">Admin: sees only the clients you assign. Super admin: sees everything and manages admins. Going to Client clears an admin's assigned clients.</p>`;
 }
 function clientOptions(selected: string) {
   return clientList().map((c) => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
 }
-const resetBlock = (p: Person) => p.user_id === state.me?.id ? '' : `<div class="field"><label>Password</label><p class="hint">Show first password: the first password emailed to them. It stops working as their current password once they change it. Or make a new one and pass it on.</p>
-      <button type="button" class="btn btn-quiet press" data-showpw>Show first password</button> <button type="button" class="btn btn-quiet press" data-genpw>Generate new password</button> <button type="button" class="btn btn-quiet press" data-genlink>Make a reset link</button> <button type="button" class="btn btn-quiet press" data-resend>Resend email</button></div>`;
+const resetBlock = (p: Person) => p.user_id === state.me?.id ? '' : `<div class="field"><b>Login email</b><p class="hint">Sends the portal link and a new password to ${esc(p.email)}. Their old password stops working.</p>
+      <button type="button" class="btn btn-ghost press" data-resend>Resend email</button></div>`;
 function modalHTML() {
   if (!state.modal) return '';
   const { kind, arg } = state.modal;
@@ -1714,9 +1713,9 @@ function modalHTML() {
   }
   if (kind === 'creds') {
     const c = state.draft.creds || {};
-    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${esc(c.title || 'Login created')}</h2><p class="sub">${esc(c.note || 'Copy these now.')} ${c.link ? 'The link works once and is not stored by the portal.' : 'Staff can show this first password again from Edit person, until the person changes it.'}</p></div>${close}</div>
+    return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="modal-h"><div><h2 id="mt">${esc(c.title || 'Login created')}</h2><p class="sub">${esc(c.note || 'Copy these now.')} Shown once.</p></div>${close}</div>
     <div class="form"><div class="field"><label>Email</label><input value="${esc(c.email || '')}" readonly></div>
-    <div class="field"><label>${c.link ? 'Reset link' : 'Password'}</label><input id="credval" value="${esc(c.link || c.password || '')}" readonly onfocus="this.select()"></div>
+    <div class="field"><label>Password</label><input id="credval" value="${esc(c.password || '')}" readonly onfocus="this.select()"></div>
     <div class="modal-f"><button type="button" class="btn btn-ghost press" data-copycred>Copy</button><button type="button" class="btn btn-dark press" data-close>I have copied it</button></div></div></div>`;
   }
   if (kind === 'group') {
@@ -1942,6 +1941,23 @@ function closeModal() {
   scrim.setAttribute('aria-hidden', 'true');
   (root as any).inert = false;
   if (lastFocus && lastFocus.isConnected) lastFocus.focus();
+}
+// Question in the middle of the screen (native dialog: Esc and focus are handled by the browser).
+// Gives back 'yes' or the typed text, null when cancelled.
+function ask({ title, text = '', yes, danger = false, input = '' }: { title: string; text?: string; yes: string; danger?: boolean; input?: string }): Promise<string | null> {
+  return new Promise((done) => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'ask';
+    dlg.setAttribute('aria-labelledby', 'askT');
+    dlg.innerHTML = `<form method="dialog"><h2 id="askT">${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}${input ? `<div class="field"><label for="askI">${esc(input)}</label><input id="askI" autocomplete="off" required></div>` : ''}
+      <div class="ask-f"><button type="button" class="btn btn-ghost press" ${danger ? 'autofocus' : ''}>Cancel</button><button value="yes" class="btn ${danger ? 'btn-danger' : 'btn-dark'} press" ${danger || input ? '' : 'autofocus'}>${esc(yes)}</button></div></form>`;
+    // The page's own click, key and form handlers must not see what happens in here.
+    for (const ev of ['click', 'submit', 'keydown', 'input', 'change']) dlg.addEventListener(ev, (e) => e.stopPropagation());
+    dlg.addEventListener('click', (e) => { if (e.target === dlg || (e.target as HTMLElement).closest('button[type=button]')) dlg.close(); });
+    dlg.addEventListener('close', () => { const v = input ? (dlg.querySelector('input') as HTMLInputElement).value : 'yes'; dlg.remove(); done(dlg.returnValue === 'yes' ? v : null); });
+    document.body.append(dlg);
+    dlg.showModal();
+  });
 }
 function modalError(msg: string) { const e = document.getElementById('modalErr'); if (e) e.textContent = msg; }
 function modalBusy(busy: boolean, label: string) {
@@ -2230,7 +2246,7 @@ async function handleForgot() {
 }
 
 /* ---------- event wiring ---------- */
-document.addEventListener('click', (e) => {
+document.addEventListener('click', async (e) => {
   const target = e.target as HTMLElement;
   if (target === scrim) { closeModal(); return; }
   const b = target.closest('button,[data-open],[data-openapi],[data-socopen],[data-side]') as HTMLElement | null;
@@ -2286,7 +2302,7 @@ document.addEventListener('click', (e) => {
     const msg = role === 'client' ? (keep ? `Make ${who} a client? They lose staff access and see only ${clientInfo(keep).name}.` : `Make ${who} a client with no clients? They keep their login but see nothing.`)
       : role === 'admin' ? `Make ${who} an admin? They will see only the clients you assign them.`
       : `Make ${who} a super admin? They will see every client and manage admins.`;
-    if (!window.confirm(msg)) return;
+    if (!(await ask({ title: 'Change role?', text: msg, yes: 'Change role' }))) return;
     b.disabled = true;
     setRole(p.user_id, role, role === 'client' && keep ? keep : undefined)
       .then(async () => { toast(`Now ${role === 'client' ? 'a client' : role === 'admin' ? 'an admin' : 'a super admin'}`); closeModal(); await ensurePeople(true); })
@@ -2299,7 +2315,7 @@ document.addEventListener('click', (e) => {
     if (!p) return;
     const ids = [...document.querySelectorAll<HTMLInputElement>('input[name=rc]:checked')].map((x) => x.value);
     if (!ids.length) return modalError('Tick the clients to remove.');
-    if (!window.confirm(`Remove ${ids.map((c) => clientInfo(c).name).join(', ')} from ${p.full_name || p.email}? Their login stays.`)) return;
+    if (!(await ask({ title: 'Remove these clients?', yes: 'Remove', danger: true, text: `Remove ${ids.map((c) => clientInfo(c).name).join(', ')} from ${p.full_name || p.email}? Their login stays.` }))) return;
     b.disabled = true;
     removeClientAccess(p.user_id, ids)
       .then(async () => { toast('Client access removed'); closeModal(); await ensurePeople(true); })
@@ -2310,7 +2326,7 @@ document.addEventListener('click', (e) => {
   if (d.removeadmin !== undefined) {
     const p = personById(state.modal?.arg);
     if (!p) return;
-    if (!window.confirm(`Remove admin access for ${p.full_name || p.email}? They keep their login and email but will see no clients.`)) return;
+    if (!(await ask({ title: 'Remove admin access?', yes: 'Remove', danger: true, text: `${p.full_name || p.email} keeps their login and email but will see no clients.` }))) return;
     b.disabled = true;
     setRole(p.user_id, 'client')
       .then(async () => { toast('Admin access removed'); closeModal(); await ensurePeople(true); })
@@ -2318,37 +2334,21 @@ document.addEventListener('click', (e) => {
       .finally(() => { b.disabled = false; });
     return;
   }
-  if (d.showpw !== undefined) {
+  if (d.resend !== undefined) {
     const p = personById(state.modal?.arg);
-    if (!p) return;
+    if (!p || !(await ask({ title: 'Send a new login email?', text: `${p.email} gets the portal link and a new password. Their old password stops working.`, yes: 'Send email' }))) return;
     b.disabled = true;
-    viewPassword(p.user_id)
+    b.textContent = 'Sending…';
+    resetPassword(p.user_id)
       .then((r) => {
-        const when = r.created_at ? new Date(r.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+        if (r.email_sent) { toast(`New login email sent to ${p.email}`); return; }
+        // The password has changed but the email failed: show it once, or the person is locked out.
         state.modal = { kind: 'creds' };
-        state.draft = { creds: { email: r.email || p.email, password: r.password, title: 'First password', note: `First emailed password${when ? ', generated on ' + when : ''}. It stops working as their current password once they change it.` } };
+        state.draft = { creds: { email: r.email || p.email, password: r.password, title: 'The email was not sent', note: `${r.note ? r.note.charAt(0).toUpperCase() + r.note.slice(1) + '. ' : ''}The new password already works, so pass it on yourself.` } };
         scrim.innerHTML = modalHTML();
       })
       .catch((e) => modalError(errMsg(e)))
-      .finally(() => { b.disabled = false; });
-    return;
-  }
-  if (d.genpw !== undefined || d.genlink !== undefined || d.resend !== undefined) {
-    const p = personById(state.modal?.arg);
-    if (!p) return;
-    const link = d.genlink !== undefined;
-    const send = d.resend !== undefined;
-    if (!link && !window.confirm(`Set a NEW password for ${p.full_name || p.email}?\n\nTheir old password stops working. The new one is shown once.`)) return;
-    b.disabled = true;
-    resetPassword(p.user_id, link ? 'link' : 'password', send)
-      .then((r) => {
-        if (send && r.email_sent) { toast(`New password emailed to ${p.email}`); return; }
-        state.modal = { kind: 'creds' };
-        state.draft = { creds: { email: r.email || p.email, password: r.password, link: r.link, title: link ? 'Reset link' : 'New password', note: r.note ? r.note.charAt(0).toUpperCase() + r.note.slice(1) + '.' : '' } };
-        scrim.innerHTML = modalHTML();
-      })
-      .catch((e) => modalError(errMsg(e)))
-      .finally(() => { b.disabled = false; });
+      .finally(() => { b.disabled = false; b.textContent = 'Resend email'; });
     return;
   }
   if (d.copycred !== undefined) {
@@ -2359,7 +2359,7 @@ document.addEventListener('click', (e) => {
   if (d.deletelogin !== undefined) {
     const p = personById(state.modal?.arg);
     if (!p) return;
-    if (!window.confirm(`DELETE the login for ${p.full_name || p.email}?\n\nThis removes their sign-in, email and profile for good. It cannot be undone (you can invite them again).`)) return;
+    if (!(await ask({ title: `Delete the login for ${p.full_name || p.email}?`, yes: 'Delete login', danger: true, text: 'This removes their sign-in, email and profile for good. It cannot be undone, but you can invite them again.' }))) return;
     b.disabled = true;
     deleteLogin(p.user_id)
       .then(async () => { toast(`Login deleted for ${p.full_name || p.email}`); closeModal(); await ensurePeople(true); })
@@ -2486,7 +2486,7 @@ document.addEventListener('click', (e) => {
   if (d.socback !== undefined) { state.socSel = null; render(); return; }
   if (d.delgroup) {
     const g = listKnownGroups().find((x) => x.id === d.delgroup);
-    if (!g || !window.confirm(`Delete the group "${g.name}"? Its accounts stay; they just leave the group.`)) return;
+    if (!g || !(await ask({ title: `Delete the group "${g.name}"?`, yes: 'Delete group', danger: true, text: 'Its accounts stay. They just leave the group.' }))) return;
     deleteGroup(g.id)
       .then(async () => { state.accounts = await listAccounts(); state.groupAccts = listGroupAccounts(state.accounts); toast('Group deleted'); closeModal(); render(); })
       .catch((e) => toast(errMsg(e), 'error'));
@@ -2506,7 +2506,7 @@ document.addEventListener('click', (e) => {
     const cl = clientList().map((c) => ({ id: c.id, name: c.name }));
     const items = (state.apiAccts?.organic || []).filter((o: any) => o.platform === kind && !state.orgLinks?.has(`${kind}:${o.object_id}`))
       .map((o: any) => ({ platform: kind, object_id: o.object_id, client_id: suggestClient(o.name, cl) })).filter((i: any) => i.client_id);
-    if (!items.length || !window.confirm(`Link ${items.length} ${kind === 'facebook' ? 'Pages' : 'Instagram accounts'} to the clients suggested by name? You can change each one afterwards.`)) return;
+    if (!items.length || !(await ask({ title: `Link ${items.length} ${kind === 'facebook' ? 'Pages' : 'Instagram accounts'}?`, yes: 'Link them', text: 'Each one goes to the client suggested by its name. You can change them afterwards.' }))) return;
     (b as HTMLButtonElement).disabled = true;
     setOrganicLinks(items)
       .then(async () => { state.orgLinks = await listOrganicLinks(); toast(`${items.length} linked`); render(); })
@@ -2566,13 +2566,13 @@ document.addEventListener('submit', (e) => {
   else if (form === 'group') submitGroup(f);
 });
 
-document.addEventListener('change', (e) => {
+document.addEventListener('change', async (e) => {
   const t = e.target as HTMLElement;
   if (t.matches('[data-clientgroup]')) {
     const sel = t as HTMLSelectElement;
     const cid = sel.dataset.clientgroup || '';
     let name: string | null = null;
-    if (sel.value === '__new') { name = (window.prompt('Name for the new group') || '').trim(); if (!name) { render(); return; } }
+    if (sel.value === '__new') { name = ((await ask({ title: 'New group', yes: 'Create group', input: 'Group name' })) || '').trim(); if (!name) { render(); return; } }
     else if (sel.value) name = listKnownGroups().find((g) => g.id === sel.value)?.name ?? null;
     setClientGroup(cid, name)
       .then(async () => {

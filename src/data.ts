@@ -633,6 +633,11 @@ async function clientResultType(cid: string): Promise<ResultType> {
 }
 
 const acctNames = new Map<string, string>() // portal account id -> client name, for the combined view
+// "VISA *1234" -> "Visa card". The digits are left out on purpose. Anything that is not a card -> null.
+const parseCard = (text?: string | null): string | null => {
+  const m = /visa|mastercard|american express|amex|rupay|maestro|discover/i.exec(text ?? '')
+  return m ? `${m[0][0].toUpperCase()}${m[0].slice(1).toLowerCase()} card` : null
+}
 // "Available balance (₹1,234.00)" -> 1234. Anything else (card, postpaid) -> null, never a guess.
 export function parseFunds(text: string | null | undefined): number | null {
   const m = /available balance[^\d-]*([\d,]+(?:\.\d+)?)/i.exec(text ?? '')
@@ -686,8 +691,8 @@ export async function listAccounts(): Promise<AdAccount[]> {
 
   // Prepaid balance as Meta words it (migration 0023). Card and postpaid accounts have none.
   if (fundsRes?.data) {
-    const funds = new Map((fundsRes.data as { meta_ad_account_id: string; funding_text: string }[]).map((x) => [x.meta_ad_account_id, parseFunds(x.funding_text)]))
-    for (const a of list) a.balance = funds.get(a.id) ?? a.balance
+    const funds = new Map((fundsRes.data as { meta_ad_account_id: string; funding_text: string }[]).map((x) => [x.meta_ad_account_id, x.funding_text]))
+    for (const a of list) { a.balance = parseFunds(funds.get(a.id) ?? null) ?? a.balance; a.card = parseCard(funds.get(a.id)) }
   }
 
   groupMembers.clear()
@@ -737,6 +742,7 @@ export function listGroupAccounts(accounts: AdAccount[]): AdAccount[] {
       status: 'active',
       // Only when every account is prepaid in one currency: a partial sum would look like the full balance.
       balance: members.every((m) => m.balance != null && m.currency === members[0].currency) ? members.reduce((s, m) => s + (m.balance ?? 0), 0) : null,
+      card: members.every((m) => m.card) ? (new Set(members.map((m) => m.card)).size === 1 ? members[0].card : 'Cards on file') : null,
       last_sync_at: syncs[0] ?? null,
       last_sync_ok: members.every((m) => m.last_sync_ok === true) ? true : members.some((m) => m.last_sync_ok === false) ? false : null,
       group_id: gid,
@@ -1126,30 +1132,17 @@ export async function deleteLogin(userId: string): Promise<void> {
   if (data && data.ok === false) throw new Error(data.message ?? 'Delete failed')
 }
 
-// Staff: set a new random password for a person, or make a recovery link. Shown once; nothing is stored.
-export async function resetPassword(userId: string, mode: 'password' | 'link', send = false): Promise<{ email?: string; password?: string; link?: string; email_sent?: boolean; note?: string }> {
+// Staff: set a new random password and email it with the portal link. The password comes back only so it can be shown when the email fails.
+export async function resetPassword(userId: string): Promise<{ email?: string; password?: string; email_sent?: boolean; note?: string }> {
   if (isDemo()) throw demo.readOnlyError('Resetting a password')
-  const { data, error } = await callFunction<{ ok?: boolean; message?: string; email?: string; password?: string; link?: string; email_sent?: boolean; note?: string }>('reset-password', { body: { user_id: userId, mode, send, portal_url: location.origin } })
+  const { data, error } = await callFunction<{ ok?: boolean; message?: string; email?: string; password?: string; email_sent?: boolean; note?: string }>('reset-password', { body: { user_id: userId, mode: 'password', send: true, portal_url: location.origin } })
   if (error) {
     const status = (error as { context?: { status?: number } }).context?.status
     if (status === 404) throw new Error("This needs the reset-password function, which isn't live yet.")
     throw new Error(await functionErrorMessage(error))
   }
   if (data && data.ok === false) throw new Error(data.message ?? 'Reset failed')
-  return { email: data?.email, password: data?.password, link: data?.link, email_sent: data?.email_sent, note: data?.note }
-}
-
-// Staff: the FIRST generated password that was sent to a login (stored encrypted, migration 0016). Gone once the person changes their own password.
-export async function viewPassword(userId: string): Promise<{ email: string; password: string; created_at: string }> {
-  if (isDemo()) throw demo.readOnlyError('Viewing a password')
-  const { data, error } = await callFunction<{ ok?: boolean; message?: string; email?: string; password?: string; created_at?: string }>('reveal-password', { body: { user_id: userId } })
-  if (error) {
-    const status = (error as { context?: { status?: number } }).context?.status
-    if (status === 404) { const m = await functionErrorMessage(error); throw new Error(m && m !== 'Not Found' ? m : "This needs the reveal-password function, which isn't live yet.") }
-    throw new Error(await functionErrorMessage(error))
-  }
-  if (!data || data.ok === false || !data.password) throw new Error(data?.message ?? 'Could not load the password')
-  return { email: data.email ?? '', password: data.password, created_at: data.created_at ?? '' }
+  return { email: data?.email, password: data?.password, email_sent: data?.email_sent, note: data?.note }
 }
 
 // ---------- lost clients (super admin only; table client_status, migration 0014) ----------

@@ -131,6 +131,9 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Done
 
+- 22 Dec 2026: endless page scroll fixed: the hidden data table under the graph must sit inside `<div class="sr">`, because a table ignores the 1px height. Clients see the sync line only when something needs attention.
+  Edit access has one email button, Resend email: it sets a new password and emails it with the portal link. If the email fails, the new password shows once. `reveal-password` is still deployed but the portal no longer calls it.
+  Questions use `ask()` in `src/app.ts` (centred `<dialog>`), never `window.confirm`. Icons and logos are files in `src/icons` (Microsoft Fluent, MIT). Accounts where Meta names a card (Visa, Mastercard) show "Pays by card" instead of a balance.
 - 22 Dec 2026: portal emails use one green template, `supabase/functions/_shared/mail-template.ts` (login, new password, reset link); `invite-user` version 23 and `reset-password` version 12 deployed. "Forgot password" is sent by Supabase itself: paste `supabase/email-templates/reset-password.html` in Authentication > Emails > Templates. After changing the template, redeploy both functions and paste that file again.
 - 22 Dec 2026: new green UI deployed to the LIVE site from `dev` (version a21e5bfb). The live build must have `VITE_API_ONLY=true` plus the two public Supabase values; without `.env.production` pass them as environment variables, or `npm run deploy` puts out a site with no data.
 - 22 Dec 2026 (branch `feat/organic-details-and-filters`): dropdown filters (Status, Payment, Clients) on the Meta Ads list; Organic shows account counts, Show more, and each account's posts with views, reach, interactions and new followers.
