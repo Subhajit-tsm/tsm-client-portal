@@ -1,7 +1,9 @@
--- NOT APPLIED. Makes the portal load fast. Replaces 0022 (never applied). Adds 2 indexes and 4 read-only functions; changes no data.
+-- NOT APPLIED. Makes the portal load fast. Replaces 0022 (never applied). Adds 2 indexes and 4 read-only functions, drops 1 duplicate index; changes no data.
 -- The functions check once which accounts the caller may see, instead of once per row, and return the same rows RLS would allow.
 
 create index if not exists api_organic_daily_sum_idx on public.api_organic_daily (platform, metric, date) include (object_id, value);
+-- Same leading columns as the primary key (platform, object_id, date, metric), so it only takes space.
+drop index if exists public.api_organic_daily_obj_date_idx;
 create index if not exists api_organic_posts_date_idx on public.api_organic_posts (platform, created_at);
 
 -- Pages / Instagram accounts the caller may see: staff all, a client only the ones linked to them (same rule as RLS).
