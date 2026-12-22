@@ -1,4 +1,4 @@
--- NOT APPLIED. Makes the portal load fast. Replaces 0022 (never applied). Adds 2 indexes and 4 read-only functions, drops 1 duplicate index; changes no data.
+-- Applied to the live database 22 Dec 2026. Makes the portal load fast. Replaces 0022 (never applied). Adds 2 indexes and 4 read-only functions, drops 1 duplicate index; changes no data.
 -- The functions check once which accounts the caller may see, instead of once per row, and return the same rows RLS would allow.
 
 create index if not exists api_organic_daily_sum_idx on public.api_organic_daily (platform, metric, date) include (object_id, value);

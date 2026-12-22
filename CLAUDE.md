@@ -136,7 +136,7 @@ How the dashboard picks numbers (`src/data.ts`):
   (use `VITE_API_ONLY=true` with `npm run dev` to see the staging screens; the staging build itself has no demo).
 - 22 Dec 2026: migration `0023_client_account_funds.sql` APPLIED (Sam approved). Balance left shows for all three roles; only prepaid accounts have one.
 - 22 Dec 2026: client page is one simple layout for every role (4 numbers, one bar chart, See details). The invite form lists what each client gets and can link Organic pages.
-- NOT APPLIED: migration `0024_fast_dashboard_reads.sql` (replaces 0022, do not apply 0022). Without it the portal works but Organic and Home stay slow; the code falls back by itself.
+- 22 Dec 2026: migration `0024_fast_dashboard_reads.sql` APPLIED (Sam approved); it replaces 0022, which must not be applied. Totals matched direct SQL sums. Database went from 372 MB to 408 MB.
 
 - 8 Dec 2026: campaign status labels in the Campaign breakdown (Active green up arrow, Paused amber, Closed red down arrow, No recent spend grey). Migration `0008_campaign_status.sql` applied: table `campaign_status` and function `sync_campaign_status()` (tested with a rolled-back write; a wrong ad account is rejected). The table is empty until the agent runs prompt v17.
 

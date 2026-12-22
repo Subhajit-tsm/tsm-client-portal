@@ -1515,17 +1515,12 @@ export async function listOrganicTotals(platform: 'facebook' | 'instagram', from
   const sb = db()
   const metrics = ORG_METRICS[platform]
   const byObject: Record<string, Record<string, number>> = {}
-  const posts: Record<string, number> = {}
-  const [sums, counts] = await Promise.all([
-    sb.rpc('api_organic_totals', { p_platform: platform, p_from: from, p_to: to, p_metrics: metrics }),
-    sb.rpc('api_organic_post_counts', { p_platform: platform }),
-  ])
-  if (!sums.error && !counts.error) {
+  const sums = await sb.rpc('api_organic_totals', { p_platform: platform, p_from: from, p_to: to, p_metrics: metrics })
+  if (!sums.error) {
     for (const x of (sums.data ?? []) as { object_id: string; metric: string; total: number | string }[]) (byObject[x.object_id] ??= {})[x.metric] = Number(x.total)
-    for (const x of (counts.data ?? []) as { object_id: string; n: number | string }[]) posts[x.object_id] = Number(x.n)
-    return { metrics, byObject, posts }
+    return { metrics, byObject, posts: null }
   }
-  // Before migration 0024: add the daily rows up here, pages in parallel. Post counts are skipped (87 pages just to count).
+  // If the function fails: add the daily rows up here, pages in parallel.
   const page = (off: number, count: boolean) => sb.from('api_organic_daily').select('object_id,metric,value', count ? { count: 'exact' } : {}).eq('platform', platform).in('metric', metrics)
     .gte('date', from).lte('date', to).order('object_id').order('metric').order('date').range(off, off + 999)
   const first = await page(0, true)
@@ -1535,6 +1530,12 @@ export async function listOrganicTotals(platform: 'facebook' | 'instagram', from
   if (pages.some((r) => r.error)) return null
   for (const r of pages) for (const x of r.data ?? []) { const o = (byObject[x.object_id] ??= {}); o[x.metric] = (o[x.metric] ?? 0) + Number(x.value) }
   return { metrics, byObject, posts: null }
+}
+// Posts saved per account. Loaded on its own: counting every post can be slow, and the page must not wait for it.
+export async function listOrganicPostCounts(platform: 'facebook' | 'instagram'): Promise<Record<string, number> | null> {
+  if (isDemo()) return null
+  const { data, error } = await db().rpc('api_organic_post_counts', { p_platform: platform })
+  return error ? null : Object.fromEntries(((data ?? []) as { object_id: string; n: number | string }[]).map((x) => [x.object_id, Number(x.n)]))
 }
 // Test site: every ad account the API sync knows plus every portal client, without totals (the dashboards hold the numbers).
 // balance, amount_spent and spend_cap are Meta's own ad account fields, already in major units (null = Meta gave none).

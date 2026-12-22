@@ -4,7 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
-  apiCompareEnabled, apiOnly, listOrganicTotals, getDailyAll, listTopPosts, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
+  apiCompareEnabled, apiOnly, listOrganicTotals, listOrganicPostCounts, getDailyAll, listTopPosts, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -165,7 +165,7 @@ const state: any = {
   orgTotals: {} as Record<string, any>,
   cliKind: 'meta' as 'meta' | 'facebook' | 'instagram', orgLinks: undefined as Map<string, string> | undefined | null, orgLost: undefined as Set<string> | undefined | null,
   apiAccts: undefined as any, // test site: undefined = loading, null = unavailable
-  socMode: 'all' as 'all' | 'facebook' | 'instagram', socSel: null as string | null, orgPosts: {} as Record<string, any>,
+  socMode: 'all' as 'all' | 'facebook' | 'instagram', socSel: null as string | null, orgPosts: {} as Record<string, any>, orgCounts: {} as Record<string, any>,
   menu: null as 'bell' | 'mail' | null, more: false,
   apiCmp: undefined as any, // undefined = not loaded, null = migration 0017 not applied
   apiPay: 'all', // new UI: payment type filter on the admin Meta Ads list (all, prepaid, postpaid)
@@ -1489,7 +1489,7 @@ function viewSocial() {
   const d = state.apiAccts;
   const R = rangeInfo();
   const pfs = socPlatforms();
-  const totals = pfs.map((p) => state.orgTotals[`${p}|${R.fromS}|${R.toS}`]);
+  const totals = pfs.map((p) => { const t = state.orgTotals[`${p}|${R.fromS}|${R.toS}`]; return t && !t.posts ? { ...t, posts: state.orgCounts[p] ?? null } : t; });
   const toggle = `<div class="seg" role="group" aria-label="Platform">${([['all', 'All'], ['instagram', 'Instagram'], ['facebook', 'Facebook']] as const).map(([k, l]) => `<button class="press" data-socmode="${k}" aria-pressed="${mode === k}">${l}</button>`).join('')}</div>`;
   const head = (title: string, back = '') => `<div class="head"><div>${back}<h1 class="h1">${title}</h1><p class="sub">What happens without paid ads · ${esc(R.label)}</p></div><div class="head-actions">${toggle}</div></div>`;
   if (d === undefined || totals.some((t) => t === undefined)) return `<div class="view">${head(label)}<p class="sub" role="status">Loading…</p></div>`;
@@ -1535,6 +1535,7 @@ function loadSocial() {
   const R = rangeInfo();
   if (state.apiAccts === undefined) listApiAccounts().then((r) => { state.apiAccts = r; render(); }).catch(() => { state.apiAccts = null; render(); });
   for (const pf of socPlatforms()) {
+    if (state.orgCounts[pf] === undefined) { state.orgCounts[pf] = null; listOrganicPostCounts(pf).then((r) => { state.orgCounts[pf] = r; render(); }).catch(() => {}); }
     const key = `${pf}|${R.fromS}|${R.toS}`;
     if (state.orgTotals[key] === undefined) listOrganicTotals(pf, R.fromS, R.toS).then((r) => { state.orgTotals[key] = r; render(); }).catch(() => { state.orgTotals[key] = null; render(); });
   }
@@ -2135,7 +2136,7 @@ function endSession(message = '') {
   rowCache.clear();
   inflight.clear();
   // Nothing from this person may show to the next one who signs in here.
-  state.apiAccts = undefined; state.orgTotals = {}; state.orgPosts = {}; state.orgLinks = undefined; state.orgLost = undefined; state.socSel = null;
+  state.apiAccts = undefined; state.orgTotals = {}; state.orgPosts = {}; state.orgCounts = {}; state.orgLinks = undefined; state.orgLost = undefined; state.socSel = null;
   render();
 }
 // getMe, but a signed-in user with no profile is signed out first, so a reload does not loop on the same error.
