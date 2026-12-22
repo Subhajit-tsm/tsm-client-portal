@@ -108,7 +108,7 @@ th{letter-spacing:.04em}
 .menu-pop h3{margin:0 0 6px;font-size:14px}
 .menu-pop .look-item{width:100%}
 .menu-pop p{margin:0 0 10px;font-size:13px;color:var(--ink-3)}
-.menu-pop a.btn{display:block;text-align:center;text-decoration:none}
+.menu-pop a.btn{display:flex;text-decoration:none}
 .tb-dot{position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:#B4496B}
 .tb-icon{position:relative}
 

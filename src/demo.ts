@@ -242,8 +242,9 @@ export function triggerRefresh(): { ok: boolean; message: string; run_id?: strin
   return { ok: false, message: 'DEMO mode: refresh is disabled. Open the live portal to request a sync.' }
 }
 
-export function getRoleSettings(): { max_admins: number; default_max_clients: number } {
-  return { max_admins: 5, default_max_clients: 10 }
+export function getRoleSettings(): { max_admins: number; meta_accounts: number; meta_clients: string[] } {
+  const ids = listClients().map((c) => c.id)
+  return { max_admins: 5, meta_accounts: ids.length, meta_clients: ids }
 }
 
 export function listPeople(): Person[] {

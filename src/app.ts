@@ -2,7 +2,7 @@
 /* TSM Client Portal: UI layer. Port of design/mockup-v2.html (markup and CSS unchanged).
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
-  isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
+  isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange, takeSignOutReason,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
   apiCompareEnabled, apiOnly, listOrganicTotals, listOrganicPostCounts, getDailyAll, listTopPosts, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, listApiCompare, triggerApiSync,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
@@ -1326,25 +1326,30 @@ function orgAdminTab(clients: { id: string; name: string }[]) {
   }).join('') || '<p class="empty-note">No accounts yet.</p>'}</div></section>`;
 }
 
+// An admin's client limit: automatic (every Meta account, so it moves with the count) unless a smaller number was typed.
+const ownCap = (p: Person, rs: RoleSettings) => (p.max_clients != null && p.max_clients < rs.meta_accounts ? p.max_clients : null);
 function adminsTab() {
   const rs = state.roleSettings;
   if (rs === undefined || state.people === null) return loadingCard('Loading admins…');
   if (rs === null) return '<p class="sub">Roles are not set up in the database yet (migration 0011).</p>';
   const admins = (state.people || []).filter((p: Person) => p.role === 'admin');
   const clients = clientList();
-  const num = (k: string, v: number, extra = '') => `<input class="num-in" type="number" min="0" step="1" inputmode="numeric" value="${v}" data-${k} ${extra}>`;
+  const num = (k: string, v: number | '', extra = '') => `<input class="num-in" type="number" min="0" step="1" inputmode="numeric" value="${v}" data-${k} ${extra}>`;
   const cards = admins.map((p: Person) => {
-    const used = (p.assigned_client_ids || []).length;
-    const cap = p.max_clients ?? rs.default_max_clients;
+    const own = ownCap(p, rs), cap = own ?? rs.meta_accounts;
+    const ids: string[] = p.assigned_client_ids || [];
+    // Automatic counts Meta accounts only; clients whose account left the Business Manager are named apart.
+    const old = own == null ? ids.filter((c) => !rs.meta_clients.includes(c)).length : 0;
+    const used = ids.length - old;
     return `<section class="card" style="margin-top:12px"><div class="card-h"><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(p.full_name || p.email))}</span><div><b>${esc(p.full_name || '—')}</b><span>${esc(p.email)}</span></div></div>
-      <span class="badge ${used > cap ? 'bad' : 'n'}">${used} of ${cap} clients</span></div>
-      <label class="field-inline">Client limit for this admin ${num('adminlimit', cap, `data-admin="${esc(p.user_id)}" aria-label="Client limit for ${esc(p.full_name || p.email)}"`)}<span class="hint">${p.max_clients == null ? 'Using the default.' : `<button class="link-btn press" data-resetlimit="${esc(p.user_id)}">Use the default (${rs.default_max_clients})</button>`}</span></label>
+      <span class="badge ${used > cap ? 'bad' : 'n'}">${used} of ${cap} clients${old ? ` · ${old} old` : ''}</span></div>
+      <label class="field-inline">Client limit for this admin ${num('adminlimit', own ?? '', `placeholder="${cap}" data-admin="${esc(p.user_id)}" aria-label="Client limit for ${esc(p.full_name || p.email)}"`)}<span class="hint">${own == null ? `Automatic: always the number of Meta accounts, ${cap} now. Type a smaller number to give fewer.${old ? ` ${old} ticked ${old === 1 ? 'client is' : 'clients are'} no longer in the Business Manager and not counted.` : ''}` : `<button class="link-btn press" data-resetlimit="${esc(p.user_id)}">Make automatic (${rs.meta_accounts})</button>`}</span></label>
       <div class="chips" style="margin:12px 0 4px"><button class="btn btn-ghost btn-sm press" data-assignall="${esc(p.user_id)}|1">Select all</button><button class="btn btn-ghost btn-sm press" data-assignall="${esc(p.user_id)}|0">Clear all</button></div>
       <div class="checks">${clients.map((c) => `<label class="check"><input type="checkbox" data-assign="${esc(p.user_id)}|${esc(c.id)}" ${(p.assigned_client_ids || []).includes(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('') || '<p class="empty-note">No clients yet.</p>'}</div></section>`;
   }).join('');
   return `<section class="card"><div class="card-h"><div class="ttl"><div><h2>Limits</h2><p>${admins.length} of ${rs.max_admins} admins</p></div></div></div>
     <label class="field-inline">Most admins allowed ${num('maxadmins', rs.max_admins, 'aria-label="Most admins allowed"')}</label>
-    <label class="field-inline">Clients per admin, unless set below ${num('defmax', rs.default_max_clients, 'aria-label="Default clients per admin"')}</label>
+    <p class="field-inline">Clients per admin <b>Automatic, ${rs.meta_accounts} now</b></p>
     <p class="hint">An admin sees only the clients ticked for them, and cannot add clients, press Refresh or change roles. Make an admin from People, then tick their clients here.</p></section>
     ${cards || '<p class="empty-note" style="margin-top:12px">No admins yet. Open a person in People and change their role to Admin.</p>'}`;
 }
@@ -1660,7 +1665,7 @@ function modalHTML() {
         <div id="modalNote">${inviteNote(state.draft.clientId ? [state.draft.clientId] : [])}</div></div>
       </div>
       <p class="hint" id="grantNote"><b>${esc(grantText('client', state.draft.clientId))}</b></p>
-      <div class="field" id="adminLimit" hidden><label for="alimit">Client limit for this admin</label><input id="alimit" name="alimit" type="number" min="0" inputmode="numeric" placeholder="Leave empty to use the default"><span class="hint">Tick the clients above to assign them now. The admin sees only those.</span></div>
+      <div class="field" id="adminLimit" hidden><label for="alimit">Client limit for this admin</label><input id="alimit" name="alimit" type="number" min="0" inputmode="numeric" placeholder="Leave empty for automatic (all Meta accounts)"><span class="hint">Tick the clients above to assign them now. The admin sees only those.</span></div>
       <p class="hint" id="adminNote" hidden>Super admins see every client and manage admins: only invite someone you fully trust.</p>
       <p class="form-error" id="modalErr" role="alert"></p>
       <div class="modal-f"><button type="button" class="btn btn-ghost press" data-close>Cancel</button><button class="btn btn-dark press" type="submit" id="modalSubmit">Create login &amp; email</button></div>
@@ -2369,7 +2374,7 @@ document.addEventListener('click', (e) => {
     const have: string[] = p.assigned_client_ids || [];
     let ids: string[]; let note = '';
     if (flag === '1') {
-      const cap = p.max_clients ?? rs.default_max_clients;
+      const cap = ownCap(p, rs) ?? Infinity;
       const todo = clientList().map((c) => c.id).filter((id) => !have.includes(id));
       const room = Math.max(0, cap - have.length);
       ids = todo.slice(0, room);
@@ -2562,13 +2567,13 @@ document.addEventListener('change', (e) => {
     (document.getElementById('keepWrap') as HTMLElement).hidden = (t as HTMLSelectElement).value !== 'client';
     return;
   }
-  if (t.matches('[data-maxadmins],[data-defmax],[data-adminlimit]')) {
+  if (t.matches('[data-maxadmins],[data-adminlimit]')) {
     const inp = t as HTMLInputElement;
     const v = Math.max(0, Math.floor(Number(inp.value)));
-    if (!Number.isFinite(v) || inp.value === '') { render(); return; }
+    const auto = inp.matches('[data-adminlimit]') && (inp.value === '' || v >= (state.roleSettings?.meta_accounts ?? Infinity));
+    if (!Number.isFinite(v) || (inp.value === '' && !auto)) { render(); return; }
     const job = inp.matches('[data-maxadmins]') ? setRoleSettings({ max_admins: v }).then(async () => { state.roleSettings = await getRoleSettings(); })
-      : inp.matches('[data-defmax]') ? setRoleSettings({ default_max_clients: v }).then(async () => { state.roleSettings = await getRoleSettings(); })
-      : setAdminLimit(inp.dataset.admin || '', v);
+      : setAdminLimit(inp.dataset.admin || '', auto ? null : v);
     job.then(() => ensurePeople(true)).then(() => toast('Limit saved')).catch((e) => { toast(errMsg(e), 'error'); render(); });
     return;
   }
@@ -2652,7 +2657,7 @@ document.addEventListener('keydown', (e) => {
 /* ---------- boot ---------- */
 export async function boot() {
   onAuthChange((me: Me | null) => {
-    if (!me) { if (state.screen !== 'login') endSession(); return; }
+    if (!me) { if (state.screen !== 'login') endSession(takeSignOutReason()); return; }
     startSession(me);
   });
   try {

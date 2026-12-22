@@ -639,8 +639,24 @@ export async function signInWithGoogle(): Promise<void> {
 
 export async function signOut(): Promise<void> {
   if (isDemo()) return
-  const { error } = await db().auth.signOut()
+  // This browser only. The default signs the person out everywhere, which left other open windows half signed in.
+  const { error } = await db().auth.signOut({ scope: 'local' })
   if (error) fail('Sign-out failed', error)
+}
+
+// Calls an Edge Function. A 401 means the sign-in ended elsewhere: renew it and retry once, else sign out here with a clear message.
+let signOutReason = ''
+export const takeSignOutReason = (): string => { const r = signOutReason; signOutReason = ''; return r }
+async function callFunction<T>(name: string, options: { body: Record<string, unknown> }) {
+  const run = () => db().functions.invoke<T>(name, options)
+  const res = await run()
+  if ((res.error as { context?: { status?: number } } | null)?.context?.status !== 401) return res
+  const { error } = await db().auth.refreshSession()
+  if (!error) return run()
+  if (!error.status || error.status >= 500) return res // the sign-in server could not be reached: keep the session
+  signOutReason = 'Your sign-in ended. Sign in again, then repeat the last step.'
+  await db().auth.signOut({ scope: 'local' })
+  throw new Error(signOutReason)
 }
 
 export async function sendPasswordReset(email: string): Promise<void> {
@@ -1130,7 +1146,7 @@ export async function listPeople(): Promise<Person[]> {
 export async function triggerRefresh(): Promise<{ ok: boolean; message: string; run_id?: string }> {
   if (isDemo()) return demo.triggerRefresh()
   // Staging build: Refresh runs the Meta API sync (GitHub Actions). Live build: still the MCP agent.
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string; run_id?: string }>(
+  const { data, error } = await callFunction<{ ok?: boolean; message?: string; run_id?: string }>(
     'trigger-api-sync', // the API sync is the data source now; Refresh no longer starts the old MCP agent
     { body: { mode: 'manual' } },
   )
@@ -1154,7 +1170,7 @@ export async function inviteUser(input: {
   if (isDemo()) throw demo.readOnlyError('Inviting users')
   const email = input.email.trim()
   if (!email) throw new Error('Email is required.')
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; error?: string; user_id?: string; email?: string; password?: string; email_sent?: boolean; note?: string; existing?: boolean; message?: string }>('invite-user', {
+  const { data, error } = await callFunction<{ ok?: boolean; error?: string; user_id?: string; email?: string; password?: string; email_sent?: boolean; note?: string; existing?: boolean; message?: string }>('invite-user', {
     body: { email, full_name: input.full_name, client_id: input.client_id, client_ids: input.client_ids, role: input.role ?? 'client', portal_url: input.portal_url },
   })
   const OLD_FN = "Admin invites need the updated invite-user function, which isn't live yet. Invite as a client for now."
@@ -1307,18 +1323,30 @@ export async function setRole(userId: string, role: Role, clientId?: string): Pr
 
 export async function getRoleSettings(): Promise<RoleSettings | null> {
   if (isDemo()) return demo.getRoleSettings()
-  const { data, error } = await db().from('app_settings').select('max_admins,default_max_clients').maybeSingle()
+  const sb = db()
+  const [{ data, error }, accts, cl] = await Promise.all([
+    sb.from('app_settings').select('max_admins').maybeSingle(),
+    sb.from('api_ad_accounts').select('meta_ad_account_id,synced_at').limit(5000),
+    sb.from('clients').select('id,meta_ad_account_id').limit(5000),
+  ])
   if (error || !data) return null
-  return data as RoleSettings
+  const countErr = accts.error ?? cl.error
+  if (countErr) fail('Could not count the Meta accounts', countErr)
+  const rows = (accts.data ?? []) as { meta_ad_account_id: string; synced_at: string }[]
+  // Every sync stamps each account it sees; one not seen for two days has left the Business Manager.
+  const newest = Math.max(...rows.map((r) => Date.parse(r.synced_at)))
+  const live = new Set(rows.filter((r) => Date.parse(r.synced_at) > newest - 2 * 86_400_000).map((r) => r.meta_ad_account_id))
+  const meta_clients = ((cl.data ?? []) as { id: string; meta_ad_account_id: string | null }[]).filter((c) => live.has(String(c.meta_ad_account_id ?? '').replace(/^act_/, ''))).map((c) => c.id)
+  return { max_admins: (data as { max_admins: number }).max_admins, meta_accounts: live.size, meta_clients }
 }
 
-export async function setRoleSettings(patch: Partial<RoleSettings>): Promise<void> {
+export async function setRoleSettings(patch: Pick<RoleSettings, 'max_admins'>): Promise<void> {
   if (isDemo()) throw demo.readOnlyError('Changing limits')
   const { error } = await db().from('app_settings').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', true)
   if (error) fail('Could not save the limit', error)
 }
 
-// max = null removes the admin's own limit, so the default applies.
+// max = null removes the admin's own limit, so the automatic one applies.
 export async function setAdminLimit(adminId: string, max: number | null): Promise<void> {
   if (isDemo()) throw demo.readOnlyError('Changing limits')
   const q = max === null
@@ -1353,7 +1381,7 @@ export async function assignClients(adminId: string, clientIds: string[], on: bo
 // Removes their client links, profile and sign-in only; never touches ad data.
 export async function deleteLogin(userId: string): Promise<void> {
   if (isDemo()) throw demo.readOnlyError('Deleting a login')
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string }>('delete-user', { body: { user_id: userId } })
+  const { data, error } = await callFunction<{ ok?: boolean; message?: string }>('delete-user', { body: { user_id: userId } })
   if (error) {
     const status = (error as { context?: { status?: number } }).context?.status
     if (status === 404) throw new Error("Deleting a login needs the delete-user function, which isn't live yet.")
@@ -1365,7 +1393,7 @@ export async function deleteLogin(userId: string): Promise<void> {
 // Staff: set a new random password for a person, or make a recovery link. Shown once; nothing is stored.
 export async function resetPassword(userId: string, mode: 'password' | 'link', send = false): Promise<{ email?: string; password?: string; link?: string; email_sent?: boolean; note?: string }> {
   if (isDemo()) throw demo.readOnlyError('Resetting a password')
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string; email?: string; password?: string; link?: string; email_sent?: boolean; note?: string }>('reset-password', { body: { user_id: userId, mode, send, portal_url: location.origin } })
+  const { data, error } = await callFunction<{ ok?: boolean; message?: string; email?: string; password?: string; link?: string; email_sent?: boolean; note?: string }>('reset-password', { body: { user_id: userId, mode, send, portal_url: location.origin } })
   if (error) {
     const status = (error as { context?: { status?: number } }).context?.status
     if (status === 404) throw new Error("This needs the reset-password function, which isn't live yet.")
@@ -1378,7 +1406,7 @@ export async function resetPassword(userId: string, mode: 'password' | 'link', s
 // Staff: the FIRST generated password that was sent to a login (stored encrypted, migration 0016). Gone once the person changes their own password.
 export async function viewPassword(userId: string): Promise<{ email: string; password: string; created_at: string }> {
   if (isDemo()) throw demo.readOnlyError('Viewing a password')
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string; email?: string; password?: string; created_at?: string }>('reveal-password', { body: { user_id: userId } })
+  const { data, error } = await callFunction<{ ok?: boolean; message?: string; email?: string; password?: string; created_at?: string }>('reveal-password', { body: { user_id: userId } })
   if (error) {
     const status = (error as { context?: { status?: number } }).context?.status
     if (status === 404) { const m = await functionErrorMessage(error); throw new Error(m && m !== 'Not Found' ? m : "This needs the reveal-password function, which isn't live yet.") }
@@ -1645,7 +1673,7 @@ export async function listApiCompare(from: string, to: string): Promise<ApiCompa
 }
 // Admin: ask GitHub Actions to run the API sync now (the force fetch). Separate from the live Refresh button.
 export async function triggerApiSync(mode: 'manual' | 'backfill', range?: string, scope?: 'ads' | 'organic'): Promise<{ ok: boolean; message: string }> {
-  const { data, error } = await db().functions.invoke<{ ok?: boolean; message?: string }>('trigger-api-sync', { body: { mode, range, scope } })
+  const { data, error } = await callFunction<{ ok?: boolean; message?: string }>('trigger-api-sync', { body: { mode, range, scope } })
   if (error) return { ok: false, message: await functionErrorMessage(error) }
   return { ok: data?.ok ?? true, message: data?.message ?? 'API sync requested.' }
 }

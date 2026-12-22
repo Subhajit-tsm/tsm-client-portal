@@ -7,7 +7,8 @@ export const isStaffRole = (r: Role) => r !== 'client'
 
 export interface RoleSettings {
   max_admins: number // how many admins may exist
-  default_max_clients: number // clients one admin may hold unless they have their own limit
+  meta_accounts: number // ad accounts in the Business Manager now: the automatic client limit of an admin
+  meta_clients: string[] // clients behind those accounts
 }
 export type ResultType = 'leads' | 'calls' | 'messages' | 'results'
 
