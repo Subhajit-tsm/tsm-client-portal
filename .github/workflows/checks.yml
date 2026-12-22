@@ -17,4 +17,5 @@ jobs:
       - run: npm ci
       - run: node --experimental-strip-types --test sync/*.test.mjs src/*.test.mjs
       - run: npm run build
+      - run: npm run test:signed-in # who sees what, against a made-up server
       - run: npm run test:ui # phone, iPad and desktop, in the runner's Chrome

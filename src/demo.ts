@@ -79,6 +79,8 @@ const CAMPAIGN_NAMES = [
   'Seasonal offer',
   'Brand reach',
 ]
+// One real-life name without spaces, so the screen tests notice when it pushes a page off the side.
+const LONG_NAME = 'LeadGen_Plywood_Dealers_WestBengal_Nov2026_V2'
 const CAMPAIGN_WEIGHT = [1.0, 0.7, 1.3, 0.5, 0.9]
 
 const PEOPLE: Person[] = [
@@ -188,7 +190,7 @@ function allDailyRows(): DailyRow[] {
     const p = PROFILE[acct.id]
     for (let c = 0; c < p.campaigns; c++) {
       const campaignId = `${acct.id}-camp-${c + 1}`
-      const campaignName = `DEMO · ${CAMPAIGN_NAMES[c]}`
+      const campaignName = acct.id === A1 && c === 1 ? LONG_NAME : `DEMO · ${CAMPAIGN_NAMES[c]}`
       const weight = CAMPAIGN_WEIGHT[c % CAMPAIGN_WEIGHT.length]
       for (let d = 0; d < DEMO_DAYS; d++) {
         const date = addDays(DEMO_END, d - (DEMO_DAYS - 1))
@@ -200,7 +202,7 @@ function allDailyRows(): DailyRow[] {
         const results = Math.round(spend / costPerResult)
         const impressions = Math.round((spend / p.cpm) * 1000 * (0.9 + rand() * 0.2))
         const clicks = Math.round(impressions * p.ctr * (0.85 + rand() * 0.3))
-        out.push({ date, campaign_id: campaignId, campaign_name: campaignName, spend, results, result_action: DEMO_ACTION[acct.result_type] ?? 'lead', clicks, impressions })
+        out.push({ date, campaign_id: campaignId, campaign_name: campaignName, spend, results, result_action: DEMO_ACTION[acct.result_type] ?? 'lead', clicks, link_clicks: Math.round(clicks * 0.6), impressions })
       }
     }
   }

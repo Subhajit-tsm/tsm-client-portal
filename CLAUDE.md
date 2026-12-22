@@ -72,7 +72,7 @@ How the dashboard picks numbers (`src/data.ts`):
 - Owner-only SQL override (SQL editor only): `begin; set local tsm.client_admin = 'on'; ... ; commit;`
 
 - **Database changes:** write them as a new numbered file in `supabase/migrations/`
-  (the next one is `0009_...sql`). Show the SQL and get a yes before applying it to the live project.
+  (the next one is `0029_...sql`). Show the SQL and get a yes before applying it to the live project.
   Never write to `meta_daily_insights` directly; the guard trigger rejects it anyway.
 - **Read-only checks:** SELECT queries through the Supabase MCP are fine without asking.
 - **Secrets:** only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` go in `.env.local`.
@@ -131,6 +131,13 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Done
 
+- 22 Dec 2026 (branch `feat/rollout-improvements`, NOT merged; it contains `audit/rollout-readiness`): phone and iPad rework, see `docs/UI-UX-AUDIT-2026-12-22.md`.
+  Separate read-only server `tsm-client-portal-preview` (`npm run deploy:preview`): live data, every write blocked in `src/read-only.ts`; a new database read function must be added to `READ_RPC` there.
+  Client page: `summaryText`, `mainKind` and `monthRows` in `src/report-rules.ts`. Never add leads and chats into one number. Staff "Client view" = `state.present`; anything new on the client page or Social must hide staff parts when it is on.
+  One date range for the whole visit (it was per page before). Dates can never include today: numbers end yesterday, by owner decision.
+  Never put `backdrop-filter`, `filter` or `transform` on `.topbar` itself: it traps the phone's date sheet inside the bar. The blur is on `.topbar::before`.
+  Instagram marks a day with that day itself, Pages with the day after (`flattenDaily` shift). Reach saved before this fix is one day early: after merging run meta-sync once with scope organic, range lifetime, reread on.
+  Migration `0028_rollout_safety.sql` is NOT APPLIED; the portal works without it. `npm run test:ui` taps through the demo on 10 screen sizes (needs Chrome); it also runs on pull requests.
 - 22 Dec 2026 (branch `audit/rollout-readiness`, NOT merged): rollout test and plan in `docs/ROLLOUT-READINESS-2026-12-22.md`. The sync takes each campaign's result from Meta's own `results` field (`resultOf` in `sync/lib.mjs`);
   the old fixed list is only a fallback. After merging: dry run, deploy, then re-fetch ads for `lifetime`, and merge `dev` and `main` the same day, because the schedule runs `main` and Refresh runs `dev`.
   "This month" ends yesterday (`src/report-rules.ts`). The report email holds only the client on screen. Sync logs are public: print `logId()`, never names.

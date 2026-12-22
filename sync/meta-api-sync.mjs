@@ -157,7 +157,8 @@ async function syncAds() {
 
   const results = await pool(todo, Number(CONCURRENCY), (a) => syncAccount(a));
   let failed = 0;
-  results.forEach((r, i) => { if (!r.ok) { failed++; console.error(`account ${logId(todo[i].account_id)}: ${r.error.message}`); } });
+  // 'partial' (the database refused some days) counts as failed too, so the run turns red and someone looks.
+  results.forEach((r, i) => { if (r.ok && r.value === 'partial') failed++; if (!r.ok) { failed++; console.error(`account ${logId(todo[i].account_id)}: ${r.error.message}`); } });
   return failed;
 }
 
@@ -224,7 +225,9 @@ async function syncAccount(a) {
     }
     if (db && MODE === 'backfill' && !flags.includes('write_rejected'))
       await db.from('api_ad_accounts').update({ backfilled_to: start }).eq('meta_ad_account_id', id);
-    await finish(flags.includes('write_rejected') ? 'partial' : 'success');
+    const end = flags.includes('write_rejected') ? 'partial' : 'success';
+    await finish(end);
+    return end;
   } catch (e) {
     flags.push('fetch_failed');
     notes += e.message;
@@ -245,9 +248,11 @@ async function syncAccount(a) {
     const rows = raw.map((r) => toRow(r, status, a.currency));
     raw.forEach((r, i) => { if (pickResult(r.actions).result_action !== rows[i].result_action) retyped++; });
     if (db) {
-      const { error } = await db.rpc('api_write_window', {
+      const save = () => db.rpc('api_write_window', {
         p_account: id, p_start: s, p_stop: e, p_rows: rows, p_expected_spend: expected, p_sync_run_id: runId,
       });
+      let { error } = await save();
+      if (error?.code === '23505') { await sleep(2_000); ({ error } = await save()); } // another run wrote the same days just now
       if (error) { flags.push('write_rejected'); notes += `${s}..${e}: ${error.message}\n`; return; }
     }
     written += rows.length;

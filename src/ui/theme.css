@@ -438,11 +438,40 @@ body.sheet-open{overflow:hidden}
 @media (max-width:720px){.set-btns .btn{flex:1 1 100%}}
 @media (prefers-reduced-motion:reduce){.menu-pop{animation:none}.skel{animation:none}}
 
+/* second review: long names, big numbers, small screens */
+.kpi.hero .delta .tone:is(.good,.care,.n){background:rgba(255,255,255,.2);color:#fff}
+h1,.mcard .mh b,.acct-tag,.look-item b{overflow-wrap:anywhere;min-width:0}
+.head > div{min-width:0}
+.kpi-val{white-space:nowrap;overflow-wrap:normal}
+.kpi-val:has(.mix,.term,br){white-space:normal}
+.mgrid.three{grid-template-columns:1.25fr 1fr 1fr;gap:10px}
+.mgrid.three b{overflow-wrap:normal;font-size:14.5px}
+.mcard .badge.n{max-width:100%;white-space:normal;overflow-wrap:anywhere;padding-block:4px}
+.present-bar .seg{flex-wrap:nowrap;flex:none}
+.print-in{display:none}
+@media (max-width:1300px){.kpis .kpi-val.long{font-size:22px}.kpis .kpi-val.xlong{font-size:19px}}
+@media (max-width:720px),(max-height:480px){
+  .app.present{padding:0}
+  .kpis.four .kpi-val.long{font-size:18px}.kpis.four .kpi-val.xlong{font-size:15px}
+  .present-bar .seg button{padding:0 12px}.present-bar [data-present] span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .home .look-item{padding-inline:0;gap:10px}
+  .pop .apply{position:sticky;bottom:0}
+}
+@media (max-height:480px){.pop [role=radiogroup]{display:grid;grid-template-columns:1fr 1fr}}
+@media (max-width:380px){.seg button{padding:0 10px}}
+@media (max-width:340px){
+  .topbar .mob-logo,.topbar .lbl-s{display:none!important}
+  .topbar{gap:4px}
+  .tight .kpis.four,.kpis.four,.mgrid,.mgrid.three{grid-template-columns:minmax(0,1fr)}
+  .card{overflow-x:auto}
+}
+
 /* ---------- print and PDF: white page, one client, no buttons ---------- */
 .print-only{display:none}
 @media print{
   @page{size:A4;margin:12mm}
-  :root{--card:#fff;--page:#fff;--ink:#111;--ink-2:#333;--ink-3:#555}
+  .print-in{display:inline}
+  :root,:root[data-theme]{color-scheme:light;--card:#fff;--page:#fff;--solid:#fff;--ink:#111;--ink-2:#333;--ink-3:#555;--line:#ddd}
   html,body{background:#fff!important;font-size:12px}
   body::before,body::after,.side,.scrim-side,.topbar,.no-print,.sample,.toast,.touch-only,.more-btn,.camp-cards,summary .ph{display:none!important}
   .app,.app.collapsed{display:block;padding:0}
@@ -452,12 +481,17 @@ body.sheet-open{overflow:hidden}
   .print-head{align-items:center;justify-content:space-between;border-bottom:1px solid #ccc;padding-bottom:10px}
   .print-head img{height:22px}.print-head p{margin:0;text-align:right;font-size:12px}
   .card,.kpi{box-shadow:none;border:1px solid #ddd;break-inside:avoid;background:#fff!important}
-  .kpi.hero{color:#111}.kpi.hero :is(.kpi-val,.kpi-label,.kpi-label>span,.kpi-label small,.delta){color:#111}
+  .kpi.hero{color:#111;border-color:#ddd}.kpi.hero .delta .tone:is(.good,.care,.n){background:#eee;color:#111}.kpi.hero :is(.kpi-val,.kpi-label,.kpi-label>span,.kpi-label small,.delta){color:#111}
   .kpis.four{grid-template-columns:repeat(4,1fr)}
   .tight .kpi-val{font-size:20px}
   .camp-tbl{display:block!important;overflow:visible}
   .camp-tbl .wide{display:none}
-  .duo{grid-template-columns:1.6fr 1fr}
+  .card:has(.camp-tbl,.post-tbl){break-inside:auto}tr{break-inside:avoid}
+  .post-tbl{display:block!important}
+  .pays span{white-space:normal}
+  .duo{grid-template-columns:1.6fr 1fr}.duo .ring{width:84px;height:84px;-webkit-mask:radial-gradient(circle,transparent 0 26px,#000 27px);mask:radial-gradient(circle,transparent 0 26px,#000 27px)}
+  .tight .card{padding:12px 14px}.kpis.four .kpi-top{min-height:0}.kpi .ic-chip,.card-h .ic-chip{display:none}
+  .ob-read,.ob-ax span:nth-child(2){display:none}
   .trend svg{width:100%;height:auto}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }

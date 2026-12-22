@@ -41,6 +41,9 @@ export const googleSignIn = env.VITE_GOOGLE_SIGNIN === 'true'
 // Read before createClient, which removes it from the address: this visit came from a "set a new password" link.
 export const fromResetLink = typeof location !== 'undefined' && /[#&?]type=recovery(&|$)/.test(location.hash + location.search)
 
+// An old or used link comes back with an error in the address instead of a sign-in.
+export const linkExpired = typeof location !== 'undefined' && /[#&?]error_code=otp_expired|[#&?]error=access_denied/.test(location.hash + location.search)
+
 export const supabase: SupabaseClient | null = supabaseConfigured
   ? createClient(url, anonKey, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },

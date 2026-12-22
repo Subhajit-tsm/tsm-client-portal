@@ -49,11 +49,13 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   const longRange = backfill || (Date.parse(dStop) - Date.parse(dStart)) / 864e5 > 31; // IG per-day totals only for short ranges
 
   // 1. Discover Pages and their Instagram accounts. Page tokens come from the system user's own access.
+  let listErrors = 0;
   const [owned, client] = await Promise.all([
-    graph(`${BM}/owned_pages`, { fields: 'id,name' }).catch((e) => { console.error(`owned_pages: ${e.message}`); return []; }),
-    graph(`${BM}/client_pages`, { fields: 'id,name' }).catch((e) => { console.error(`client_pages: ${e.message}`); return []; }),
+    graph(`${BM}/owned_pages`, { fields: 'id,name' }).catch((e) => { listErrors++; console.error(`owned_pages: ${e.message}`); return []; }),
+    graph(`${BM}/client_pages`, { fields: 'id,name' }).catch((e) => { listErrors++; console.error(`client_pages: ${e.message}`); return []; }),
   ]);
   const pages = [...new Map([...owned, ...client].map((p) => [p.id, p])).values()];
+  if (!pages.length || listErrors === 2) { console.error('organic: Meta gave no Page list, nothing was read'); return 1; } // never a green run that read nothing
   const detail = await pool(pages, CONCURRENCY, (p) => graphOne(p.id, {
     fields: 'id,name,access_token,followers_count,instagram_business_account{id,username,followers_count}',
   }));
@@ -225,8 +227,9 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
         const k = !one || same === next ? 'cannot tell' : one === same ? 'the mark is the day itself' : one === next ? 'the mark is the day after' : 'neither';
         igMarks.set(k, (igMarks.get(k) ?? 0) + 1);
       }
-      // Instagram marks a value with its own day (dry run 22 Dec 2026: asked 22 Nov..21 Dec, got exactly those 30 marks on all 95
-      // accounts), unlike Pages, which mark the day after. Stepping back a day stored reach early and lost every 30th day.
+      // Instagram marks a value with its own day, unlike Pages, which mark the day after. Proven by the dry run of 22 Dec 2026:
+      // the reach Meta gives for one single day carried that day's mark on all 64 accounts that could be compared, none disagreed.
+      // Stepping back a day stored reach early and lost every 30th day.
       for (const r of flattenDaily(data, 0)) if (r.date >= s && r.date <= e) out.push({ platform: 'instagram', object_id: o.object_id, ...r });
     }
     return out;

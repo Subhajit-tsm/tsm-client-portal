@@ -95,6 +95,8 @@ Tables, access rules and screens assume one Meta account per client. Before addi
 
 ## Merging this PR
 
+**Update, same day:** the branch `feat/rollout-improvements` contains this work and all design and backend improvements. Merge that one instead, with the steps in its pull request. The dry run below passed: 103 of 103 accounts, and 718 of 1,889 campaign days get a corrected result type.
+
 1. **Dry run first.** It reads Meta and writes nothing: `gh workflow run meta-sync.yml --ref audit/rollout-readiness -f mode=manual -f scope=ads -f range=last_30 -f dry_run=true`. Each line shows how many campaign days get a corrected type. `goal_fields_refused` means Meta rejected the new fields: do not merge.
 2. Merge to `dev`, check staging, then merge to `main` **the same day**. Scheduled runs use `main` and Refresh uses `dev`, so until both have it the numbers would switch back and forth.
 3. Deploy the site before the next sync, so awareness clients get the new cards.

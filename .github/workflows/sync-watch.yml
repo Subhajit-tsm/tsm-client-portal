@@ -1,9 +1,9 @@
 # Tells the team when the portal is not getting new numbers. Opens one GitHub issue, which emails everyone watching the repo.
-# It looks for a finished scheduled sync, so it also notices a run that was cancelled or never started.
+# It looks at the scheduled sync that was due a few hours earlier: did it start, finish, and save every account?
 name: sync-watch
 on:
   schedule:
-    - cron: '23 21 * * *'   # about 3 am IST, after the 12 am sync
+    - cron: '23 21 * * *'   # about 3 am IST, after the 12 am sync (which GitHub starts 40 to 80 minutes late)
     - cron: '23 9 * * *'    # about 3 pm IST, after the 12 pm sync
   workflow_dispatch:
 permissions:
@@ -18,11 +18,14 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       - run: |
-          since=$(date -u -d '14 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          ok=$(gh run list --workflow meta-sync.yml --status success --created ">=$since" --limit 1 --json databaseId --jq length)
+          since=$(date -u -d '4 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          run=$(gh run list --workflow meta-sync.yml --event schedule --created ">=$since" --limit 1 --json conclusion,url --jq '.[0] // {} | "\(.conclusion // "none") \(.url // "")"')
           open=$(gh issue list --state open --search 'in:title "Portal sync needs a look"' --limit 1 --json number --jq '.[0].number // empty')
-          if [ "$ok" = "0" ] && [ -z "$open" ]; then
-            gh issue create --title 'Portal sync needs a look' --body "No sync has finished in the last 14 hours. Open the Actions tab, look at the last meta-sync run, and start it again."
-          elif [ "$ok" != "0" ] && [ -n "$open" ]; then
-            gh issue close "$open" --comment 'A sync finished again.'
-          fi
+          case "$run" in
+            success*) why='' ;;
+            failure*) why="The scheduled sync finished, but some accounts were not saved: ${run#* }" ;;
+            *) why="The scheduled sync did not run or did not finish. Open the Actions tab and start meta-sync again. ${run#* }" ;;
+          esac
+          if [ -n "$why" ] && [ -z "$open" ]; then gh issue create --title 'Portal sync needs a look' --body "$why"
+          elif [ -n "$why" ]; then gh issue comment "$open" --body "$why"
+          elif [ -n "$open" ]; then gh issue close "$open" --comment 'The scheduled sync worked again.'; fi

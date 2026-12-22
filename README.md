@@ -9,6 +9,7 @@ A web portal where Thinksurf Media (TSM) clients see how much they spent on Meta
 | | URL | Worker | Deployed from | Command |
 |---|---|---|---|---|
 | **Test site** | https://tsm-client-portal-staging.subhajit-ghosh.workers.dev | `tsm-client-portal-staging` | `dev` | `npm run deploy:staging` |
+| **Read-only test server** | https://tsm-client-portal-preview.subhajit-ghosh.workers.dev | `tsm-client-portal-preview` | any branch | `npm run deploy:preview` |
 
 Local development: http://localhost:5173 (demo: add `?demo=1`). The live site is described in the `main` branch README.
 
@@ -22,7 +23,7 @@ Other documents: `WHITEBOARD.md` (one-page picture of the whole system), `CLAUDE
 - **Auto sync box** (sidebar): reads the API sync runs and counts accounts set to Fetch. On the test site first (`dev`).
 - **Test site only (`dev`, not on live yet)**: every number comes from the API sync, none from the MCP agent. Meta Ads lists every API account (Fetch now with a date range, Add to portal) and each account's dashboard reads API data. One FB / IG project (Facebook | Instagram) with an account page: followers, views, engagement, posts, access.
 - **Campaign breakdown**: the Objective column is removed (live and test).
-- **Date range per page**: choosing a range on one client no longer changes Home or other clients.
+- **One date range**: the dates you pick stay while you move between Home, clients and Social.
 - **Groups**: super admins and admins can add, edit and delete groups.
 - **Clients tab (test site)**: Meta Ads, Facebook and Instagram sub-tabs; link a Page or Instagram account to a client (with suggested matches by name), mark lost. The Meta access tab is hidden on the test site.
 - **Workflow form**: only mode, scope, range and dry run.

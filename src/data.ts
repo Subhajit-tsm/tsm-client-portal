@@ -344,7 +344,7 @@ const withKinds = (rows: DailyRow[]) => fillKinds(rows, (a) => resultKind(a).isO
 export async function getDailyAll(from: string, to: string): Promise<Map<string, DailyRow[]>> {
   const page = async (off: number, count: boolean) => {
     const res = await db().from(DAILY_TABLE)
-      .select('meta_ad_account_id,date,campaign_id,campaign_name,campaign_status,spend,leads,clicks,impressions,result_action', count ? { count: 'exact' } : {})
+      .select('meta_ad_account_id,date,campaign_id,campaign_name,campaign_status,spend,leads,clicks,link_clicks,impressions,result_action', count ? { count: 'exact' } : {})
       .gte('date', from).lte('date', to)
       .order('meta_ad_account_id').order('date').order('campaign_id').range(off, off + DAILY_PAGE - 1)
     if (res.error) fail('Could not load daily campaign data', res.error)
@@ -365,7 +365,7 @@ export async function getDailyAll(from: string, to: string): Promise<Map<string,
     if (!out.has(id)) out.set(id, [])
     out.get(id)!.push({
       date: String(r.date), campaign_id: String(r.campaign_id), campaign_name: r.campaign_name ?? '', spend: num(r.spend), results: num(r.leads),
-      result_action: r.result_action ?? null, clicks: num(r.clicks), impressions: num(r.impressions), campaign_status: r.campaign_status ?? null,
+      result_action: r.result_action ?? null, clicks: num(r.clicks), link_clicks: num(r.link_clicks), impressions: num(r.impressions), campaign_status: r.campaign_status ?? null,
     })
   }
   for (const [id, list] of out) out.set(id, withKinds(list))
@@ -509,12 +509,17 @@ export function onAuthChange(cb: (me: Me | null) => void): void {
     cb(demo.getDemoMe())
     return
   }
-  db().auth.onAuthStateChange(() => {
+  // Supabase reports SIGNED_IN again every time the tab comes back into view. For the same person nothing has changed. A profile
+  // that cannot be read (weak Wi-Fi) is not a sign-out either: only a missing session or profile is.
+  let known: string | null = null
+  db().auth.onAuthStateChange((_event, session) => {
+    const id = session?.user.id ?? null
+    if (id && id === known) return
     // Defer: calling Supabase from inside the auth callback can deadlock.
     setTimeout(() => {
-      getMe().then(cb, (err: unknown) => {
+      getMe().then((me) => { known = me?.id ?? null; cb(me) }, (err: unknown) => {
         console.error(err)
-        cb(null)
+        if (!id || err instanceof NoProfileError) cb(null)
       })
     }, 0)
   })
@@ -543,7 +548,7 @@ export async function listClients(): Promise<Client[]> {
 // recorded per row in result_action. Only some kinds are outcomes (leads, sales, conversations...).
 // Reach, profile visits, link clicks and video views are not outcomes: they are shown on their own
 // and never added into the headline total.
-export type ResultKey = 'lead' | 'registration' | 'purchase' | 'custom' | 'conversation' | 'call' | 'profile_visit' | 'reach' | 'link_click' | 'video_view' | 'engagement' | 'page_view' | 'result'
+export type ResultKey = 'lead' | 'registration' | 'purchase' | 'custom' | 'conversation' | 'call' | 'profile_visit' | 'reach' | 'link_click' | 'video_view' | 'engagement' | 'page_view' | 'other' | 'result'
 export interface ResultKind {
   key: ResultKey
   label: string // singular, e.g. 'Registration'
@@ -555,7 +560,7 @@ const RESULT_KINDS: Record<ResultKey, ResultKind> = {
   lead: { key: 'lead', label: 'Lead', plural: 'leads', isOutcome: true, nonAdditive: false },
   registration: { key: 'registration', label: 'Registration', plural: 'registrations', isOutcome: true, nonAdditive: false },
   purchase: { key: 'purchase', label: 'Purchase', plural: 'purchases', isOutcome: true, nonAdditive: false },
-  custom: { key: 'custom', label: 'Custom conversion', plural: 'custom conversions', isOutcome: true, nonAdditive: false },
+  custom: { key: 'custom', label: 'Conversion', plural: 'conversions', isOutcome: true, nonAdditive: false },
   conversation: { key: 'conversation', label: 'Chat', plural: 'chats', isOutcome: true, nonAdditive: false },
   call: { key: 'call', label: 'Call', plural: 'calls', isOutcome: true, nonAdditive: false },
   profile_visit: { key: 'profile_visit', label: 'Profile visit', plural: 'profile visits', isOutcome: false, nonAdditive: false },
@@ -564,6 +569,7 @@ const RESULT_KINDS: Record<ResultKey, ResultKind> = {
   video_view: { key: 'video_view', label: 'Video view', plural: 'video views', isOutcome: false, nonAdditive: false },
   engagement: { key: 'engagement', label: 'Engagement', plural: 'engagements', isOutcome: false, nonAdditive: false },
   page_view: { key: 'page_view', label: 'Page view', plural: 'page views', isOutcome: false, nonAdditive: false },
+  other: { key: 'other', label: 'Result', plural: 'results', isOutcome: true, nonAdditive: false }, // a goal Meta counts that has no name of its own here
   result: { key: 'result', label: 'Result', plural: 'results', isOutcome: false, nonAdditive: false },
 }
 
@@ -585,7 +591,8 @@ export function resultKind(action: string | null | undefined): ResultKind {
   if (a.includes('registration')) return RESULT_KINDS.registration
   if (a.includes('purchase')) return RESULT_KINDS.purchase
   if (a.includes('lead')) return RESULT_KINDS.lead
-  return RESULT_KINDS.result
+  if (a && a !== 'mixed') return RESULT_KINDS.other // Meta counts it as this campaign's result, so it is one
+  return RESULT_KINDS.result // no type at all
 }
 
 // ---------- result type per account ----------

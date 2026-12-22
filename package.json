@@ -16,6 +16,7 @@
     "deploy:preview": "npm run build:preview && wrangler deploy --env preview",
     "test": "node --test \"sync/*.test.mjs\" \"src/*.test.mjs\"",
     "test:ui": "node tests/ui-check.mjs",
+    "test:signed-in": "node tests/signed-in-check.mjs",
     "preview:upload": "npm run build:staging && wrangler versions upload --env staging"
   },
   "dependencies": {

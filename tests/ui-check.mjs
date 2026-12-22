@@ -86,8 +86,35 @@ add('client view shows one client and no staff parts', ['iPad 820', 'desktop'], 
   assert.equal(await p.locator('#side,[data-menu=bell],[data-refresh]').count(), 0);
   assert.doesNotMatch(await p.locator('body').innerText(), /Demo Client [B-E]/);
   assert.match(await p.locator('.summary').innerText(), /^You spent/);
+  // Browser Back and a reload stay in the client view: only Exit leaves it.
+  await p.goBack(); await p.waitForTimeout(250); await p.goBack().catch(() => {}); await p.waitForTimeout(250);
+  assert.equal(await p.locator('#side').count(), 0, 'Back showed a staff page');
+  await p.reload(); await p.waitForSelector('main .kpi-val');
+  assert.equal(await p.locator('#side').count(), 0, 'a reload showed a staff page');
+  assert.doesNotMatch(await p.locator('body').innerText(), /Demo Client [B-E]/);
   await tap(p, 'header [data-present]');
   assert.equal(await p.locator('#side').count(), 1);
+});
+add('good and bad news can be read on the green card', ['phone 390', 'desktop'], 'client', async (p) => {
+  const low = await p.evaluate(() => ['good', 'care', 'n'].filter((k) => { const e = document.querySelector('.kpi.hero .tone'); e.className = `tone ${k}`; return getComputedStyle(e).color !== 'rgb(255, 255, 255)'; }));
+  assert.deepEqual(low, []);
+});
+add('big amounts are never broken in the middle', ['phone 360', 'phone 390', 'iPad 768', 'iPad sideways'], 'client', async (p) => {
+  const bad = await p.evaluate(() => [...document.querySelectorAll('.kpis .kpi-val')].filter((e) => { e.textContent = '₹1,23,45,678'; e.classList.add('long'); return e.scrollWidth > e.clientWidth + 1 || e.offsetHeight > 40; }).length);
+  assert.equal(bad, 0);
+});
+add('the keyboard starts on the title of a new page', ['desktop', 'iPad 820'], 'client', async (p) => {
+  await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(700);
+  assert.equal(await p.evaluate(() => document.activeElement?.id), 'pageTitle');
+});
+add('paper shows one client, the graph name and every balance', ['desktop', 'iPad 820'], 'client', async (p) => {
+  await p.evaluate(() => window.dispatchEvent(new Event('beforeprint'))); await p.emulateMedia({ media: 'print' }); await p.waitForTimeout(300);
+  assert.match(await p.title(), /^Demo Client A - Meta Ads report/);
+  const text = await p.locator('main').innerText();
+  assert.match(text, /Day by day: leads/); assert.match(text, /Deferred Settlement/);
+  assert.equal(await p.locator('button:visible').count(), 0, 'buttons on paper');
+  await p.emulateMedia({ media: 'screen' }); await p.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  assert.match(await p.title(), /TSM Client Portal/);
 });
 add('dialog buttons are visible without scrolling', ['phone 360', 'iPad sideways', 'laptop'], 'staff', async (p) => {
   await p.evaluate(() => document.querySelector('[data-go=access]').click()); await p.waitForTimeout(400);
