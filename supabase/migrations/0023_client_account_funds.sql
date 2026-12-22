@@ -1,4 +1,4 @@
--- NOT APPLIED. Lets a signed-in person read the prepaid "Available balance" of the ad accounts they may see.
+-- Applied to the live database 22 Dec 2026. Lets a signed-in person read the prepaid "Available balance" of the ad accounts they may see.
 -- api_ad_accounts stays admin-only; this function returns only the id and Meta's funding text.
 create or replace function public.account_funds()
 returns table (meta_ad_account_id text, funding_text text)

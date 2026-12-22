@@ -171,3 +171,8 @@ details.all > summary{cursor:pointer;min-height:44px;display:flex;align-items:ce
 
 @media (min-width:901px){.topbar{margin-left:12px}}
 @media (max-width:480px){.topbar{gap:6px;padding-inline:10px}.topbar .user{display:none}}
+.more-btn{align-self:center}
+.inv-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.inv-row b{flex:1 1 100%}
+.inv-row select{max-width:220px}
+.modal,.pop{background:var(--solid)}

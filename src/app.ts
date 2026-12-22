@@ -4,7 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
-  apiCompareEnabled, apiOnly, listOrganicTotals, listTopPosts, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
+  apiCompareEnabled, apiOnly, listOrganicTotals, getDailyAll, listTopPosts, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -166,7 +166,7 @@ const state: any = {
   cliKind: 'meta' as 'meta' | 'facebook' | 'instagram', orgLinks: undefined as Map<string, string> | undefined | null, orgLost: undefined as Set<string> | undefined | null,
   apiAccts: undefined as any, // test site: undefined = loading, null = unavailable
   socMode: 'all' as 'all' | 'facebook' | 'instagram', socSel: null as string | null, orgPosts: {} as Record<string, any>,
-  menu: null as 'bell' | 'mail' | null,
+  menu: null as 'bell' | 'mail' | null, more: false,
   apiCmp: undefined as any, // undefined = not loaded, null = migration 0017 not applied
   apiPay: 'all', // new UI: payment type filter on the admin Meta Ads list (all, prepaid, postpaid)
   apiFilter: apiOnly ? 'all' : 'db', apiFrom: '', apiTo: '', // API compare date range (IST). Empty = last 30 days ending yesterday.
@@ -307,6 +307,18 @@ function neededLoads(): [string, string, string][] {
   accs.forEach((a) => plan.push([a.id, R.fromS, R.toS], [a.id, R.pFromS, R.pToS], [a.id, R.W.from, R.W.to]));
   return plan;
 }
+// Home needs every account: one read per date range fills the cache, so the per-account loads below find their rows ready.
+async function loadAllRows(plan: [string, string, string][], force: boolean) {
+  const ranges = new Map<string, [string, string, string][]>();
+  for (const p of plan) {
+    const hit = rowCache.get(rowKey(...p));
+    if (state.daily[p[0]] && (force || !hit || Date.now() - hit.at >= ROW_TTL_MS)) ranges.set(`${p[1]}|${p[2]}`, [...(ranges.get(`${p[1]}|${p[2]}`) || []), p]);
+  }
+  await Promise.all([...ranges.values()].map(async (list) => {
+    const all = await getDailyAll(list[0][1], list[0][2]);
+    for (const p of list) rowCache.set(rowKey(...p), { at: Date.now(), rows: all.get(p[0]) || [] });
+  }));
+}
 async function loadSnapshotNote() {
   if (isDemo()) return;
   const a = currentAccount() || state.accounts[0];
@@ -327,15 +339,20 @@ async function loadDailyFlags(force = false): Promise<boolean> {
   }));
   const allOk = results.every(Boolean);
   const now = Date.now();
+  // Campaign statuses are only shown on an account's page, so the test site's home does not load them for every account.
+  const open = state.view === 'client' ? currentAccount()?.id : null;
+  const wantStatus = (a: AdAccount) => !apiOnly || a.id === open;
   await Promise.all(allAccts()
-    .filter((a: AdAccount) => state.daily[a.id] && (force || !state.boundsAt[a.id] || now - state.boundsAt[a.id] > BOUNDS_TTL_MS))
+    .filter((a: AdAccount) => state.daily[a.id] && (force || !state.boundsAt[a.id] || now - state.boundsAt[a.id] > BOUNDS_TTL_MS || (wantStatus(a) && !state.recent[a.id])))
     .map(async (a: AdAccount) => {
       try {
         state.bounds[a.id] = await getDataBounds(a.id);
         state.boundsAt[a.id] = now;
         const lastDay = state.bounds[a.id]?.last;
-        state.recent[a.id] = lastDay ? await getRecentCampaignStatus(a.id, lastDay) : new Map();
-        try { state.cstatus[a.id] = await getCampaignStatuses(a.id); } catch (e) { state.cstatus[a.id] = new Map(); }
+        if (wantStatus(a)) {
+          const [recent, cstatus] = await Promise.all([lastDay ? getRecentCampaignStatus(a.id, lastDay) : new Map(), getCampaignStatuses(a.id).catch(() => new Map())]);
+          state.recent[a.id] = recent; state.cstatus[a.id] = cstatus;
+        }
         delete state.boundsErr[a.id];
       } catch (e) {
         console.warn('Could not read the data span:', e);
@@ -354,7 +371,8 @@ async function ensureData(force = false) {
       state.custom = null;
     }
     const plan = neededLoads();
-    if (plan.length) await Promise.all([loadSnapshotNote(), ...plan.map(([a, f, t]) => loadRows(a, f, t, force))]);
+    if (apiOnly && isAdmin() && !isDemo() && plan.length > 6) await loadAllRows(plan, force);
+    if (plan.length) await Promise.all([loadSnapshotNote(), ...plan.map(([a, f, t]) => loadRows(a, f, t, force && !(apiOnly && isAdmin() && plan.length > 6 && state.daily[a])))]);
     state.dataError = dailyOk ? null : 'Could not check which accounts have daily data. Showing the last known view.';
   } catch (e) {
     state.dataError = errMsg(e);
@@ -1001,26 +1019,6 @@ function viewMeta() {
   <section class="card" id="metaResults">${metaList()}</section><p class="sr" id="metaCount" role="status">${metaCountText()}</p></div>`;
 }
 
-// Spend by campaign: the top 3 campaigns as bars, everything else folded into one "Other" row
-// that opens a compact, scrollable list. Shares are of the range's total spend (calc).
-const SPLIT_TOP = 3;
-function spendSplit(camps: any[], total: number, cur: string) {
-  if (!camps.length || !(total > 0)) return '<p class="muted">No spend in this range.</p>';
-  const shareTxt = (v: number) => { const sh = (v / total) * 100; return sh > 0 && sh < 0.5 ? '&lt;1%' : Math.round(sh) + '%'; };
-  const sorted = [...camps].filter((x) => x.spend > 0).sort((a, b) => b.spend - a.spend);
-  if (!sorted.length) return '<p class="muted">No spend in this range.</p>';
-  // Folding a single campaign into "1 other" hides nothing useful, so up to SPLIT_TOP + 1 are all shown.
-  const cut = sorted.length <= SPLIT_TOP + 1 ? sorted.length : SPLIT_TOP;
-  const top = sorted.slice(0, cut), rest = sorted.slice(cut);
-  const bar = (name: string, v: number, cls = '') => { const sh = (v / total) * 100;
-    return `<div class="split-row${cls}"><div class="top"><span class="nm" title="${esc(name)}">${esc(name)}</span><span class="vl"><b>${shareTxt(v)}</b> · ${inr(v, cur)}</span></div><div class="track" role="img" aria-label="${sh > 0 && sh < 0.5 ? 'Less than 1' : Math.round(sh)} percent of spend"><i style="width:${sh}%"></i></div></div>`; };
-  const restSpend = rest.reduce((sum, x) => sum + x.spend, 0);
-  const more = rest.length ? `${bar(`${rest.length} other ${pl(rest.length, 'campaign', 'campaigns')}`, restSpend, ' is-other')}<details class="split-more">
-      <summary class="split-toggle"><span class="when-closed">Show all ${rest.length}</span><span class="when-open">Hide the other ${rest.length}</span>${ph('caret-down')}</summary>
-      <ul class="split-list">${rest.map((x) => `<li><span class="nm" title="${esc(x.name)}">${esc(x.name)}</span><span class="vl"><b>${shareTxt(x.spend)}</b> · ${inr(x.spend, cur)}</span></li>`).join('')}</ul>
-    </details>` : '';
-  return `<div class="split">${top.map((x) => bar(x.name, x.spend)).join('')}${more}</div>`;
-}
 function viewClient() {
   const a = currentAccount();
   if (!a) return emptyAccounts();
@@ -1072,7 +1070,6 @@ function viewClient() {
       <div class="mcards">${typeCardsHTML}</div>
       ${kindRows.some((k: any) => k.nonAdditive) ? '<p class="note" style="margin:12px 0 0">Reach counts unique people; adding days over-counts, Ads Manager shows a lower total.</p>' : ''}` : '<p class="empty-note">No results in this range.</p>'}</div>`;
   const dl = daysLeft(a, d.week);
-  const avg = agg(d.week).spend / 7;
   const low = dl != null && dl < LOW_FUNDS_DAYS;
   const failed = a.last_sync_ok === false;
   const knownLast = state.bounds[a.id]?.last;
@@ -1083,13 +1080,6 @@ function viewClient() {
     : a.last_sync_ok === true && a.last_sync_at ? `<b>Synced normally.</b> Last sync ${fmtDT(a.last_sync_at)}.${dataThrough}`
     : a.last_sync_at ? `<b>Last sync ${fmtDT(a.last_sync_at)}.</b> Its result isn't confirmed.${dataThrough}`
     : `<b>No sync recorded yet</b> for this account.`;
-  const per1000 = t.ctr != null ? Math.round(t.ctr * 1000) : null;
-  const per100 = t.c2r != null ? Math.round(t.c2r * 100) : null;
-  const fundsBlock = a.balance == null
-    ? `<div class="funds-val postpaid">Balance not available</div><p class="funds-line">Meta doesn't share the balance through this connection.</p>`
-    : `<div class="funds-val">${inr(a.balance, cur)}</div>
-       <p class="funds-line">${dl == null ? 'Not enough spend in the last 7 days to estimate how long this lasts.' : `Lasts <b>${runway(dl)}</b> at your recent spend.`} ${dl == null ? '' : '<span class="calc">calc</span>'}</p>
-       <p class="note" style="margin:4px 0 0">Based on ${inr2(avg, cur)} a day, the average over the 7 complete days ${esc(fmtRange(parseISO(R.W.from), parseISO(R.W.to)))}.</p>`;
   const campSection = `<section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Campaign breakdown</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}${state.campFilter !== 'all' ? ` of ${allCamps.length}` : ''} · ${esc(R.label)}</p></div></div></div>
     ${camps.length ? `<div class="tbl-wrap desk-only"><table><thead><tr><th>Campaign name</th><th class="l"><label class="camp-th">Status ${campSel}</label></th><th>Spend</th><th>Results</th><th>Cost per result</th><th>Clicks</th><th><abbr title="Times your ads were shown on screen">Impressions</abbr></th><th><abbr title="Click-through rate: clicks ÷ impressions">CTR</abbr></th></tr></thead>
     <tbody>${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b>${acctTag(a, x)}</td><td>${stateBadge(a.id, x).trim() || '—'}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
@@ -1099,85 +1089,40 @@ function viewClient() {
       <div><span>Impressions</span><b>${num(x.impr)}</b></div><div><span>CTR</span><b>${pct(ctr)}</b></div></div></div>`; }).join('')}</div>
     <p class="note" style="margin:16px 0 0">Cost per result and CTR are worked out by the portal from Meta's spend, results, clicks and impressions (calc). Results are counted per type, so reach and other non-outcome types are never added into a result total.</p>` : allCamps.length ? `<div class="mob-filter" style="display:block">${campSel}</div><p class="empty-note">No ${esc((CAMP_FILTERS.find(([k]) => k === state.campFilter) || ['', ''])[1].toLowerCase())} campaigns in this range. <button class="link-btn press" data-campfilter="all">Show all</button></p>` : '<p class="empty-note">No campaigns in this range yet.</p>'}
   </section>`;
-  if (!admin) {
-    const hasRes = !!t.heads;
-    // Full periods counted back from the last day, so a half week never looks like a drop.
-    const step = R.days > 120 ? 30 : R.days > 14 ? 7 : 1;
-    const count = Math.floor(R.days / step);
-    const end = parseISO(R.toS);
-    const buckets = Array.from({ length: count }, (_, i): [string, number] => [fmtD(addDays(end, -((count - 1 - i) * step))), 0]);
-    data.forEach((x: any) => { const k = count - 1 - Math.floor(daysBetween(x.d, end) / step); if (k >= 0 && k < count) buckets[k][1] += hasRes ? x.results : x.spend; });
-    const what = hasRes ? n.p : 'spend';
-    const each = step === 30 ? '30 days' : step === 7 ? 'week' : 'day';
-    const sorted = [...allCamps].filter((x: any) => x.spend > 0).sort((x: any, y: any) => y.spend - x.spend);
-    const parts: [string, number, string][] = sorted.slice(0, 3).map((x: any) => [x.name, x.spend, inr(x.spend, cur)]);
-    const rest = sorted.slice(3).reduce((s: number, x: any) => s + x.spend, 0);
-    if (rest > 0) parts.push(['Other campaigns', rest, inr(rest, cur)]);
-    const change = hasRes ? dlt(t.cpr, pv.cpr) : null;
-    const story = empty ? '' : `<section class="card story">From ${esc(R.label)} you spent <b>${inr(t.spend, cur)}</b> on ads${hasRes ? ` and got <b>${num(t.results)} ${esc(n.p)}</b>. Each ${esc(n.s)} cost <b>${inr2(t.cpr, cur)}</b>${change == null || Math.round(Math.abs(change) * 100) === 0 ? '' : `, which is ${Math.round(Math.abs(change) * 100)}% ${change < 0 ? 'cheaper' : 'costlier'} than the period before`}` : ''}.</section>`;
-    const funnel: [string, string][] = [['Saw your ad', num(t.impr) + ' views'], ['Clicked it', num(t.clicks) + ' clicks']];
-    if (hasRes) funnel.push(['Became a ' + n.s, num(t.results) + ' ' + n.p]);
-    const topUp = dl != null && dl < 60 ? ` Top up before ${fmtD(addDays(todayDate(), Math.max(0, Math.floor(dl))))} so your ads do not stop.` : '';
-    return `<div class="view">
-    ${demoPill()}
-    ${head(status, failed ? 'sync' : low ? 'funds' : 'calm')}
-    ${state.dataError ? notice(state.dataError) : ''}
-    ${story}
-    <section class="kpis four" aria-label="Key numbers">
-      ${kpi({ hero: 1, label: 'Amount spent', hint: R.label, icon: 'spend', value: empty ? '—' : inr(t.spend, cur) })}
-      ${kpi({ tone: 't1', label: cap(hasRes ? n.p : 'results'), hint: 'From your ads', icon: 'c2l', value: V(() => num(t.results)), delta: empty || !hasRes ? undefined : dlt(t.results, pv.results) })}
-      ${kpi({ tone: 't2', label: 'Balance left', hint: a.balance == null ? 'Shown for prepaid ad accounts' : dl == null ? 'Not enough recent spend to estimate' : `Lasts ${runway(dl)}`, icon: 'funds', value: a.balance == null ? '—' : inr(a.balance, cur) })}
-      ${kpi({ tone: 't3', label: 'Cost per ' + (hasRes ? n.s : 'result'), hint: 'Lower is better', icon: 'cpl', value: V(() => inr2(t.cpr, cur)), delta: empty || !hasRes ? undefined : dlt(t.cpr, pv.cpr), mode: 'down' })}
-    </section>
-    ${empty ? emptyRangeCard(a.id) : `
-    <section class="grid-main client-main">
-      <div class="stack">
-        ${count > 0 ? panelCard('bars', `Are your ${esc(what)} going up?`, `${cap(what)} in each ${each}. Taller is more. Last ${count} full periods.`, vbars(buckets, hasRes ? num : (v) => inr(v, cur))) : ''}
-        ${panelCard('chart', 'From seeing your ad to contacting you', 'Each step is a smaller group. Bar widths are not to scale.', `<div class="funnel">${funnel.map(([l, v], i) => `<div class="fstep"><span>${esc(l)}</span><div style="width:${[100, 72, 46][i]}%;min-width:150px">${esc(v)}</div></div>`).join('')}</div>`)}
-      </div>
-      <div class="stack">
-        ${a.balance == null ? '' : `<section class="card deep"><h2>Your ad balance</h2><div class="big">${inr(a.balance, cur)}</div><p>${dl == null ? 'No recent spend to estimate from.' : `Enough for ${runway(dl)}.${topUp}`}</p></section>`}
-        ${panelCard('funds', 'Where your money went', 'By campaign', donut(parts, 'Share of spend by campaign'))}
-      </div>
-    </section>
-    ${kindRows.length > 1 ? typeCard : ''}
-    <details class="all"><summary>See every campaign in detail</summary>${campSection}</details>`}
-    </div>`;
-  }
+  const hasRes = !!t.heads;
+  // Full periods counted back from the last day, so a half week never looks like a drop.
+  const step = R.days > 120 ? 30 : R.days > 14 ? 7 : 1;
+  const count = Math.floor(R.days / step);
+  const end = parseISO(R.toS);
+  const buckets = Array.from({ length: count }, (_, i): [string, number] => [fmtD(addDays(end, -((count - 1 - i) * step))), 0]);
+  data.forEach((x: any) => { const k = count - 1 - Math.floor(daysBetween(x.d, end) / step); if (k >= 0 && k < count) buckets[k][1] += hasRes ? x.results : x.spend; });
+  const what = hasRes ? n.P : 'Spend';
+  const each = step === 30 ? '30 days' : step === 7 ? 'week' : 'day';
+  const sorted = [...allCamps].filter((x: any) => x.spend > 0).sort((x: any, y: any) => y.spend - x.spend);
+  const parts: [string, number, string][] = sorted.slice(0, 3).map((x: any) => [x.name, x.spend, inr(x.spend, cur)]);
+  const rest = sorted.slice(3).reduce((s: number, x: any) => s + x.spend, 0);
+  if (rest > 0) parts.push(['Other campaigns', rest, inr(rest, cur)]);
+  const balHint = a.balance == null ? 'This account pays by card or later, so Meta shows no balance' : dl == null ? 'Money left in the ad account' : `Money left. Lasts ${runway(dl)}`;
+  const trend = `<section class="card"><div class="card-h"><div class="ttl">${i3d('chart', 32)}<div><h2>Day by day</h2><p>${esc(R.label)}</p></div></div>
+      <div class="card-tools"><div class="seg" role="group" aria-label="Metric">${[['leads', n.P], ['spend', 'Spend'], ['cpl', 'Cost / ' + n.s]].map(([k, l]) => `<button class="press" data-metric="${k}" aria-pressed="${state.metric === k}">${l}</button>`).join('')}</div></div></div>
+      ${!isDemo() && !dailyMode() && data.length <= 1 ? '<p class="empty-note">Trend appears once daily data is synced</p>' : trendData.length ? `<div class="trend">${trendSVG(trendData, cur, n)}<div class="tip" aria-hidden="true"></div></div>` : '<p class="empty-note">No results on these days yet, so there is no cost per result to chart.</p>'}</section>`;
   return `<div class="view">
   ${demoPill()}
   ${head(status, failed ? 'sync' : low ? 'funds' : 'calm')}
   ${state.dataError ? notice(state.dataError) : ''}
-  <p class="note" style="margin:0 0 12px">Figures for <b style="font-weight:500">${esc(R.label)}</b>, summed from the campaign rows in that range. CTR = clicks ÷ impressions · cost per ${n.s} = spend ÷ ${n.p} · cost per click = spend ÷ clicks.</p>
-  <section class="kpis" aria-label="Key metrics">
-    ${kpi({ hero: 1, label: 'Total ' + n.p, hint: !t.heads ? 'No outcome results in this range' : n.s === 'outcome' ? 'Outcome types added together, see Results by type' : `Meta ${n.p} in this range`, icon: n.icon, value: V(() => num(t.results)), delta: empty || !t.heads ? undefined : dlt(t.results, pv.results) })}
-    ${kpi({ label: 'Cost per ' + n.s, hint: `What you paid, on average, for each ${n.s}`, formula: 'Spend ÷ ' + n.P, icon: 'cpl', value: V(() => inr2(t.cpr, cur)), delta: empty || !t.heads ? undefined : dlt(t.cpr, pv.cpr), mode: 'down' })}
-    ${kpi({ label: 'Amount spent', hint: `Total ad spend, ${R.label}`, icon: 'spend', value: empty ? '—' : inr(t.spend, cur), delta: empty ? undefined : dlt(t.spend, pv.spend), mode: 'neutral' })}
-    ${kpi({ label: 'Click-through rate', hint: per1000 != null ? `${per1000 ? 'About ' + per1000 : 'Under 1'} in every 1,000 people who saw your ad clicked it` : 'No impressions in this range', formula: 'Clicks ÷ impressions', icon: 'ctr', value: V(() => pct(t.ctr)), delta: empty ? undefined : dlt(t.ctr, pv.ctr) })}
-    ${kpi({ label: 'Cost per click', hint: 'What you paid, on average, for each click', formula: 'Spend ÷ clicks', icon: 'cpc', value: V(() => inr2(t.cpc, cur)), delta: empty ? undefined : dlt(t.cpc, pv.cpc), mode: 'down' })}
-    ${kpi({ label: 'Click-to-' + n.s + ' rate',hint: per100 != null ? `${per100 || 'Under 1'} in every 100 clicks became a ${n.s}` : 'No clicks in this range', formula: n.P + ' ÷ clicks', icon: 'c2l', value: V(() => pct(t.c2r)), delta: empty ? undefined : dlt(t.c2r, pv.c2r) })}
+  <section class="kpis four" aria-label="Key numbers">
+    ${kpi({ hero: 1, label: cap(hasRes ? n.p : 'results'), hint: hasRes ? 'What your ads brought in' : 'No leads or sales in this range', icon: hasRes ? n.icon : 'c2l', value: V(() => num(t.results)), delta: empty || !hasRes ? undefined : dlt(t.results, pv.results) })}
+    ${kpi({ tone: 't1', label: 'Amount spent', hint: 'What Meta charged for the ads', icon: 'spend', value: empty ? '—' : inr(t.spend, cur) })}
+    ${kpi({ tone: 't2', label: 'Cost per ' + (hasRes ? n.s : 'result'), hint: 'Spend ÷ ' + (hasRes ? n.p : 'results') + '. Lower is better', icon: 'cpl', value: V(() => inr2(t.cpr, cur)), delta: empty || !hasRes ? undefined : dlt(t.cpr, pv.cpr), mode: 'down' })}
+    ${kpi({ tone: 't3', label: 'Balance left', hint: balHint, icon: 'funds', value: a.balance == null ? '—' : inr(a.balance, cur) })}
   </section>
-
-  ${empty ? emptyRangeCard(a.id) : ''}
-
-  <section class="grid-main client-main">
-    <div class="stack">
-    <div class="card"><div class="card-h"><div class="ttl">${i3d('chart', 32)}<div><h2>Performance trend</h2><p>Daily · ${R.label}</p></div></div>
-      <div class="card-tools"><div class="seg" role="group" aria-label="Metric">${[['leads', n.P], ['spend', 'Spend'], ['cpl', 'Cost / ' + n.s]].map(([k, l]) => `<button class="press" data-metric="${k}" aria-pressed="${state.metric === k}">${l}</button>`).join('')}</div>
-        <div class="pop-anchor"><button class="icon-btn press" data-date="chart" aria-haspopup="dialog" aria-expanded="${state.dateOpen === 'chart'}" aria-controls="pop-chart" aria-label="Change date range" title="Change date range">${ph('calendar-blank')}</button>${datePop('chart')}</div></div></div>
-      ${empty ? '' : !isDemo() && !dailyMode() && data.length <= 1 ? '<p class="empty-note">Trend appears once daily data is synced</p>' : trendData.length ? `<div class="trend">${trendSVG(trendData, cur, n)}<div class="tip" aria-hidden="true"></div></div>` : '<p class="empty-note">No results on these days yet, so there is no cost per result to chart.</p>'}</div>
-      ${kindRows.length > 1 ? typeCard : ''}
-    </div>
-    <div class="stack">
-      ${a.balance == null ? '' : `<div class="card"><div class="card-h" style="margin-bottom:8px"><div class="ttl">${i3d('funds', 32)}<div><h2>Available funds</h2><p>Meta ad account balance</p></div></div></div>
-        ${fundsBlock}
-      </div>`}
-      <div class="card"><div class="card-h"><div class="ttl">${i3d('bars', 32)}<div><h2>Spend by campaign</h2><p>Share of ${inr(t.spend, cur)}</p></div></div></div>
-        ${spendSplit(allCamps, t.spend, cur)}</div>
-    </div>
-  </section>
-
-  ${campSection}</div>`;
+  ${empty ? emptyRangeCard(a.id) : `
+  ${count > 0 ? panelCard('bars', `${esc(what)} each ${each}`, 'Taller bar is more. The dark bar is the best one.', vbars(buckets, hasRes ? num : (v) => inr(v, cur))) : ''}
+  <button class="btn btn-ghost press more-btn" data-more aria-expanded="${state.more}">${state.more ? 'Hide details' : 'See details'}</button>
+  ${state.more ? `${panelCard('funds', 'Where the money went', 'By campaign', donut(parts, 'Share of spend by campaign'))}
+  ${admin ? trend : ''}
+  ${kindRows.length > 1 ? typeCard : ''}
+  ${campSection}` : ''}`}</div>`;
 }
 
 /* ---------- trend chart (ported from mockup) ---------- */
@@ -1346,8 +1291,8 @@ function suggestClient(orgName: string, clients: { id: string; name: string }[])
   return best ? best.id : null;
 }
 function loadOrgAdmin() {
-  if (state.apiAccts === undefined) listApiAccounts().then((r) => { state.apiAccts = r; render(); }).catch(() => { state.apiAccts = null; render(); });
-  if (state.orgLinks === undefined) { state.orgLinks = null; listOrganicLinks().then((r) => { state.orgLinks = r; render(); }).catch(() => { state.orgLinks = new Map(); render(); }); }
+  if (state.apiAccts === undefined) listApiAccounts().then((r) => { state.apiAccts = r; render(); refreshModal(); }).catch(() => { state.apiAccts = null; render(); });
+  if (state.orgLinks === undefined) { state.orgLinks = null; listOrganicLinks().then((r) => { state.orgLinks = r; render(); refreshModal(); }).catch(() => { state.orgLinks = new Map(); render(); }); }
   if (state.orgLost === undefined) { state.orgLost = null; listOrganicLost().then((r) => { state.orgLost = r; render(); }).catch(() => { state.orgLost = new Set(); render(); }); }
 }
 function orgAdminTab(clients: { id: string; name: string }[]) {
@@ -1561,14 +1506,14 @@ function viewSocial() {
   const sel = state.socSel ? rows.find((o: any) => o.object_id === state.socSel) : null;
   if (sel) {
     const t = T(sel);
-    const stats: [string, string][] = [['Followers', n(sel.followers)], ...t.metrics.map((k: string): [string, string] => [ORG_NICE[k] || k, n(t.byObject[sel.object_id]?.[k])]), ['Posts on record', n(t.posts[sel.object_id] ?? 0)]];
+    const stats: [string, string][] = [['Followers', n(sel.followers)], ...t.metrics.map((k: string): [string, string] => [ORG_NICE[k] || k, n(t.byObject[sel.object_id]?.[k])]), ['Posts on record', n(t.posts ? t.posts[sel.object_id] ?? 0 : null)]];
     if (isAdmin()) stats.push(['Access', access(sel)]);
     return `<div class="view">${head(esc(sel.name || 'Unnamed'), `<button class="link press" data-socback>← Back</button>`)}<section class="kpis four">${stats.map(([l, v], i) => `<article class="kpi t${(i % 3) + 1}"><div class="kpi-top"><div class="kpi-label"><span>${l}</span></div></div><div class="kpi-val">${v}</div></article>`).join('')}</section></div>`;
   }
   const of = (p: string) => rows.filter((o: any) => o.platform === p);
   const followers = sum((o) => o.followers);
-  const posts = sum((o) => T(o)?.posts[o.object_id] ?? 0);
-  const card = (tone: string, l: string, icon: string, v: number, hint: string) => kpi({ tone, hero: tone === 'hero', label: l, icon, hint, value: num(v) });
+  const posts = totals.some((t) => !t.posts) ? null : sum((o) => T(o).posts[o.object_id] ?? 0);
+  const card = (tone: string, l: string, icon: string, v: number | null, hint: string) => kpi({ tone, hero: tone === 'hero', label: l, icon, hint, value: v == null ? '—' : num(v) });
   const kpis = `<section class="kpis four">${card('hero', 'Followers', 'people', followers, `${rows.length} ${pl(rows.length, 'account', 'accounts')}`)}${card('t1', 'Views', 'eye', sum(views), 'Times your content was seen')}${
     mode === 'instagram' ? card('t2', 'Accounts reached', 'c2l', sum((o) => m(o, 'reach')), 'Daily reach, added up') + card('t3', 'Likes, comments, shares', 'heart', sum(acts), 'Total interactions')
       : mode === 'facebook' ? card('t2', 'Post engagements', 'heart', sum(acts), 'Reactions, comments, shares and clicks') + card('t3', 'Video views', 'chart', sum((o) => m(o, 'page_video_views')), 'Videos watched')
@@ -1659,7 +1604,24 @@ function clientScopeNote(clientId: string) {
   if (!accs.length) return 'This client has no Meta ad account yet, so there is nothing to show them.';
   return `They see this client's Meta ad account only: ${accs.map((a) => `${a.name} (${a.id})`).join(', ')}.`;
 }
-const inviteNote = (n: number) => n ? `${n} ${n === 1 ? 'client' : 'clients'} ticked. They see only those clients' Meta ad accounts. If this email already has a login, the access is added to it.` : 'Tick at least one client.';
+// What the ticked clients will show: Meta Ads always, Organic only for pages linked to the client.
+function inviteNote(ids: string[]) {
+  if (!ids.length) return '<p class="hint">Tick at least one client.</p>';
+  const org = state.apiAccts?.organic, links = state.orgLinks;
+  const ready = apiOnly && org && links;
+  const pages = (cid: string, pf: string) => org.filter((o: any) => o.platform === pf && links!.get(`${pf}:${o.object_id}`) === cid);
+  const row = (cid: string) => {
+    if (!ready) return '';
+    return ([['instagram', 'Instagram'], ['facebook', 'Facebook']] as const).map(([pf, l]) => {
+      const mine = pages(cid, pf);
+      if (mine.length) return `<span class="badge good">${l}: ${esc(mine.map((o: any) => o.name || 'Unnamed').join(', '))}</span>`;
+      const free = org.filter((o: any) => o.platform === pf && !links!.has(`${pf}:${o.object_id}`));
+      return `<label class="acct-select"><span class="sr">${l} for ${esc(clientInfo(cid).name)}</span><select data-invorg="${pf}|${esc(cid)}"><option value="">${l}: not linked, choose…</option>${free.map((o: any) => `<option value="${esc(o.object_id)}">${esc(o.name || o.object_id)}</option>`).join('')}</select></label>`;
+    }).join('');
+  };
+  return `<p class="hint">They will see these and nothing else. If this email already has a login, the access is added to it.${ready ? ' Choosing a page links it to that client straight away.' : ''}</p>${ids.map((cid) => `<div class="inv-row"><b>${esc(clientInfo(cid).name)}</b><span class="badge good">Meta Ads</span>${row(cid)}</div>`).join('')}`;
+}
+const tickedClients = () => [...document.querySelectorAll('input[name=ic]:checked')].map((x) => (x as HTMLInputElement).value);
 // Other accounts in the same group as this client, for the "whole group" invite option.
 function groupMates(cid: string): AdAccount[] {
   const gid = clientAccounts(cid).find((a) => a.group_id)?.group_id;
@@ -1697,7 +1659,7 @@ function modalHTML() {
       <div id="clientFields">
       <div class="field"><label for="icsearch">Clients</label><input id="icsearch" type="search" placeholder="Search clients…" data-icsearch autocomplete="off">
         <div class="checks pick-list" id="iclist">${clientList().map((c) => `<label class="check" data-name="${esc(c.name.toLowerCase())}"><input type="checkbox" name="ic" value="${esc(c.id)}" ${c.id === state.draft.clientId ? 'checked' : ''}> ${esc(c.name)}</label>`).join('') || '<p class="empty-note">No clients yet.</p>'}</div>
-        <p class="hint" id="modalNote">${esc(inviteNote(state.draft.clientId ? 1 : 0))}</p></div>
+        <div id="modalNote">${inviteNote(state.draft.clientId ? [state.draft.clientId] : [])}</div></div>
       </div>
       <p class="hint" id="grantNote"><b>${esc(grantText('client', state.draft.clientId))}</b></p>
       <div class="field" id="adminLimit" hidden><label for="alimit">Client limit for this admin</label><input id="alimit" name="alimit" type="number" min="0" inputmode="numeric" placeholder="Leave empty to use the default"><span class="hint">Tick the clients above to assign them now. The admin sees only those.</span></div>
@@ -1906,6 +1868,7 @@ function openModal(kind: string, arg?: string) {
   if (kind === 'invite') {
     const cid = arg || state.clientId || clientList()[0]?.id || '';
     state.draft = { clientId: cid };
+    if (apiOnly) loadOrgAdmin();
   } else if (kind === 'edit') {
     const p = personById(arg);
     state.draft = { clientId: p?.client_id || '' };
@@ -1921,7 +1884,7 @@ function openModal(kind: string, arg?: string) {
 function refreshModal() {
   if (!state.modal) return;
   const note = document.getElementById('modalNote');
-  if (note) note.textContent = inviteNote(document.querySelectorAll('input[name=ic]:checked').length);
+  if (note) note.innerHTML = inviteNote(tickedClients());
 }
 function closeModal() {
   if (!state.modal) return;
@@ -2122,8 +2085,7 @@ async function doStartSession(me: Me) {
     state.accounts = accounts || [];
     state.groupAccts = listGroupAccounts(state.accounts);
     state.clients = clients || [];
-    state.syncRuns = isAdmin() ? await listSyncRuns(50).catch(() => []) : [];
-    state.apiSync = isAdmin() ? await listApiSyncToday().catch(() => null) : null;
+    [state.syncRuns, state.apiSync] = isAdmin() ? await Promise.all([listSyncRuns(50).catch(() => []), listApiSyncToday().catch(() => null)]) : [[], null];
     if (apiOnly && isAdmin()) listApiAccounts().then((r) => { state.apiAccts = r; render(); }).catch(() => {});
     state.canGroups = false;
     state.bootError = null;
@@ -2149,7 +2111,8 @@ async function doStartSession(me: Me) {
   state.people = null;
   state.screen = 'app';
   render();
-  ensureData();
+  // Organic loads quietly once the first screen is ready, so opening it is instant.
+  ensureData().then(() => { if (apiOnly && state.me?.id === me.id) loadSocial(); });
 }
 function endSession(message = '') {
   sessionFor = null;
@@ -2171,6 +2134,8 @@ function endSession(message = '') {
   state.screen = 'login';
   rowCache.clear();
   inflight.clear();
+  // Nothing from this person may show to the next one who signs in here.
+  state.apiAccts = undefined; state.orgTotals = {}; state.orgPosts = {}; state.orgLinks = undefined; state.orgLost = undefined; state.socSel = null;
   render();
 }
 // getMe, but a signed-in user with no profile is signed out first, so a reload does not loop on the same error.
@@ -2226,6 +2191,7 @@ document.addEventListener('click', (e) => {
   if (state.menu && !target.closest('.menu-pop,[data-menu]')) { state.menu = null; document.querySelector('.menu-pop')?.remove(); document.querySelector('[data-menu][aria-expanded="true"]')?.setAttribute('aria-expanded', 'false'); }
   if (!b) return;
   const d = b.dataset;
+  if (d.more !== undefined) { state.more = !state.more; render('[data-more]'); return; }
   if (d.menu) { state.menu = state.menu === d.menu ? null : d.menu; render(`[data-menu="${d.menu}"]`); return; }
   if (d.themeSet) { applyTheme(d.themeSet); store.set('tsm.theme', d.themeSet); render(`[data-theme-set="${d.themeSet}"]`); return; }
   if (d.showpwd) { // no re-render: it would clear what was typed
@@ -2561,6 +2527,15 @@ document.addEventListener('change', (e) => {
         render();
       })
       .catch((e) => { toast(errMsg(e)); render(); });
+    return;
+  }
+  if (t.matches('[data-invorg]')) {
+    const [pf, cid] = (t as HTMLSelectElement).dataset.invorg!.split('|');
+    const id = (t as HTMLSelectElement).value;
+    if (!id) return;
+    setOrganicLinks([{ platform: pf, object_id: id, client_id: cid }])
+      .then(async () => { state.orgLinks = await listOrganicLinks(); toast(`Linked to ${clientInfo(cid).name}`); refreshModal(); })
+      .catch((e) => { toast(errMsg(e), 'error'); refreshModal(); });
     return;
   }
   if (t.matches('[data-orglink]')) {

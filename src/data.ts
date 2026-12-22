@@ -326,7 +326,26 @@ const DAILY_RECHECK_MS = 5 * 60_000
 const dailyFlag = new Map<string, { at: number; has: boolean }>()
 const dailyFlagInflight = new Map<string, Promise<boolean>>()
 
+// First/last day and result types of every account in one call (migration 0024). Null when the function is not there yet:
+// callers then ask per account, as before.
+interface AcctSummary { first: string; last: string; actions: string[] }
+let summary: { at: number; p: Promise<Map<string, AcctSummary> | null> } | null = null
+function dailySummary(): Promise<Map<string, AcctSummary> | null> {
+  if (!apiOnly) return Promise.resolve(null)
+  if (!summary || Date.now() - summary.at > 2 * 60_000) {
+    summary = { at: Date.now(), p: (async () => {
+      const { data, error } = await db().rpc('portal_daily_summary').limit(5000)
+      if (error) return null
+      return new Map(((data ?? []) as { meta_ad_account_id: string; first_date: string; last_date: string; actions: string[] }[])
+        .map((r) => [r.meta_ad_account_id, { first: r.first_date, last: r.last_date, actions: r.actions }]))
+    })() }
+  }
+  return summary.p
+}
+
 async function clientHasDaily(cid: string): Promise<boolean> {
+  const all = await dailySummary()
+  if (all) return all.has(await accountOf(cid))
   const hit = dailyFlag.get(cid)
   if (hit && (hit.has || Date.now() - hit.at < DAILY_RECHECK_MS)) return hit.has
   const running = dailyFlagInflight.get(cid)
@@ -375,6 +394,8 @@ export async function getDataBounds(accountId: string): Promise<{ first: string 
   }
   const cid = await resolveClientId(accountId)
   const acct = await accountOf(cid)
+  const all = await dailySummary()
+  if (all) return { first: all.get(acct)?.first ?? null, last: all.get(acct)?.last ?? null }
   const edge = (ascending: boolean) =>
     db().from(DAILY_TABLE).select('date').match(clientScope(cid)).eq('meta_ad_account_id', acct)
       .order('date', { ascending }).limit(1).maybeSingle()
@@ -422,6 +443,34 @@ async function fetchDailyRows(cid: string, from: string, to: string): Promise<Da
         campaign_status: r.campaign_status ?? null,
       })
     }
+  }
+  return out
+}
+
+// Staff home on the test site: every account's rows for a range in one set of pages, not one request per account.
+export async function getDailyAll(from: string, to: string): Promise<Map<string, DailyRow[]>> {
+  const page = async (off: number, count: boolean) => {
+    const res = await db().from(DAILY_TABLE)
+      .select('meta_ad_account_id,date,campaign_id,campaign_name,campaign_status,spend,leads,clicks,impressions,result_action', count ? { count: 'exact' } : {})
+      .gte('date', from).lte('date', to)
+      .order('meta_ad_account_id').order('date').order('campaign_id').range(off, off + DAILY_PAGE - 1)
+    if (res.error) fail('Could not load daily campaign data', res.error)
+    return res
+  }
+  const first = await page(0, true)
+  const step = first.data?.length ?? 0 // the server may cap a page below DAILY_PAGE
+  const offs: number[] = []
+  if (step) for (let o = step; o < (first.count ?? 0); o += step) offs.push(o)
+  const rows = [first, ...await Promise.all(offs.map((o) => page(o, false)))].flatMap((r) => (r.data ?? []) as Record<string, any>[])
+  if (rows.length < (first.count ?? 0)) throw new Error('Some daily rows did not load. Try again.')
+  const out = new Map<string, DailyRow[]>()
+  for (const r of rows) {
+    const id = String(r.meta_ad_account_id)
+    if (!out.has(id)) out.set(id, [])
+    out.get(id)!.push({
+      date: String(r.date), campaign_id: String(r.campaign_id), campaign_name: r.campaign_name ?? '', spend: num(r.spend), results: num(r.leads),
+      result_action: r.result_action ?? null, clicks: num(r.clicks), impressions: num(r.impressions), campaign_status: r.campaign_status ?? null,
+    })
   }
   return out
 }
@@ -702,6 +751,11 @@ const RESULT_TYPE_WINDOW_DAYS = 28
 async function clientResultType(cid: string): Promise<ResultType> {
   const sb = db()
   const acct = await accountOf(cid)
+  const all = await dailySummary()
+  if (all) {
+    const k = new Set((all.get(acct)?.actions ?? []).map(resultTypeOf).filter((x) => x !== 'results'))
+    return k.size === 1 ? [...k][0] : 'results'
+  }
   const { data: last, error: lastErr } = await sb
     .from(DAILY_TABLE)
     .select('date')
@@ -731,6 +785,7 @@ async function clientResultType(cid: string): Promise<ResultType> {
   return kinds.size === 1 ? [...kinds][0] : 'results'
 }
 
+let snapClients: Set<string> | null = null // clients that have an agent snapshot, known after listAccounts
 const acctNames = new Map<string, string>() // portal account id -> client name, for the combined view
 // "Available balance (₹1,234.00)" -> 1234. Anything else (card, postpaid) -> null, never a guess.
 export function parseFunds(text: string | null | undefined): number | null {
@@ -741,13 +796,16 @@ export function parseFunds(text: string | null | undefined): number | null {
 export async function listAccounts(): Promise<AdAccount[]> {
   if (isDemo()) return demo.listAccounts()
   const sb = db()
+  summary = null // a new sign-in must not reuse the last person's list
   const idx = await clientIndex(true)
-
-  const typeByClient = new Map<string, ResultType>(
-    await Promise.all(idx.clients.map(async (c) => [c.id, await clientResultType(c.id)] as const)),
-  )
-
-  const { data, error } = await sb.from('v_latest_account').select('*').limit(5000)
+  const [types, { data, error }, latestRun, dbg, fundsRes] = await Promise.all([
+    Promise.all(idx.clients.map(async (c) => [c.id, await clientResultType(c.id)] as const)),
+    sb.from('v_latest_account').select('*').limit(5000),
+    latestRunByClient(),
+    dbGroups(),
+    apiOnly ? sb.rpc('account_funds').limit(5000) : null,
+  ])
+  const typeByClient = new Map<string, ResultType>(types)
   if (error) fail('Could not load ad accounts', error)
   const snapByClient = new Map<string, SnapshotRow>()
   for (const r of (data ?? []) as SnapshotRow[]) {
@@ -757,9 +815,8 @@ export async function listAccounts(): Promise<AdAccount[]> {
     }
   }
 
-  const latestRun = await latestRunByClient()
+  snapClients = new Set(snapByClient.keys())
 
-  const dbg = await dbGroups()
   const groupOf = new Map<string, string>(dbg.byClient)
   const gnames = new Map<string, string>(dbg.names)
   knownGroups = gnames
@@ -785,11 +842,10 @@ export async function listAccounts(): Promise<AdAccount[]> {
     })
     .sort((a, b) => a.name.localeCompare(b.name))
 
-  // Prepaid balance as Meta words it. Needs migration 0023; before it the call fails and balances stay blank.
-  if (apiOnly) {
-    const { data } = await sb.rpc('account_funds')
-    const funds = new Map(((data ?? []) as { meta_ad_account_id: string; funding_text: string }[]).map((x) => [x.meta_ad_account_id.replace(/^act_/, ''), parseFunds(x.funding_text)]))
-    for (const a of list) a.balance = funds.get(a.id.replace(/^act_/, '')) ?? a.balance
+  // Prepaid balance as Meta words it (migration 0023). Card and postpaid accounts have none.
+  if (fundsRes?.data) {
+    const funds = new Map((fundsRes.data as { meta_ad_account_id: string; funding_text: string }[]).map((x) => [x.meta_ad_account_id, parseFunds(x.funding_text)]))
+    for (const a of list) a.balance = funds.get(a.id) ?? a.balance
   }
 
   groupMembers.clear()
@@ -837,7 +893,8 @@ export function listGroupAccounts(accounts: AdAccount[]): AdAccount[] {
       result_type: kinds.size === 1 ? members[0].result_type : 'results',
       currency: members.every((m) => m.currency === members[0].currency) ? members[0].currency : 'INR',
       status: 'active',
-      balance: null,
+      // Only when every account is prepaid in one currency: a partial sum would look like the full balance.
+      balance: members.every((m) => m.balance != null && m.currency === members[0].currency) ? members.reduce((s, m) => s + (m.balance ?? 0), 0) : null,
       last_sync_at: syncs[0] ?? null,
       last_sync_ok: members.every((m) => m.last_sync_ok === true) ? true : members.some((m) => m.last_sync_ok === false) ? false : null,
       group_id: gid,
@@ -913,6 +970,7 @@ export async function getDaily(accountId: string, from: string, to: string): Pro
   // Otherwise the live data is a single period-total snapshot, not daily rows. The snapshot is returned
   // only for a request that covers its window; any other range (previous period, 7-day run-rate) gets
   // no rows, so the UI shows no change instead of a made-up comparison.
+  if (snapClients && !snapClients.has(cid)) return []
   const snap = await fetchSnapshot(cid)
   if (!snap) return []
   const w = windowOf(snap.run, snap.row)
@@ -1447,7 +1505,7 @@ const DEMO_POSTS: TopPost[] = [
   { platform: 'facebook', post_id: '2', object_id: 'demo-fb', caption: 'DEMO: meet the team', permalink: null, created_at: '2026-12-11T06:00:00Z', score: 880 },
 ]
 
-export async function listOrganicTotals(platform: 'facebook' | 'instagram', from: string, to: string): Promise<{ metrics: string[]; byObject: Record<string, Record<string, number>>; posts: Record<string, number> } | null> {
+export async function listOrganicTotals(platform: 'facebook' | 'instagram', from: string, to: string): Promise<{ metrics: string[]; byObject: Record<string, Record<string, number>>; posts: Record<string, number> | null } | null> {
   if (isDemo()) {
     const fb = platform === 'facebook'
     const [a, b, c] = ORG_METRICS[platform]
@@ -1467,20 +1525,16 @@ export async function listOrganicTotals(platform: 'facebook' | 'instagram', from
     for (const x of (counts.data ?? []) as { object_id: string; n: number | string }[]) posts[x.object_id] = Number(x.n)
     return { metrics, byObject, posts }
   }
-  for (let off = 0; ; off += 1000) {
-    const { data, error } = await sb.from('api_organic_daily').select('object_id,metric,value').eq('platform', platform).in('metric', metrics)
-      .gte('date', from).lte('date', to).order('object_id').order('metric').order('date').range(off, off + 999)
-    if (error) return null
-    for (const x of data ?? []) { const o = (byObject[x.object_id] ??= {}); o[x.metric] = (o[x.metric] ?? 0) + Number(x.value) }
-    if (!data || data.length < 1000) break
-  }
-  for (let off = 0; ; off += 1000) {
-    const { data, error } = await sb.from('api_organic_posts').select('object_id').eq('platform', platform).order('post_id').range(off, off + 999)
-    if (error) break
-    for (const x of data ?? []) posts[x.object_id] = (posts[x.object_id] ?? 0) + 1
-    if (!data || data.length < 1000) break
-  }
-  return { metrics, byObject, posts }
+  // Before migration 0024: add the daily rows up here, pages in parallel. Post counts are skipped (87 pages just to count).
+  const page = (off: number, count: boolean) => sb.from('api_organic_daily').select('object_id,metric,value', count ? { count: 'exact' } : {}).eq('platform', platform).in('metric', metrics)
+    .gte('date', from).lte('date', to).order('object_id').order('metric').order('date').range(off, off + 999)
+  const first = await page(0, true)
+  const offs: number[] = []
+  for (let o = 1000; o < (first.count ?? 0); o += 1000) offs.push(o)
+  const pages = [first, ...await Promise.all(offs.map((o) => page(o, false)))]
+  if (pages.some((r) => r.error)) return null
+  for (const r of pages) for (const x of r.data ?? []) { const o = (byObject[x.object_id] ??= {}); o[x.metric] = (o[x.metric] ?? 0) + Number(x.value) }
+  return { metrics, byObject, posts: null }
 }
 // Test site: every ad account the API sync knows plus every portal client, without totals (the dashboards hold the numbers).
 // balance, amount_spent and spend_cap are Meta's own ad account fields, already in major units (null = Meta gave none).
