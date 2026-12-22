@@ -451,7 +451,7 @@ function nounFor(kinds: any[]) {
     const k = kinds[0];
     return { s: k.label.toLowerCase(), p: k.plural, P: cap(k.plural), icon: KIND_ICON[k.key] || 'chart' };
   }
-  return { s: 'outcome', p: 'outcomes', P: 'Outcomes', icon: 'chart' };
+  return { s: 'result', p: 'results', P: 'Results', icon: 'chart' };
 }
 // One line for an account: "6,287 registrations · ₹627.00 each", or a plain note when nothing counts.
 function headlineLine(t: any, H: any, cur: string) {
@@ -464,7 +464,7 @@ function headlineLine(t: any, H: any, cur: string) {
     const more = kinds.length - 1;
     return `${num(main.results)} ${kindWord(main, main.results)}${each} · +${more} other type${more > 1 ? 's' : ''}`;
   }
-  const word = kinds.length === 1 ? kindWord(kinds[0], t.results) : (t.results === 1 ? 'outcome' : 'outcomes');
+  const word = kinds.length === 1 ? kindWord(kinds[0], t.results) : (t.results === 1 ? 'result' : 'results');
   return `${num(t.results)} ${word}${t.cpr != null ? ' · ' + inr2(t.cpr, cur) + ' each' : ''}`;
 }
 function dayAgg(rows: DailyRow[] = []) {
@@ -1045,28 +1045,16 @@ function viewClient() {
   const t = agg(d.cur), pv = agg(d.prev);
   const V = (f: () => string) => (empty || !t.heads ? '—' : f());
   const data = dayAgg(d.cur);
-  const trendData = state.metric === 'cpl' ? data.filter((x: any) => x.cpr != null) : data;
   const allCamps = campaignsOf(d.cur);
   const bucketCount: Record<string, number> = { all: allCamps.length, active: 0, paused: 0, archived: 0, deleted: 0, notactive: 0 };
   for (const x of allCamps) { const b = campaignBucket(a.id, x); bucketCount[b === 'other' ? 'notactive' : b]++; if (b !== 'active' && b !== 'other') bucketCount.notactive++; }
   const campSel = `<select class="camp-sel" data-campfilter-sel aria-label="Filter campaigns by status">${CAMP_FILTERS.map(([k, l]) => `<option value="${k}"${state.campFilter === k ? ' selected' : ''}>${l} (${bucketCount[k]})</option>`).join('')}</select>`;
   const camps = allCamps.filter((x: any) => campMatches(state.campFilter, campaignBucket(a.id, x)));
+  const campRows = state.more ? camps : camps.slice(0, 5); // short page first, the rest on request
   const kindRows = kindsOf(d.cur);
   const outcomeKinds = kindRows.some((k: any) => k.isOutcome);
-  const typeRowsHTML = kindRows.map((k: any) => {
-    const inTotal = k.isOutcome || (!outcomeKinds && k.key === 'result');
-    return `<tr><td>${esc(cap(k.plural))}${inTotal ? '' : ' <span class="badge n">Not in total</span>'}</td><td>${k.nonAdditive ? '≈ ' : ''}${num(k.results)}</td><td>${inr(k.spend, cur)}</td><td>${k.results > 0 ? inr2(k.spend / k.results, cur) : '—'}</td></tr>`;
-  }).join('');
-  const typeCardsHTML = kindRows.map((k: any) => {
-    const inTotal = k.isOutcome || (!outcomeKinds && k.key === 'result');
-    return `<div class="mcard"><div class="mh"><b>${esc(cap(k.plural))}</b>${inTotal ? '' : '<span class="badge n">Not in total</span>'}</div><div class="mgrid">
-      <div><span>Results</span><b>${k.nonAdditive ? '≈ ' : ''}${num(k.results)}</b></div><div><span>Spend</span><b>${inr(k.spend, cur)}</b></div>
-      <div><span>Cost each</span><b>${k.results > 0 ? inr2(k.spend / k.results, cur) : '—'}</b></div></div></div>`;
-  }).join('');
-  const typeCard = `<div class="card"><div class="card-h"><div class="ttl">${i3d('chart', 32)}<div><h2>Results by type</h2><p>Each Meta result type, counted on its own</p></div></div></div>
-      ${kindRows.length ? `<div class="tbl-wrap desk-only"><table class="type-tbl"><thead><tr><th>Type</th><th>Results</th><th>Spend</th><th>Cost each</th></tr></thead><tbody>${typeRowsHTML}</tbody></table></div>
-      <div class="mcards">${typeCardsHTML}</div>
-      ${kindRows.some((k: any) => k.nonAdditive) ? '<p class="note" style="margin:12px 0 0">Reach counts unique people; adding days over-counts, Ads Manager shows a lower total.</p>' : ''}` : '<p class="empty-note">No results in this range.</p>'}</div>`;
+  // One short line per result type. Types that are not outcomes (reach, profile visits) are marked, never added up.
+  const typeCard = `<section class="card types"><h2>Results by type</h2><div>${kindRows.map((k: any) => `<div class="tline"><b>${k.nonAdditive ? '≈ ' : ''}${num(k.results)}</b><span>${esc(cap(k.plural))}${k.isOutcome || (!outcomeKinds && k.key === 'result') ? '' : ' <em>not in total</em>'}</span><small>${inr(k.spend, cur)} spent${k.results > 0 ? ` · ${inr2(k.spend / k.results, cur)} each` : ''}</small></div>`).join('')}</div>${kindRows.some((k: any) => k.nonAdditive) ? '<p class="note">≈ Reach adds up each day, so Ads Manager shows a lower number.</p>' : ''}</section>`;
   const dl = daysLeft(a, d.week);
   const low = dl != null && dl < LOW_FUNDS_DAYS;
   const failed = a.last_sync_ok === false;
@@ -1080,31 +1068,25 @@ function viewClient() {
     : `<b>No sync recorded yet</b> for this account.`;
   const campSection = `<section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Campaign breakdown</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}${state.campFilter !== 'all' ? ` of ${allCamps.length}` : ''} · ${esc(R.label)}</p></div></div></div>
     ${camps.length ? `<div class="tbl-wrap desk-only"><table><thead><tr><th>Campaign name</th><th class="l"><label class="camp-th">Status ${campSel}</label></th><th>Spend</th><th>Results</th><th>Cost per result</th><th>Clicks</th><th><abbr title="Times your ads were shown on screen">Impressions</abbr></th><th><abbr title="Click-through rate: clicks ÷ impressions">CTR</abbr></th></tr></thead>
-    <tbody>${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b>${acctTag(a, x)}</td><td>${stateBadge(a.id, x).trim() || '—'}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
-    <div class="mob-filter">${campSel}</div><div class="mcards">${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<div class="mcard"><div class="mh"><b>${esc(x.name)}</b>${acctTag(a, x)}${stateBadge(a.id, x)}</div><div class="mgrid">
+    <tbody>${campRows.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b>${acctTag(a, x)}</td><td>${stateBadge(a.id, x).trim() || '—'}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="mob-filter">${campSel}</div><div class="mcards">${campRows.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<div class="mcard"><div class="mh"><b>${esc(x.name)}</b>${acctTag(a, x)}${stateBadge(a.id, x)}</div><div class="mgrid">
       <div><span>Spend</span><b>${inr(x.spend, cur)}</b></div><div><span>Results</span><b>${resultLabel(x)}</b></div>
       <div><span>Cost per result</span><b>${x.cost != null ? inr2(x.cost, cur) : '—'}</b></div><div><span>Clicks</span><b>${num(x.clicks)}</b></div>
       <div><span>Impressions</span><b>${num(x.impr)}</b></div><div><span>CTR</span><b>${pct(ctr)}</b></div></div></div>`; }).join('')}</div>
-    <p class="note" style="margin:16px 0 0">Cost per result and CTR are worked out by the portal from Meta's spend, results, clicks and impressions (calc). Results are counted per type, so reach and other non-outcome types are never added into a result total.</p>` : allCamps.length ? `<div class="mob-filter" style="display:block">${campSel}</div><p class="empty-note">No ${esc((CAMP_FILTERS.find(([k]) => k === state.campFilter) || ['', ''])[1].toLowerCase())} campaigns in this range. <button class="link-btn press" data-campfilter="all">Show all</button></p>` : '<p class="empty-note">No campaigns in this range yet.</p>'}
+    ${camps.length > 5 ? `<button class="btn btn-ghost btn-sm press more-btn" data-more aria-expanded="${state.more}">${state.more ? 'Show top 5' : `Show all ${camps.length} campaigns`}</button>` : ''}` : allCamps.length ? `<div class="mob-filter" style="display:block">${campSel}</div><p class="empty-note">No ${esc((CAMP_FILTERS.find(([k]) => k === state.campFilter) || ['', ''])[1].toLowerCase())} campaigns in this range. <button class="link-btn press" data-campfilter="all">Show all</button></p>` : '<p class="empty-note">No campaigns in this range yet.</p>'}
   </section>`;
   const hasRes = !!t.heads;
-  // Full periods counted back from the last day, so a half week never looks like a drop.
-  const step = R.days > 120 ? 30 : R.days > 14 ? 7 : 1;
-  const count = Math.floor(R.days / step);
-  const end = parseISO(R.toS);
-  const buckets = Array.from({ length: count }, (_, i): [string, number] => [fmtD(addDays(end, -((count - 1 - i) * step))), 0]);
-  data.forEach((x: any) => { const k = count - 1 - Math.floor(daysBetween(x.d, end) / step); if (k >= 0 && k < count) buckets[k][1] += hasRes ? x.results : x.spend; });
-  const what = hasRes ? n.P : 'Spend';
-  const each = step === 30 ? '30 days' : step === 7 ? 'week' : 'day';
   const sorted = [...allCamps].filter((x: any) => x.spend > 0).sort((x: any, y: any) => y.spend - x.spend);
   const parts: [string, number, string][] = sorted.slice(0, 3).map((x: any) => [x.name, x.spend, inr(x.spend, cur)]);
   const rest = sorted.slice(3).reduce((s: number, x: any) => s + x.spend, 0);
   if (rest > 0) parts.push(['Other campaigns', rest, inr(rest, cur)]);
   const balHint = a.balance == null ? 'This account pays by card or later, so Meta shows no balance' : dl == null ? 'Money left in the ad account' : `Money left. Lasts ${runway(dl)}`;
-  const trend = `<section class="card"><div class="card-h"><div class="ttl">${i3d('chart', 32)}<div><h2>Day by day</h2><p>${esc(R.label)}</p></div></div>
-      <div class="card-tools"><div class="seg" role="group" aria-label="Metric">${[['leads', n.P], ['spend', 'Spend'], ['cpl', 'Cost / ' + n.s]].map(([k, l]) => `<button class="press" data-metric="${k}" aria-pressed="${state.metric === k}">${l}</button>`).join('')}</div></div></div>
-      ${!isDemo() && !dailyMode() && data.length <= 1 ? '<p class="empty-note">Trend appears once daily data is synced</p>' : trendData.length ? `<div class="trend">${trendSVG(trendData, cur, n)}<div class="tip" aria-hidden="true"></div></div>` : '<p class="empty-note">No results on these days yet, so there is no cost per result to chart.</p>'}</section>`;
-  return `<div class="view">
+  const series = trendOf(data);
+  const late = data.length && data[0].date > R.fromS ? `Data starts ${fmtD(data[0].d)}` : esc(R.label);
+  const trend = `<section class="card"><div class="card-h"><div class="ttl"><div><h2>${series.weekly ? 'Week by week' : 'Day by day'}</h2><p>${late}</p></div></div>
+      <div class="seg" role="group" aria-label="What the graph shows">${[['leads', n.P], ['spend', 'Spend'], ['cpl', 'Cost per ' + n.s]].map(([k, l]) => `<button class="press" data-metric="${k}" aria-pressed="${state.metric === k}">${l}</button>`).join('')}</div></div>
+      ${!isDemo() && !dailyMode() && data.length <= 1 ? '<p class="empty-note">The graph appears once daily data is synced</p>' : series.rows.length ? `<div class="trend">${trendSVG(series, cur, n)}</div>` : `<p class="empty-note">No ${esc(n.p)} on these days yet, so there is no cost to show.</p>`}</section>`;
+  return `<div class="view tight">
   ${demoPill()}
   ${head(status, failed ? 'sync' : low ? 'funds' : 'calm')}
   ${state.dataError ? notice(state.dataError) : ''}
@@ -1115,12 +1097,10 @@ function viewClient() {
     ${kpi({ tone: 't3', label: 'Balance left', hint: balHint, icon: 'funds', value: a.balance == null ? '—' : inr(a.balance, cur) })}
   </section>
   ${empty ? emptyRangeCard(a.id) : `
-  ${count > 0 ? panelCard('bars', `${esc(what)} each ${each}`, 'Taller bar is more. The dark bar is the best one.', vbars(buckets, hasRes ? num : (v) => inr(v, cur))) : ''}
-  <button class="btn btn-ghost press more-btn" data-more aria-expanded="${state.more}">${state.more ? 'Hide details' : 'See details'}</button>
-  ${state.more ? `${panelCard('funds', 'Where the money went', 'By campaign', donut(parts, 'Share of spend by campaign'))}
-  ${admin ? trend : ''}
+  <section class="duo">${trend}
+  <section class="card"><div class="card-h"><div class="ttl"><div><h2>Where the money went</h2><p>${inr(t.spend, cur)} by campaign</p></div></div></div>${donut(parts, 'Share of spend by campaign')}</section></section>
   ${kindRows.length > 1 ? typeCard : ''}
-  ${campSection}` : ''}`}</div>`;
+  ${campSection}`}</div>`;
 }
 
 /* ---------- trend chart (ported from mockup) ---------- */
@@ -1141,80 +1121,107 @@ function smooth(p: number[][]) {
   }
   return d;
 }
-const tg = () => (isPhone() ? { W: 360, H: 240, L: 48, R: 8, T: 12, B: 28, labels: 4 } : { W: 720, H: 340, L: 60, R: 16, T: 16, B: 32, labels: 6 });
+// Drawn at the card's real width in pixels, so text and line keep their size on any screen.
+const TG = { H: 200, L: 48, R: 14, T: 22, B: 26 };
+let trendW = 640;
+// Points for the chosen metric. Over 62 days they are full weeks counted back from the last day, else a small graph is only noise.
+function trendOf(data: any[]) {
+  const last = data[data.length - 1]?.d;
+  const weekly = data.length > 0 && daysBetween(data[0].d, last) >= 62;
+  let rows = data;
+  if (weekly) {
+    const m = new Map<number, any>();
+    for (const x of data) {
+      const k = Math.floor(daysBetween(x.d, last) / 7);
+      const w = m.get(k) || { d: addDays(last, -7 * k), spend: 0, results: 0, spendR: 0 };
+      w.spend += x.spend; w.results += x.results; w.spendR += x.spendR; m.set(k, w);
+    }
+    const full = Math.floor((daysBetween(data[0].d, last) + 1) / 7);
+    rows = [...m.entries()].filter(([k]) => k < full).sort((a, b) => b[0] - a[0]).map(([, w]) => ({ ...w, cpr: w.results > 0 ? w.spendR / w.results : null }));
+  }
+  return { weekly, rows: state.metric === 'cpl' ? rows.filter((x) => x.cpr != null) : rows };
+}
+// Round axis top: 1, 2, 2.5 or 5 times a power of ten, split in two.
+function niceTop(v: number, whole: boolean) {
+  const half = Math.max(v / 2, whole ? 1 : 0.5), p = 10 ** Math.floor(Math.log10(half));
+  const unit = [1, 2, 2.5, 5, 10].map((k) => k * p).find((u) => u >= half && (!whole || Number.isInteger(u)))!;
+  return unit * 2;
+}
+function trendGeo(rows: any[]) {
+  const { H, L, R, T, B } = TG, W = trendW;
+  const vals = trendVals(rows, state.metric);
+  const top = niceTop(Math.max(...vals), state.metric === 'leads');
+  const days = daysBetween(rows[0].d, rows[rows.length - 1].d);
+  // Placed by date, so a gap in the data stays a gap. A single day sits in the middle.
+  const pts = rows.map((x, i) => [days ? L + (W - L - R) * daysBetween(rows[0].d, x.d) / days : (L + W - R) / 2, T + (H - T - B) * (1 - vals[i] / top)]);
+  return { W, vals, top, pts };
+}
 const trendVals = (data: any[], m: string) => data.map((x) => (m === 'spend' ? x.spend : m === 'cpl' ? x.cpr : x.results));
 const axisLabel = (v: number, m: string, cur: string) => (m === 'leads' ? num(v) : cur === 'INR' ? '₹' + compact(v) : cur + ' ' + compact(v));
 // One point's value as the tooltip and the text table show it.
 const trendValue = (v: number, m: string, cur: string, n: any) => (m === 'leads' ? num(v) + ' ' + n.p : m === 'cpl' ? inr2(v, cur) : inr(v, cur));
-function trendSVG(data: any[], cur: string, n: any) {
-  const { W, H, L, R, T, B, labels } = tg();
-  const m = state.metric;
-  const vals = trendVals(data, m);
-  const mx = Math.max(1, ...vals) * 1.12;
-  const step = vals.length > 1 ? (W - L - R) / (vals.length - 1) : 0;
-  const pts = vals.map((v, i) => [L + i * step, T + (H - T - B) * (1 - v / mx)]);
-  const line = smooth(pts);
-  let grid = '';
-  for (let k = 0; k <= 4; k++) {
-    const y = T + (H - T - B) * k / 4;
-    const v = mx * (1 - k / 4);
-    grid += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" class="trend-grid" ${k === 4 ? '' : 'stroke-dasharray="3 4"'}/><text class="axis" x="${L - 8}" y="${y + 4}" text-anchor="end">${axisLabel(v, m, cur)}</text>`;
-  }
-  const every = Math.max(1, Math.ceil(vals.length / labels));
-  let xl = '';
-  data.forEach((x, i) => {
-    if ((i % every === 0 && i < data.length - every / 2) || i === data.length - 1) {
-      xl += `<text class="axis" x="${L + i * step}" y="${H - 6}" text-anchor="${i === data.length - 1 ? 'end' : i === 0 ? 'start' : 'middle'}">${fmtD(x.d)}</text>`;
-    }
+function trendSVG({ rows, weekly }: { rows: any[]; weekly: boolean }, cur: string, n: any) {
+  const { H, L, R, T, B } = TG, { W, vals, top, pts } = trendGeo(rows);
+  const m = state.metric, few = rows.length <= 7;
+  const line = few ? pts.map((q, i) => `${i ? 'L' : 'M'}${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ') : smooth(pts);
+  const grid = [0, 0.5, 1].map((k) => { const y = T + (H - T - B) * (1 - k); return `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" class="trend-grid"/><text class="axis" x="${L - 8}" y="${y + 4}" text-anchor="end">${axisLabel(top * k, m, cur)}</text>`; }).join('');
+  // Dates that fit: at least 70px apart, first and last always shown.
+  let lastX = -99, xl = '';
+  const endX = pts[pts.length - 1][0];
+  pts.forEach(([x], i) => {
+    const end = i === pts.length - 1;
+    if (!end && (x - lastX < 70 || endX - x < 70)) return;
+    lastX = x;
+    xl += `<text class="axis" x="${x}" y="${H - 6}" text-anchor="${pts.length === 1 ? 'middle' : end ? 'end' : i ? 'middle' : 'start'}">${fmtD(rows[i].d)}</text>`;
   });
+  // Few points: each one carries its value, no hovering needed. Left out when they would touch (phone).
+  const roomy = pts.every((q, i) => !i || q[0] - pts[i - 1][0] >= 70);
+  const marks = few ? pts.map(([x, y], i) => `<circle class="trend-dot" cx="${x}" cy="${y}" r="4"/>${roomy ? `<text class="trend-val" x="${x}" y="${y - 10}" text-anchor="${pts.length === 1 ? 'middle' : i === pts.length - 1 ? 'end' : i ? 'middle' : 'start'}">${axisLabel(vals[i], m, cur)}</text>` : ''}`).join('') : '';
   const label = m === 'cpl' ? 'cost per ' + n.s : m === 'leads' ? n.p : 'spend';
-  const last = pts[pts.length - 1];
+  const every = weekly ? 'Weekly' : 'Daily';
   // Visually hidden table of the same points, so the chart's values are readable without pointer or hover.
-  const srRows = data.map((x: any, i: number) => `<tr><td>${fmtDY(x.d)}</td><td>${esc(trendValue(vals[i], m, cur, n))}</td></tr>`).join('');
-  const srTable = `<table class="sr"><caption>Daily ${esc(label)} for ${esc(rangeInfo().label)}</caption><thead><tr><th scope="col">Date</th><th scope="col">${esc(label)}</th></tr></thead><tbody>${srRows}</tbody></table>`;
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily ${label} for ${esc(rangeInfo().label)}"><defs><linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop class="tg-s0" offset="0"/><stop class="tg-s1" offset="1"/></linearGradient></defs>
-   ${grid}${xl}<path class="trend-area" d="${line} L${last[0]},${H - B} L${L},${H - B} Z"/><path class="trend-line" d="${line}"/>
+  const srRows = rows.map((x: any, i: number) => `<tr><td>${weekly ? 'Week to ' : ''}${fmtDY(x.d)}</td><td>${esc(trendValue(vals[i], m, cur, n))}</td></tr>`).join('');
+  const srTable = `<table class="sr"><caption>${every} ${esc(label)} for ${esc(rangeInfo().label)}</caption><thead><tr><th scope="col">Date</th><th scope="col">${esc(label)}</th></tr></thead><tbody>${srRows}</tbody></table>`;
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${every} ${esc(label)} for ${esc(rangeInfo().label)}"><defs><linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop class="tg-s0" offset="0"/><stop class="tg-s1" offset="1"/></linearGradient></defs>
+   ${grid}${xl}<path class="trend-area" d="${line} L${endX},${H - B} L${pts[0][0]},${H - B} Z"/><path class="trend-line" d="${line}"/>${marks}
    <line id="guide" class="trend-guide" x1="0" x2="0" y1="${T}" y2="${H - B}" opacity="0"/><circle id="gdot" class="trend-dot" r="5" opacity="0"/>
-   <rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" id="hit"/></svg>${srTable}`;
+   <rect x="0" y="0" width="${W}" height="${H}" fill="transparent" id="hit"/></svg><div class="tip" aria-hidden="true"></div>${srTable}`;
 }
 function bindTrend() {
+  const wrap = document.querySelector('.trend') as HTMLElement | null;
   const a = currentAccount();
   const d = a && dataFor(a.id);
-  if (!d || !d.cur) return;
-  const data0 = dayAgg(d.cur);
-  const data = state.metric === 'cpl' ? data0.filter((x: any) => x.cpr != null) : data0;
-  if (!data.length) return;
-  const wrap = document.querySelector('.trend');
-  if (!wrap) return;
-  const svg = wrap.querySelector('svg') as SVGSVGElement;
-  const tip = wrap.querySelector('.tip') as HTMLElement;
-  const hit = svg.querySelector('#hit') as SVGRectElement;
-  const g = svg.querySelector('#guide') as SVGLineElement;
-  const dot = svg.querySelector('#gdot') as SVGCircleElement;
-  const { W, H, L, R, T, B } = tg();
-  const m = state.metric;
-  const vals = trendVals(data, m);
-  const mx = Math.max(1, ...vals) * 1.12;
-  const step = vals.length > 1 ? (W - L - R) / (vals.length - 1) : 0;
+  if (!wrap || !d || !d.cur) return;
+  const series = trendOf(dayAgg(d.cur));
+  if (!series.rows.length) return;
   const n = nounFor(headlineOf(d.cur || []).kinds);
   const cur = a.currency || 'INR';
-  const show = (e: PointerEvent) => {
-    const b = svg.getBoundingClientRect();
-    const x = (e.clientX - b.left) * W / b.width;
-    const i = Math.max(0, Math.min(vals.length - 1, step ? Math.round((x - L) / step) : 0));
-    const px = L + i * step, py = T + (H - T - B) * (1 - vals[i] / mx);
-    g.setAttribute('x1', String(px)); g.setAttribute('x2', String(px)); g.setAttribute('opacity', '1');
-    dot.setAttribute('cx', String(px)); dot.setAttribute('cy', String(py)); dot.setAttribute('opacity', '1');
-    const v = trendValue(vals[i], m, cur, n);
-    tip.innerHTML = `<b>${v}</b>${fmtD(data[i].d)}`;
-    tip.style.left = Math.max(56, Math.min(b.width - 56, px * b.width / W)) + 'px';
-    tip.style.top = (py * b.height / H - 12) + 'px';
-    tip.classList.add('show');
+  const draw = () => {
+    const w = Math.round(wrap.clientWidth);
+    if (!w) return;
+    if (w !== trendW) { trendW = w; wrap.innerHTML = trendSVG(series, cur, n); }
+    const { vals, pts } = trendGeo(series.rows);
+    const tip = wrap.querySelector('.tip') as HTMLElement;
+    const hit = wrap.querySelector('#hit') as SVGRectElement;
+    const g = wrap.querySelector('#guide') as SVGLineElement;
+    const dot = wrap.querySelector('#gdot') as SVGCircleElement;
+    const show = (e: PointerEvent) => {
+      const x = e.clientX - wrap.getBoundingClientRect().left;
+      let i = 0;
+      pts.forEach((q, k) => { if (Math.abs(q[0] - x) < Math.abs(pts[i][0] - x)) i = k; });
+      const [px, py] = pts[i];
+      g.setAttribute('x1', String(px)); g.setAttribute('x2', String(px)); g.setAttribute('opacity', '1');
+      dot.setAttribute('cx', String(px)); dot.setAttribute('cy', String(py)); dot.setAttribute('opacity', '1');
+      tip.innerHTML = `<b>${esc(trendValue(vals[i], state.metric, cur, n))}</b>${series.weekly ? 'Week to ' : ''}${fmtD(series.rows[i].d)}`;
+      tip.style.left = Math.max(60, Math.min(w - 60, px)) + 'px';
+      tip.style.top = (py - 12) + 'px';
+      tip.classList.add('show');
+    };
+    const hide = () => { tip.classList.remove('show'); g.setAttribute('opacity', '0'); dot.setAttribute('opacity', '0'); };
+    hit.onpointermove = show; hit.onpointerdown = show; hit.onpointerleave = hide;
   };
-  const hide = () => { tip.classList.remove('show'); g.setAttribute('opacity', '0'); dot.setAttribute('opacity', '0'); };
-  hit.addEventListener('pointermove', show as any);
-  hit.addEventListener('pointerdown', show as any);
-  hit.addEventListener('pointerleave', hide);
+  draw();
+  new ResizeObserver(() => { if (Math.round(wrap.clientWidth) !== trendW) draw(); }).observe(wrap);
 }
 
 /* ---------- clients & access ---------- */

@@ -175,3 +175,24 @@ details.all > summary{cursor:pointer;min-height:44px;display:flex;align-items:ce
 .inv-row b{flex:1 1 100%}
 .inv-row select{max-width:220px}
 .modal,.pop{background:var(--solid)}
+/* client page: everything on one compact screen */
+.view.tight{gap:16px}
+.tight .card{padding:18px 20px}
+.tight .card-h{margin-bottom:12px;align-items:center}
+.tight h2{font-size:16px}
+.tight .kpi{padding:16px 18px;gap:10px}
+.tight .kpi-val{font-size:28px}
+.tight td,.tight th{padding-block:10px}
+.tight .more-btn{display:block;margin:12px auto 0}
+.duo{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:16px}
+.duo .ring{width:124px;height:124px;-webkit-mask:radial-gradient(circle,transparent 0 40px,#000 41px);mask:radial-gradient(circle,transparent 0 40px,#000 41px)}
+.duo .donut{gap:18px;min-height:180px}
+.duo .legend div{display:grid;grid-template-columns:12px minmax(0,1fr);gap:0 10px;padding:5px 0}
+.duo .legend b{grid-column:2;font-size:12.5px;font-weight:500;color:var(--ink-2)}
+.types{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center}
+.types>div{display:flex;flex-wrap:wrap;gap:10px 28px}
+.types h2,.types .note{margin:0}
+.tline{line-height:1.5}
+.tline b{font-size:18px;margin-right:6px}.tline small{display:block;color:var(--ink-3)}.tline em{font-style:normal;font-size:11.5px;color:var(--ink-3)}
+@media (max-width:1080px){.duo{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:720px){.tight .kpis.four{grid-template-columns:repeat(2,minmax(0,1fr))}.tight .kpi{padding:14px}.tight .kpi-val{font-size:21px}.tight .card{padding:16px}.tight .seg{width:100%}.tight .seg button{flex:1;padding:0 8px}}
