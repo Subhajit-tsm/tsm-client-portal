@@ -1,4 +1,4 @@
--- NOT APPLIED. An admin's client limit is automatic: no limit is enforced unless a super admin sets a smaller one for that admin.
+-- APPLIED 22 Dec 2026. An admin's client limit is automatic: no limit is enforced unless a super admin sets a smaller one for that admin.
 -- (Before: without an own limit the default was 10, so the number had to be typed again whenever accounts were added.)
 create or replace function public.admin_clients_guard()
 returns trigger language plpgsql security definer set search_path = public as $$

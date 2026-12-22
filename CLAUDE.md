@@ -132,7 +132,7 @@ How the dashboard picks numbers (`src/data.ts`):
 ## Done
 
 - 22 Dec 2026 (branch `dev`): an admin's client limit is automatic (number of Meta accounts seen by the last sync, 103 now); a super admin can still type a smaller number.
-  Needs migration `0025_automatic_admin_limit.sql`, NOT APPLIED: without it the database still stops an admin with no own limit at 10 clients. Apply it before deploying the live site.
+  Migration `0025_automatic_admin_limit.sql` APPLIED (Sam approved): the database enforces only a typed limit, and deleting a login that linked a Page or marked one lost works.
 - 22 Dec 2026 (branch `dev`): deleting a person failed with 401 because signing out in one window ended the sign-in in every other window. Sign-out is now for that browser only,
   and `callFunction` in `src/data.ts` renews the sign-in once or sends the person to the login page with a clear message. Use it for every Edge Function call.
 - 22 Dec 2026 (branch `dev`): deep green glass UI in `src/ui/theme.css` with a soft dark mode (Settings > Appearance, super admin only, saved per device).
