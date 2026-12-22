@@ -41,7 +41,11 @@
   --s1:#6CC798; --s2:#47956D; --s3:#A9D6BF; --s4:#4B5C53;
 }
 
-body{background:var(--page);background-attachment:fixed;color:var(--ink)}
+body{background:none;color:var(--ink)}
+/* a fixed layer, not background-attachment: that one repaints the whole page on every scroll step */
+body::before{content:'';position:fixed;inset:0;z-index:-1;background:var(--page)}
+html{background:var(--solid)}
+*{scrollbar-width:thin;scrollbar-color:var(--shell-3) transparent}
 .app{padding:12px 0 12px 12px}
 .side{border-radius:24px;background:var(--shell-2);border:1px solid var(--glass-edge);backdrop-filter:var(--blur)}
 .side-top{padding-left:4px}
@@ -62,7 +66,7 @@ body{background:var(--page);background-attachment:fixed;color:var(--ink)}
 
 .main{padding:0 12px calc(96px + var(--safe-b)) 0}
 .panel{background:var(--panel)}
-.kpi,.card{background:var(--card);border:1px solid var(--glass-edge);backdrop-filter:var(--blur);box-shadow:0 8px 28px rgba(15,80,46,.07)}
+.kpi,.card{background:var(--card);border:1px solid var(--glass-edge);box-shadow:0 8px 28px rgba(15,80,46,.07)}
 .kpi-val{font-weight:650}
 .kpi.t1{background:var(--g-1),var(--card)}
 .kpi.t2{background:var(--g-2),var(--card)}
@@ -72,13 +76,14 @@ body{background:var(--page);background-attachment:fixed;color:var(--ink)}
 .kpi.hero .kpi-label small{color:rgba(255,255,255,.85)}
 .kpi.hero .delta .tone{background:rgba(255,255,255,.18);color:#fff}
 .kpi.hero .mix-row span{color:rgba(255,255,255,.88)}
-.kpi.hero .ic-chip{background:rgba(255,255,255,.2);color:#fff}
+.kpi.hero .ic-chip{background:rgba(255,255,255,.92)}
 .kpis.four{grid-template-columns:repeat(4,minmax(0,1fr))}
 
 /* one icon style everywhere: line icon in a green chip */
 .ic-chip{display:grid;place-items:center;flex:none;border-radius:32%;background:var(--lime-soft);color:var(--lime-ink)}
-.ic-chip .ph{font-size:inherit}
-.side .ic-chip{background:transparent;color:inherit}
+.ic-chip img{width:66%;height:66%;display:block}
+:is(.side,.tb-btn) .ic-chip{background:transparent}
+:is(.side,.tb-btn) .ic-chip img{width:92%;height:92%}
 
 /* form controls and popovers */
 .btn-dark,.pop .apply{background:#155C37;color:#fff}
@@ -286,3 +291,26 @@ details.all > summary{cursor:pointer;min-height:44px;display:flex;align-items:ce
   .kcards{gap:6px}.kcard{padding:12px 10px}.kcard>b{font-size:19px}.kcard .m-top{font-size:12px;gap:5px}
   .tiles{grid-template-columns:1fr;max-height:420px}.pick-q input{font-size:16px}
 }
+
+/* spacing */
+.panel{padding:28px 32px;gap:20px}
+.kpis.four .kpi-top{align-items:flex-start;min-height:54px}
+.tight details.how{margin:-8px 0}
+.tight .note{margin:0}
+.tight .grid-2{align-items:stretch}
+.card-h:has(> .soon){flex-wrap:nowrap}
+.card-h > .soon{flex:none}
+@media (min-width:721px){.side{padding:20px 14px;gap:18px}.side .nav-item{min-height:42px}.side .subnav .subnav{margin-left:14px}}
+@media (max-width:720px){.panel{padding:20px 14px}}
+
+/* question popup, always in the middle */
+.ask{margin:auto;width:min(420px,calc(100vw - 32px));border:0;border-radius:24px;padding:24px;background:var(--solid);color:var(--ink);box-shadow:0 24px 64px rgba(0,0,0,.3)}
+.ask::backdrop{background:rgba(12,32,22,.45)}
+.ask h2{margin:0;font-size:18px;overflow-wrap:anywhere}
+.ask p{margin:8px 0 0;font-size:14px;line-height:1.55;color:var(--ink-2);overflow-wrap:anywhere}
+.ask .field{margin-top:14px}
+.ask-f{display:flex;gap:8px;margin-top:22px}
+.ask-f .btn{flex:1}
+.btn-danger{background:#B4325A;color:#fff}
+.modal .hint{margin:0;font-size:12.5px;line-height:1.5}
+.modal .form{gap:18px}

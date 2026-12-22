@@ -30,6 +30,7 @@ export interface AdAccount {
   currency: string
   status: 'active' | 'paused'
   balance: number | null
+  card?: string | null // 'Visa card' when Meta charges a card (postpaid): there is no balance then
   last_sync_at: string | null
   last_sync_ok: boolean | null
   group_id?: string | null // set when the account belongs to a client group

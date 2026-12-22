@@ -8,7 +8,7 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders, json } from '../_shared/cors.ts';
-import { sendCredentials, sendMail } from '../_shared/mail.ts';
+import { sendCredentials, sendResetLink } from '../_shared/mail.ts';
 import { storeCredential } from '../_shared/crypto.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -83,8 +83,8 @@ async function handle(req: Request): Promise<Response> {
       try { const u = new URL(body.portal_url); if (u.protocol === 'https:' && u.hostname.endsWith('.workers.dev')) site = u.origin; } catch { /* ignore */ }
     }
     const failure = password
-      ? (site ? await sendCredentials(prof.email, prof.full_name || prof.email, 'Your tsm. client portal', site, password) : 'portal link not configured')
-      : await sendMail(prof.email, 'Reset your tsm. client portal password', `<p>Use this link to set a new password:</p><p><a href="${link}">${link}</a></p>`);
+      ? (site ? await sendCredentials(prof.email, prof.full_name || prof.email, 'Your TSM client portal', site, password, false) : 'portal link not configured')
+      : await sendResetLink(prof.email, link!);
     emailed = !failure;
     if (failure) note = `email not sent: ${failure}`;
   }

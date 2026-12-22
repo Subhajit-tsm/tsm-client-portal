@@ -36,7 +36,7 @@ const ACCOUNTS: AdAccount[] = [
   {
     id: A2, name: 'DEMO Account A2', client_id: 'demo-client-a', client_name: 'Demo Client A',
     industry: 'Demo · Real estate', result_type: 'messages', currency: 'INR', status: 'active',
-    balance: null, last_sync_at: SYNC_OK_AT, last_sync_ok: true,
+    balance: null, card: 'Visa card', last_sync_at: SYNC_OK_AT, last_sync_ok: true,
   },
   {
     id: B1, name: 'DEMO Account B1', client_id: 'demo-client-b', client_name: 'Demo Client B',
