@@ -41,7 +41,7 @@ interface CampaignRow {
 
 // ---------- helpers ----------
 
-// Every number comes from the Meta API sync tables (api_*). The old MCP agent's tables were removed in migration 0026.
+// Every number comes from the Meta API sync tables (api_*). The old MCP agent's tables are empty since migration 0026.
 export const apiOnly = true
 // Rows are keyed by Meta ad account id only.
 const DAILY_TABLE = 'api_daily_insights'

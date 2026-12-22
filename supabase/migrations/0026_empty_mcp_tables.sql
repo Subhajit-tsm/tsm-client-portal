@@ -1,9 +1,6 @@
--- 0026: remove everything the old MCP agent wrote. PERMANENT.
+-- 0026: delete every row the old MCP agent wrote. The tables, views and functions stay. PERMANENT.
 -- Exported and checked on 22 Dec 2026 before this file was written.
--- Kept: clients, every api_* table, all organic tables, logins, links and logs.
--- Deploy the portal code of this branch to live and test BEFORE applying: older builds read these tables.
-
-begin;
+-- Not touched: clients, every api_* table, all organic tables, logins, links and logs.
 
 -- 1. Stop if the data changed since the export (every daily edit adds a history row).
 do $$
@@ -19,7 +16,17 @@ begin
   end if;
 end $$;
 
--- 2. Last sync per ad account from the API sync, only for clients the caller may see.
+-- 2. Empty the seven tables. No CASCADE: if another table depends on them, the migration stops.
+truncate table
+  public.meta_daily_insights,
+  public.meta_daily_insights_history,
+  public.campaign_metrics,
+  public.account_metrics,
+  public.sync_runs,
+  public.campaign_status,
+  public.meta_account_access;
+
+-- 3. Last sync per ad account from the API sync, only for clients the caller may see.
 create or replace function public.portal_sync_status()
 returns table (meta_ad_account_id text, synced_at timestamptz, ok boolean)
 language sql stable security definer set search_path = public as $$
@@ -33,25 +40,3 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke all on function public.portal_sync_status() from public, anon;
 grant execute on function public.portal_sync_status() to authenticated;
-
--- 3. Delete the MCP data. No CASCADE: if anything still depends on it, the whole migration stops.
-drop view public.v_api_vs_mcp_monthly;
-drop view public.v_latest_campaigns;
-drop view public.v_latest_account;
-
-drop table public.meta_daily_insights;
-drop table public.meta_daily_insights_history;
-drop table public.campaign_metrics;
-drop table public.account_metrics;
-drop table public.sync_runs;
-drop table public.campaign_status;
-drop table public.meta_account_access;
-
-drop function public.sync_write_window(uuid, date, date, jsonb, numeric, integer, numeric, uuid, boolean, text);
-drop function public.sync_campaign_status(uuid, text, jsonb);
-drop function public.sync_meta_account_access(jsonb);
-drop function public.enforce_daily_write_path();
-drop function public.meta_daily_history();
-drop function public.enforce_portal_enabled();
-
-commit;
