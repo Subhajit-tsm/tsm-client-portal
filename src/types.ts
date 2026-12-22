@@ -7,7 +7,8 @@ export const isStaffRole = (r: Role) => r !== 'client'
 
 export interface RoleSettings {
   max_admins: number // how many admins may exist
-  default_max_clients: number // clients one admin may hold unless they have their own limit
+  meta_accounts: number // ad accounts in the Business Manager now: the automatic client limit of an admin
+  meta_clients: string[] // clients behind those accounts
 }
 export type ResultType = 'leads' | 'calls' | 'messages' | 'results'
 
@@ -68,6 +69,7 @@ export interface Person {
   client_ids?: string[] // every client this person is linked to (clients; first one is client_id)
   can_manage_groups?: boolean // admins only: allowed to create groups for their clients
   assigned_client_ids?: string[] // admins only: clients a super admin gave them
+  organic_keys?: string[] | null // admins only: 'platform:id' of their Pages and Instagram accounts; null = migration 0027 not applied, every admin sees all
   max_clients?: number | null // admins only: their own client limit (null = the default)
 }
 

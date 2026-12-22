@@ -87,7 +87,8 @@ How the dashboard picks numbers (`src/data.ts`):
 ## Open work
 
 000. **Phase 1 fast sync + organic: MERGED to `main` 18 Dec 2026 (PR 9 into dev, PR 8 into main); the 12 am / 12 pm IST schedule is now active. Full handoff: `HANDOFF-2026-12-18-meta-api-sync.md`.** Sync fetches every ad account in the
-   Business Manager except ones set to Skip; a newly seen account is Pending until an admin picks Fetch or Skip (API compare tab).
+   Business Manager except accounts of clients marked lost (Clients & access, super admin). The Fetch / Skip choice was removed 22 Dec 2026 on `dev`; column `sync_choice` is unused.
+   The scheduled run uses the sync code on `main`, which ignores the lost marking until `dev` is merged.
    4 accounts in parallel, usage-header throttling, async report jobs for ranges over 93 days. Organic Facebook Page + Instagram
    daily metrics and posts (`sync/organic.mjs`). Migration `0018_fetch_choice_and_organic.sql` APPLIED to live 17 Dec 2026 (Sam approved).
    First real run 17 Dec: ads 103/103 in 41 s, organic 219 accounts in ~4 min, 5 min 46 s total; organic tables 4 MB. Organic needs the system user token to have
@@ -129,6 +130,31 @@ How the dashboard picks numbers (`src/data.ts`):
    OAuth client; available funds stay blank because Meta's connection gives no balances.
 
 ## Done
+
+- 22 Dec 2026: new green UI deployed to the LIVE site from `dev` (version a21e5bfb). The live build must have `VITE_API_ONLY=true` plus the two public Supabase values; without `.env.production` pass them as environment variables, or `npm run deploy` puts out a site with no data.
+- 22 Dec 2026 (branch `feat/organic-details-and-filters`): dropdown filters (Status, Payment, Clients) on the Meta Ads list; Organic shows account counts, Show more, and each account's posts with views, reach, interactions and new followers.
+  New followers per post is Instagram photos and carousels only (metric `follows`, read by `sync/organic.mjs` once this is on `main`). Instagram daily new followers are stored from 8 Dec 2026.
+- 22 Dec 2026: home cards are short, results sit in one row under them, currencies without spend are hidden. Organic account page has an interactive graph (`src/org-buckets.ts`); new followers are not shown anywhere in Organic (the sync still saves them).
+  Instagram views and interactions are saved only from 10 Dec 2026: Meta gives them one day at a time and the sync asks for them only on ranges up to 31 days. Staff fill 30 days with "Fetch the last 30 days" on the Organic page. Older days need a sync change.
+  Refresh works for admin and super admin (`trigger-api-sync` version 8); clients never see it.
+- 22 Dec 2026: cost per result now counts the spend of zero-result days (`src/fill-kinds.ts`); before, it was too low everywhere (about 16% of the last 30 days' spend was left out). Clients whose account the API sync has never seen (8) are listed apart, so the count is 103.
+  Admins tab: Meta Ads / Facebook / Instagram tiles. Migration `0027_admin_organic.sql` (which Pages an admin sees) APPLIED 22 Dec 2026 (Sam approved).
+  `src/app.ts` is not type-checked (`@ts-nocheck`): after removing a function, scan it for undefined names.
+- 22 Dec 2026: LIVE now runs branch `feat/remove-mcp-data` (version 028e0bce): API data only, dropdown filters, Organic post pages. `VITE_API_ONLY` is no longer needed; the two public Supabase values still are.
+- 22 Dec 2026: migration `0026_empty_mcp_tables.sql` APPLIED (Sam approved): all rows the old MCP agent wrote are deleted; the seven tables, views and functions stay, empty. The portal reads only `api_*` tables (branch `feat/remove-mcp-data`),
+  so the sections above about the MCP agent, `meta_daily_insights` and "State of the data" are history. The only copy of the old rows is the local, git-ignored folder `exports/mcp-2026-12-22`. Three accounts existed only there; the API sync cannot see them until they are added to the Business Manager.
+  `portal_sync_status()` gives the portal the last sync time per account.
+- 22 Dec 2026 (branch `dev`): an admin's client limit is automatic (number of Meta accounts seen by the last sync, 103 now); a super admin can still type a smaller number.
+  Migration `0025_automatic_admin_limit.sql` APPLIED (Sam approved): the database enforces only a typed limit, and deleting a login that linked a Page or marked one lost works.
+- 22 Dec 2026 (branch `dev`): deleting a person failed with 401 because signing out in one window ended the sign-in in every other window. Sign-out is now for that browser only,
+  and `callFunction` in `src/data.ts` renews the sign-in once or sends the person to the login page with a clear message. Use it for every Edge Function call.
+- 22 Dec 2026 (branch `dev`): deep green glass UI in `src/ui/theme.css` with a soft dark mode (Settings > Appearance, super admin only, saved per device).
+  Separate home pages for super admin and admin, a simple client dashboard (balance card, bars, funnel, donut), Organic All / Instagram / Facebook
+  (clients can open it on staging), bell alerts and an email-report button in the top bar. Demo logins: `?demo=1`, `&as=admin`, `&as=client`
+  (use `VITE_API_ONLY=true` with `npm run dev` to see the staging screens; the staging build itself has no demo).
+- 22 Dec 2026: migration `0023_client_account_funds.sql` APPLIED (Sam approved). Balance left shows for all three roles; only prepaid accounts have one.
+- 22 Dec 2026: client page is one compact page for every role: 4 numbers, a small graph beside the spend-by-campaign ring, results by type, top 5 campaigns. No See details button. The graph is drawn at real pixel size; ranges over 62 days show full weeks. The invite form lists what each client gets and can link Organic pages.
+- 22 Dec 2026: migration `0024_fast_dashboard_reads.sql` APPLIED (Sam approved); it replaces 0022, which must not be applied. Totals matched direct SQL sums. Database went from 372 MB to 408 MB.
 
 - 8 Dec 2026: campaign status labels in the Campaign breakdown (Active green up arrow, Paused amber, Closed red down arrow, No recent spend grey). Migration `0008_campaign_status.sql` applied: table `campaign_status` and function `sync_campaign_status()` (tested with a rolled-back write; a wrong ad account is rejected). The table is empty until the agent runs prompt v17.
 

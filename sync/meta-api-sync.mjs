@@ -1,10 +1,10 @@
 // Meta Marketing API -> Supabase api_* tables. Runs in GitHub Actions (or locally with DRY_RUN=1).
-//   MODE=schedule|manual : last 7 days through yesterday (or RANGE), every account set to 'fetch'
+//   MODE=schedule|manual : last 7 days through yesterday (or RANGE), every account not marked lost
 //   MODE=backfill        : walk back in time, BACKFILL_DAYS (default 366) per account per run
 //   SCOPE=ads|organic|both (default both)   ACCOUNT=<digits> : one ad account   DRY_RUN=1 : read Meta only
 //   CONCURRENCY (default 4): accounts synced at the same time
-// Which accounts: every ad account the Business Manager can see, except ones an admin set to 'skip'.
-// An account seen for the first time is 'pending' and is not fetched until an admin picks 'fetch' (0018).
+// Which accounts: every ad account the Business Manager can see, except ones whose
+// client is marked lost in the portal (client_status). A new account is fetched from the first run that sees it.
 // Speed: accounts run in parallel; the account total and campaign rows are fetched together; ranges longer
 // than ASYNC_OVER_DAYS use Meta's async report jobs (one job per year) instead of 31-day blocking calls;
 // every response's usage headers set the pause before the next call, so we slow down before Meta blocks us.
@@ -99,11 +99,8 @@ async function discoverAccounts() {
   return [...new Map([...owned, ...shared].map((a) => [a.account_id, a])).values()];
 }
 
-// Catalog every account (new ones land as 'pending' by the column default), then return the fetch choices.
-// Before migration 0018 there is no sync_choice column: then every account is fetched.
-async function catalogAndChoices(accounts, clientByAcct) {
-  const choice = new Map();
-  if (!db) { for (const a of accounts) choice.set(a.account_id, 'fetch'); return choice; }
+async function catalog(accounts, clientByAcct) {
+  if (!db) return;
   const now = new Date().toISOString();
   const rows = accounts.map((a) => ({
     meta_ad_account_id: a.account_id, name: a.name, client_id: clientByAcct.get(a.account_id) ?? null,
@@ -114,13 +111,6 @@ async function catalogAndChoices(accounts, clientByAcct) {
   }));
   const { error } = await db.from('api_ad_accounts').upsert(rows, { onConflict: 'meta_ad_account_id' });
   if (error) throw error;
-  const { data, error: e2 } = await db.from('api_ad_accounts').select('meta_ad_account_id, sync_choice');
-  if (e2 && /sync_choice/.test(e2.message)) {
-    console.log('sync_choice column missing (migration 0018 not applied): fetching every account');
-    for (const a of accounts) choice.set(a.account_id, 'fetch');
-  } else if (e2) throw e2;
-  else for (const r of data) choice.set(r.meta_ad_account_id, r.sync_choice);
-  return choice;
 }
 
 async function main() {
@@ -140,13 +130,19 @@ async function syncAds() {
     if (error) throw error;
     for (const c of data) clientByAcct.set(String(c.meta_ad_account_id).replace(/^act_/, ''), c.id);
   }
-  const choice = await catalogAndChoices(all, clientByAcct);
-  // ACCOUNT=<id> is an admin asking for that account explicitly: fetch it unless it was set to skip.
-  const todo = all.filter((a) => (ACCOUNT ? choice.get(a.account_id) !== 'skip' : choice.get(a.account_id) === 'fetch'));
-  const pending = all.filter((a) => choice.get(a.account_id) === 'pending');
+  await catalog(all, clientByAcct);
+  // A client marked lost is never fetched, not even on request, until an admin marks it active again.
+  const lostAcct = new Set();
+  if (db) {
+    const { data: ls, error } = await db.from('client_status').select('client_id').eq('status', 'lost');
+    if (error) throw error; // without the list, lost accounts would be fetched
+    const lostIds = new Set((ls ?? []).map((r) => r.client_id));
+    for (const [acct, cid] of clientByAcct) if (lostIds.has(cid)) lostAcct.add(acct);
+  }
+  const todo = all.filter((a) => !lostAcct.has(a.account_id));
+  if (lostAcct.size) console.log(`${lostAcct.size} account(s) belong to lost clients and are not fetched`);
   console.log(`Business Manager ${BM}: ${all.length} ad account(s), ${todo.length} to fetch, ` +
-    `${pending.length} waiting for an admin's choice, mode ${MODE}, ${CONCURRENCY} at a time${DRY_RUN ? ' (dry run)' : ''}`);
-  if (pending.length) console.log(`pending: ${pending.map((a) => a.name || a.account_id).join(', ')}`);
+    `mode ${MODE}, ${CONCURRENCY} at a time${DRY_RUN ? ' (dry run)' : ''}`);
 
   const results = await pool(todo, Number(CONCURRENCY), (a) => syncAccount(a));
   let failed = 0;

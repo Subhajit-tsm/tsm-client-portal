@@ -1,6 +1,6 @@
-// trigger-api-sync: admin-only "force fetch" for the Meta API sync (test track).
-// Starts the GitHub Actions workflow meta-sync.yml on the dev branch. Separate from trigger-sync,
-// which still starts the MCP agent for the live portal.
+// trigger-api-sync: staff-only "force fetch" for the Meta API sync (test track).
+// Starts the GitHub Actions workflow meta-sync.yml on the dev branch. This is the only sync:
+// the old MCP agent and its trigger-sync function were removed in Dec 2026.
 // Secrets: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY (auto-injected),
 //          GITHUB_TOKEN (fine-grained, Actions: read and write on this repo only), GITHUB_REPO (owner/name),
 //          GITHUB_REF (optional, default dev).
@@ -33,17 +33,19 @@ async function handle(req: Request): Promise<Response> {
   const { data: profile, error: profileErr } = await admin.from('profiles').select('role').eq('id', userData.user.id).maybeSingle();
   if (profileErr) return json({ ok: false, message: 'Could not verify role' }, 500);
   // 'tsm_admin' is the old name for super admin; migration 0011 adds 'super_admin'.
-  if (!['tsm_admin', 'super_admin'].includes(profile?.role)) return json({ ok: false, message: 'Admins only' }, 403);
+  if (!['tsm_admin', 'super_admin', 'admin'].includes(profile?.role)) return json({ ok: false, message: 'Admins only' }, 403);
 
   if (!GH_TOKEN || !GH_REPO) return json({ ok: false, message: 'GitHub secrets are not set (GITHUB_TOKEN, GITHUB_REPO)' }, 500);
 
   let mode = 'manual';
   let range = '';
+  let scope = '';
   try {
     const body = await req.json();
     if (body?.mode === 'backfill') mode = 'backfill';
     // Same presets as the workflow form; anything else is ignored (workflow default last_7).
     if (typeof body?.range === 'string' && /^(last_(7|14|28|30|90|180|365)|this_month|last_month|lifetime)$/.test(body.range)) range = body.range;
+    if (body?.scope === 'ads' || body?.scope === 'organic') scope = body.scope; // omitted = both
   } catch { /* empty body means manual */ }
 
   // Cooldown from the sync log. Table exists only after migration 0017.
@@ -59,7 +61,7 @@ async function handle(req: Request): Promise<Response> {
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': 'tsm-portal-trigger-api-sync',
     },
-    body: JSON.stringify({ ref: GH_REF, inputs: range ? { mode, range, dry_run: false } : { mode, dry_run: false } }),
+    body: JSON.stringify({ ref: GH_REF, inputs: { mode, dry_run: false, ...(range ? { range } : {}), ...(scope ? { scope } : {}) } }),
   });
   if (res.status !== 204) {
     const text = (await res.text()).slice(0, 300);

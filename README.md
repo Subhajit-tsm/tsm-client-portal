@@ -16,16 +16,16 @@ Other documents: `WHITEBOARD.md` (one-page picture of the whole system), `CLAUDE
 
 ## What is new (18 Dec 2026)
 
-- **Meta API sync** (GitHub Actions workflow `meta-sync`): every ad account in the Business Manager, 12:00 AM and 12:00 PM IST, plus manual and backfill runs. Each account is Fetch or Skip (Clients & access, API compare tab). Sync log: table `api_sync_runs`.
+- **Meta API sync** (GitHub Actions workflow `meta-sync`): every ad account in the Business Manager, 12:00 AM and 12:00 PM IST, plus manual and backfill runs. Accounts of clients marked lost (Clients & access) are not fetched. Sync log: table `api_sync_runs`.
 - **Organic data**: Facebook Page and Instagram daily metrics and posts are stored (tables `api_organic_*`). No client-facing screen yet.
 - **API compare tab** (super admin): API numbers next to the old MCP agent's numbers. On live it is switched on with `VITE_ENABLE_API_COMPARE=true`.
 - **Auto sync box** (sidebar): reads the API sync runs and counts accounts set to Fetch. On the test site first (`dev`).
-- **Test site only (`dev`, not on live yet)**: every number comes from the API sync, none from the MCP agent. Meta Ads lists every API account (Fetch/Skip, Fetch now with a date range, Add to portal) and each account's dashboard reads API data. One FB / IG project (Facebook | Instagram) with an account page: followers, views, engagement, posts, access.
+- **Test site only (`dev`, not on live yet)**: every number comes from the API sync, none from the MCP agent. Meta Ads lists every API account (Fetch now with a date range, Add to portal) and each account's dashboard reads API data. One FB / IG project (Facebook | Instagram) with an account page: followers, views, engagement, posts, access.
 - **Campaign breakdown**: the Objective column is removed (live and test).
 - **Date range per page**: choosing a range on one client no longer changes Home or other clients.
 - **Groups**: super admins and admins can add, edit and delete groups.
 - **Clients tab (test site)**: Meta Ads, Facebook and Instagram sub-tabs; link a Page or Instagram account to a client (with suggested matches by name), mark lost. The Meta access tab is hidden on the test site.
-- **Workflow form**: only mode, scope, range and dry run. Fetch/Skip toggle stays on one line.
+- **Workflow form**: only mode, scope, range and dry run.
 - **Branches**: only `main` (live) and `dev` (test site). New work goes to `dev`, then to `main` when released.
 
 ---
