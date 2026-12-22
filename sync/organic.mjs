@@ -3,7 +3,7 @@
 // business account. Everything is fetched except accounts marked lost (directly or through a lost client).
 // Meta keeps renaming and retiring organic metrics, so metrics are asked for in one call and, if Meta rejects
 // the list, one at a time: a retired metric is skipped and logged instead of failing the whole account.
-import { addDays, dayIn, flattenDaily, lifetimeValues, pool, rangeFor, totalValues, windows, logId } from './lib.mjs';
+import { addDays, dayIn, daysToRead, flattenDaily, lifetimeValues, pool, rangeFor, totalValues, windows, logId } from './lib.mjs';
 
 const PAGE_DAILY = [
   'page_follows', 'page_daily_follows_unique', 'page_daily_unfollows_unique',
@@ -132,13 +132,14 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
 
   // 3. Fetch each account.
   const postsDenied = [];
+  const igMarks = new Map(); // dry run only: which dates Meta puts on Instagram days
   const results = await pool(todo, CONCURRENCY, async (o) => {
     const t0 = Date.now();
     const daily = [];
     for (const [s, e] of missing(dStart, dStop, await coverage(o))) {
-      const long = backfill || (Date.parse(e) - Date.parse(s)) / 864e5 > 31;
-      daily.push(...(o.platform === 'facebook' ? await pageDaily(o, s, e) : await igDaily(o, s, e, long)));
+      daily.push(...(o.platform === 'facebook' ? await pageDaily(o, s, e) : await igDaily(o, s, e)));
     }
+    if (o.platform === 'instagram' && !longRange) daily.push(...await igTotalDays(o, dStart, dStop));
     const done = await storedDone(o);
     const since = postsSince; // post metrics still grow for ~30 days, so a normal run re-reads the last 30
     // Posts need extra permission (pages_read_user_content). Without it, keep the daily metrics and skip posts.
@@ -173,6 +174,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     console.error(`${o.platform} ${logId(o.object_id)}: ${perm ? 'no access: ' : ''}${r.error.message}`);
     if (db) await db.from('api_organic_accounts').update({ last_error: r.error.message }).eq('platform', o.platform).eq('object_id', o.object_id);
   }
+  for (const [k, n] of igMarks) console.log(`  instagram ${k} (${n} accounts)`);
   if (noAccess) console.log(`organic: ${noAccess} account(s) without permission (shown as No access in the portal)`);
   if (postsDenied.length) console.log(`organic: posts skipped for ${postsDenied.length} account(s), token lacks pages_read_user_content: ${postsDenied.join(', ')}`);
   if (bad.size) console.log(`organic metrics Meta rejected (retired or not valid here): ${[...bad].join(', ')}`);
@@ -207,7 +209,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     return out;
   }
 
-  async function igDaily(o, start, stop, isBackfill) {
+  async function igDaily(o, start, stop) {
     const out = [];
     const floor = addDays(yesterday, -700); // Meta: IG metrics data is available for the last 2 years only
     if (start < floor) start = floor;
@@ -215,14 +217,30 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
       // follower_count is only served for the last 30 days, so older windows ask for reach alone.
       const series = e >= addDays(yesterday, -29) ? IG_SERIES : IG_SERIES.filter((m) => m !== 'follower_count');
       const data = await insights('ig', o.object_id, series, { period: 'day', since: s, until: addDays(e, 1) }, o.token, false);
+      if (DRY_RUN) for (const m of data) {
+        const t = (m.values ?? []).map((v) => v.end_time?.slice(0, 10)).filter(Boolean);
+        const k = `${m.name}: asked ${s}..${e}, Meta's marks ${t[0]}..${t.at(-1)}, ${t.length} days`;
+        igMarks.set(k, (igMarks.get(k) ?? 0) + 1);
+      }
       for (const r of flattenDaily(data)) if (r.date >= s && r.date <= e) out.push({ platform: 'instagram', object_id: o.object_id, ...r });
     }
-    // total_value metrics are one number per span: ask one day at a time (recent days only, not in backfill).
-    if (!isBackfill) {
-      for (let d = start; d <= stop; d = addDays(d, 1)) {
-        const vals = totalValues(await insights('ig', o.object_id, IG_TOTALS, { period: 'day', metric_type: 'total_value', since: d, until: addDays(d, 1) }, o.token, false));
-        for (const [metric, value] of Object.entries(vals)) out.push({ platform: 'instagram', object_id: o.object_id, date: d, metric, value });
-      }
+    return out;
+  }
+
+  // Views and interactions come as one number per call, so one call per day. Missing days are looked up for these numbers
+  // on their own: reach goes back two years, and going by reach left every older gap here unfilled.
+  async function igTotalDays(o, start, stop) {
+    let stored = new Set();
+    if (db) {
+      const { data, error } = await db.from('api_organic_daily').select('date').eq('platform', 'instagram').eq('object_id', o.object_id)
+        .eq('metric', IG_TOTALS[0]).gte('date', start).lte('date', stop).limit(1000);
+      if (error) throw error;
+      stored = new Set((data ?? []).map((r) => r.date));
+    }
+    const out = [];
+    for (const d of DRY_RUN ? [stop] : daysToRead(start, stop, stored)) {
+      const vals = totalValues(await insights('ig', o.object_id, IG_TOTALS, { period: 'day', metric_type: 'total_value', since: d, until: addDays(d, 1) }, o.token, false));
+      for (const [metric, value] of Object.entries(vals)) out.push({ platform: 'instagram', object_id: o.object_id, date: d, metric, value });
     }
     return out;
   }

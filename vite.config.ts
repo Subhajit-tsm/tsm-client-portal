@@ -6,6 +6,7 @@ export default defineConfig(({ mode }) => {
   // `vite build --mode staging` targets the staging Worker (wrangler.jsonc, env.staging).
   // The Cloudflare plugin reads CLOUDFLARE_ENV to pick that environment.
   if (mode === 'staging') process.env.CLOUDFLARE_ENV = 'staging';
+  if (mode === 'preview') process.env.CLOUDFLARE_ENV = 'preview'; // read-only test server
 
   return {
     root: '.',

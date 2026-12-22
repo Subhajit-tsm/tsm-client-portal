@@ -10,7 +10,7 @@
   /* calm semantics: no alarm red anywhere */
   --good:#2f7a12; --good-soft:#ecf6e4; --care:#8a5009; --care-soft:#fcf3e2; --bad:#b3261e; --bad-soft:#fdecea;
   --r-card:20px; --r-panel:28px; --r-ctl:12px;
-  --font:'Geist',system-ui,-apple-system,'Segoe UI',sans-serif; --mono:'Geist Mono',ui-monospace,Consolas,monospace;
+  --font:'Geist Variable','Geist',system-ui,-apple-system,'Segoe UI',sans-serif; --mono:'Geist Mono Variable','Geist Mono',ui-monospace,Consolas,monospace;
   --safe-b:env(safe-area-inset-bottom,0px);
 }
 *{box-sizing:border-box}

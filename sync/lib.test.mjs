@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickResult, resultOf, logId, windows, addDays, dayIn, toRow, rangeFor, pool, throttleDelay, chunks, spendIn, flattenDaily, totalValues, lifetimeValues } from './lib.mjs';
+import { daysToRead, pickResult, resultOf, logId, windows, addDays, dayIn, toRow, rangeFor, pool, throttleDelay, chunks, spendIn, flattenDaily, totalValues, lifetimeValues } from './lib.mjs';
 
 test('rangeFor matches the dashboard presets and never passes yesterday', () => {
   const y = '2026-12-16';
@@ -110,6 +110,10 @@ test('chunks cover a 3-year range in yearly pieces; spendIn sums one window', ()
   assert.equal(spendIn(t, '2026-01-01', '2026-01-31'), 15.15);
 });
 
+test('a gap in the middle is read again, saved older days are not', () => {
+  const stored = new Set(['2026-12-01', '2026-12-02', '2026-12-05', '2026-12-10']);
+  assert.deepEqual(daysToRead('2026-12-01', '2026-12-10', stored, 3), ['2026-12-03', '2026-12-04', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10']);
+});
 test('organic flatteners: end_time is the next day; total and lifetime values', () => {
   const daily = flattenDaily([{ name: 'reach', values: [{ value: 12, end_time: '2026-12-16T08:00:00+0000' }, { value: 'x', end_time: '2026-12-17T08:00:00+0000' }] }]);
   assert.deepEqual(daily, [{ date: '2026-12-15', metric: 'reach', value: 12 }]);

@@ -16,6 +16,10 @@
   "env": {
     "staging": {
       "name": "tsm-client-portal-staging"
+    },
+    // Separate read-only test server: npm run deploy:preview. src/read-only.ts blocks every write.
+    "preview": {
+      "name": "tsm-client-portal-preview"
     }
   }
 }

@@ -161,14 +161,22 @@ export function spendIn(dailyTotals, s, e) {
 
 // Page / IG "day" insights response -> flat rows {date, metric, value}. end_time is the END of the day
 // (next midnight in the page's timezone), so the day it describes is the previous date.
-export function flattenDaily(data) {
+// `shift` is that step back in days.
+export function flattenDaily(data, shift = -1) {
   const out = [];
   for (const m of data ?? []) {
     for (const v of m.values ?? []) {
       if (!v.end_time || typeof v.value !== 'number') continue;
-      out.push({ date: addDays(v.end_time.slice(0, 10), -1), metric: m.name, value: v.value });
+      out.push({ date: addDays(v.end_time.slice(0, 10), shift), metric: m.name, value: v.value });
     }
   }
+  return out;
+}
+
+// Days of start..stop that still have to be read: every day not stored yet, plus the last `redo` days, which Meta still revises.
+export function daysToRead(start, stop, stored, redo = 7) {
+  const out = [], from = addDays(stop, -(redo - 1));
+  for (let d = start; d <= stop; d = addDays(d, 1)) if (d >= from || !stored.has(d)) out.push(d);
   return out;
 }
 
