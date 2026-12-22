@@ -131,6 +131,9 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Done
 
+- 22 Dec 2026 (branch `audit/rollout-readiness`, NOT merged): rollout test and plan in `docs/ROLLOUT-READINESS-2026-12-22.md`. The sync takes each campaign's result from Meta's own `results` field (`resultOf` in `sync/lib.mjs`);
+  the old fixed list is only a fallback. After merging: dry run, deploy, then re-fetch ads for `lifetime`, and merge `dev` and `main` the same day, because the schedule runs `main` and Refresh runs `dev`.
+  "This month" ends yesterday (`src/report-rules.ts`). The report email holds only the client on screen. Sync logs are public: print `logId()`, never names.
 - 22 Dec 2026: a card account shows "Deferred Settlement" (`CARD_TERM` in `src/app.ts`), with "Postpaid" in the line above it. "All accounts" shows the total of the prepaid accounts plus each account's own balance or payment type (`src/balance.ts`); Meta gives no payment text for 31 accounts, shown as "Not shared".
   Hovering a post on Organic shows it through the official Instagram / Facebook embed (`src/post-preview.ts`), so no pictures are stored. Only public posts show. Icon style: waiting for the owner to choose from `exports/icon-options.html` (local file).
 - 22 Dec 2026: endless page scroll fixed: the hidden data table under the graph must sit inside `<div class="sr">`, because a table ignores the 1px height. Clients see the sync line only when something needs attention.

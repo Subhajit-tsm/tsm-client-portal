@@ -15,13 +15,15 @@ const A2 = 'act_900000002'
 const B1 = 'act_900000003'
 const C1 = 'act_900000004'
 const D1 = 'act_900000005'
-const ALL_ACCOUNT_IDS = [A1, A2, B1, C1, D1]
+const E1 = 'act_900000006'
+const ALL_ACCOUNT_IDS = [A1, A2, B1, C1, D1, E1]
 
 const CLIENTS: Client[] = [
   { id: 'demo-client-a', name: 'Demo Client A', industry: 'Demo · Real estate', status: 'active' },
   { id: 'demo-client-b', name: 'Demo Client B', industry: 'Demo · Education', status: 'active' },
   { id: 'demo-client-c', name: 'Demo Client C', industry: 'Demo · Healthcare', status: 'active' },
   { id: 'demo-client-d', name: 'Demo Client D', industry: 'Demo · Retail', status: 'paused' },
+  { id: 'demo-client-e', name: 'Demo Client E', industry: 'Demo · Building materials', status: 'active' },
 ]
 
 const SYNC_OK_AT = '2026-12-03T06:30:00.000Z'
@@ -53,6 +55,11 @@ const ACCOUNTS: AdAccount[] = [
     industry: 'Demo · Retail', result_type: 'messages', currency: 'INR', status: 'paused',
     balance: null, last_sync_at: '2026-11-28T18:30:00.000Z', last_sync_ok: false,
   },
+  {
+    id: E1, name: 'DEMO Account E1 (awareness)', client_id: 'demo-client-e', client_name: 'Demo Client E',
+    industry: 'Demo · Building materials', result_type: 'results', currency: 'INR', status: 'active',
+    balance: 9000, last_sync_at: SYNC_OK_AT, last_sync_ok: true,
+  },
 ]
 
 // Generator knobs per account. All values are invented for the demo.
@@ -61,6 +68,7 @@ const PROFILE: Record<string, { campaigns: number; baseSpend: number; costPerRes
   [A2]: { campaigns: 3, baseSpend: 600, costPerResult: 95, cpm: 90, ctr: 0.012 },
   [B1]: { campaigns: 5, baseSpend: 700, costPerResult: 650, cpm: 130, ctr: 0.011 },
   [C1]: { campaigns: 3, baseSpend: 1200, costPerResult: 380, cpm: 150, ctr: 0.021 },
+  [E1]: { campaigns: 2, baseSpend: 500, costPerResult: 0.05, cpm: 30, ctr: 0.004 }, // results = people reached per day
   [D1]: { campaigns: 4, baseSpend: 400, costPerResult: 140, cpm: 100, ctr: 0.009 },
 }
 
@@ -168,6 +176,7 @@ const DEMO_ACTION: Record<string, string> = {
   leads: 'lead',
   messages: 'onsite_conversion.messaging_conversation_started_7d',
   calls: 'click_to_call_native_call_placed',
+  results: 'reach',
 }
 
 let dailyCache: DailyRow[] | null = null

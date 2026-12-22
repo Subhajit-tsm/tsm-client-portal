@@ -10,6 +10,7 @@ import {
 import { orgBuckets } from './org-buckets';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
 
+import { emailScope, monthToDate, viewsOnly } from './report-rules';
 import { paySummary } from './balance';
 import { previewSrc, mountPreview } from './post-preview';
 
@@ -241,15 +242,13 @@ function rangeInfo() {
   const span = p === 'life' ? boundsForView() : null;
   if (p === 'custom' && state.custom) { from = parseISO(state.custom.from); to = parseISO(state.custom.to); }
   else if (p === 'life') { from = span ? parseISO(span.first) : t; to = span ? parseISO(span.last) : t; }
-  else if (p === 'tm') { from = new Date(t.getFullYear(), t.getMonth(), 1); to = t; }
+  else if (p === 'tm') ({ from, to } = monthToDate(t));
   else if (p === 'lm') { from = new Date(t.getFullYear(), t.getMonth() - 1, 1); to = new Date(t.getFullYear(), t.getMonth(), 0); }
   else { const n = PRESETS[p]?.days ?? 30; to = addDays(t, -1); from = addDays(to, -(n - 1)); } // ends yesterday, as in Meta Ads Manager
   const days = daysBetween(from, to) + 1;
   let pFrom: Date, pTo: Date;
   if (p === 'tm') {
-    pFrom = new Date(t.getFullYear(), t.getMonth() - 1, 1);
-    const lastDay = new Date(t.getFullYear(), t.getMonth(), 0).getDate();
-    pTo = new Date(t.getFullYear(), t.getMonth() - 1, Math.min(t.getDate(), lastDay));
+    ({ pFrom, pTo } = monthToDate(t));
   } else if (p === 'lm') {
     pFrom = new Date(t.getFullYear(), t.getMonth() - 2, 1);
     pTo = new Date(t.getFullYear(), t.getMonth() - 1, 0);
@@ -535,6 +534,8 @@ function campaignsOf(rows: DailyRow[] = []) {
     })
     .sort((a, b) => b.spend - a.spend);
 }
+// Reach costs a fraction of a paisa per person, so its price is shown per 1,000 views, as Meta does.
+const costLabel = (x: any, cur: string) => (x.main.key === 'reach' ? (x.impr > 0 ? `${inr2(x.spend / x.impr * 1000, cur)} per 1,000 views` : '—') : x.cost != null ? inr2(x.cost, cur) : '—');
 const resultLabel = (x: any) => `${x.main.nonAdditive ? '≈ ' : ''}${num(x.results)} ${kindWord(x.main, x.results)}`;
 const syncedToday = (a: AdAccount) => !!a.last_sync_at && sameISTDay(new Date(a.last_sync_at), new Date()) && a.last_sync_ok === true;
 const syncedAfterNoon = (a: AdAccount) => { if (!a.last_sync_at) return false; const d = new Date(a.last_sync_at); return sameISTDay(d, new Date()) && istHour(d) >= 12 && a.last_sync_ok === true; };
@@ -749,7 +750,7 @@ const lookButtons = (look: any[]) => (look.length ? look.map((x) => `<button cla
 // A ready-to-send email with the numbers on screen. The person picks who it goes to in their own mail app.
 function mailLink() {
   const R = rangeInfo();
-  const all: string[] = state.accounts.map((a: AdAccount) => {
+  const all: string[] = emailScope(state.accounts, currentAccount(), mailFor()).map((a: AdAccount) => {
     const d = dataFor(a.id);
     if (!d.cur) return '';
     const t = agg(d.cur), n = nounFor(headlineOf(d.cur).kinds);
@@ -758,10 +759,11 @@ function mailLink() {
   const lines = all.length > 20 ? [...all.slice(0, 20), `and ${all.length - 20} more accounts`] : all;
   return `mailto:?subject=${encodeURIComponent('Ad report, ' + R.label)}&body=${encodeURIComponent(`Ad results, ${R.label}\n\n${lines.join('\n')}`)}`;
 }
+const mailFor = () => ({ staff: isAdmin(), onClientPage: state.view === 'client' });
 function topMenus() {
   const look = lookItems();
   const menu = (k: 'bell' | 'mail', icon: string, label: string, body: () => string, dot = false) => `<div class="pop-anchor"><button class="tb-btn tb-icon press" data-menu="${k}" aria-haspopup="dialog" aria-expanded="${state.menu === k}" aria-label="${label}">${i3d(icon, 26)}${dot ? '<span class="tb-dot"></span>' : ''}</button>${state.menu === k ? `<div class="menu-pop" role="dialog" aria-label="${label}">${body()}</div>` : ''}</div>`;
-  return menu('mail', 'invite', 'Email a report', () => `<h3>Email a report</h3><p>Opens your mail app with the numbers for ${esc(rangeInfo().label)} filled in.</p><a class="btn btn-dark press" href="${esc(mailLink())}">Write email</a>`)
+  return menu('mail', 'invite', 'Email a report', () => `<h3>Email a report</h3><p>Opens your mail app with the numbers for ${esc(rangeInfo().label)} filled in.${isAdmin() && state.view !== 'client' ? ' It lists every client, so keep it inside TSM.' : ''}</p><a class="btn btn-dark press" href="${esc(mailLink())}">Write email</a>`)
     + menu('bell', 'bell', look.length ? `Notifications, ${look.length} new` : 'Notifications', () => `<h3>Notifications</h3>${lookButtons(look)}`, look.length > 0);
 }
 function topbar() {
@@ -1028,7 +1030,7 @@ function viewClient() {
   const c = clientInfo(a.client_id);
   const R = rangeInfo();
   const d = dataFor(a.id);
-  const n = nounFor(headlineOf(d.cur || []).kinds);
+  const n = nounOf(d.cur || []);
   const cur = a.currency || 'INR';
   const opts = dropdownAccounts(a.client_id);
   const multi = opts.length > 1;
@@ -1049,7 +1051,8 @@ function viewClient() {
   const empty = d.cur.length === 0;
   const t = agg(d.cur), pv = agg(d.prev);
   const V = (f: () => string) => (empty || !t.heads ? '—' : f());
-  const data = dayAgg(d.cur);
+  const data = daysFor(d.cur);
+  const views = viewsOnly(kindsOf(d.cur)); // awareness, reach or traffic only: lead with how often the ads were shown
   const allCamps = campaignsOf(d.cur);
   const bucketCount: Record<string, number> = { all: allCamps.length, active: 0, paused: 0, archived: 0, deleted: 0, notactive: 0 };
   for (const x of allCamps) { const b = campaignBucket(a.id, x); bucketCount[b === 'other' ? 'notactive' : b]++; if (b !== 'active' && b !== 'other') bucketCount.notactive++; }
@@ -1060,7 +1063,7 @@ function viewClient() {
   const kindRows = kindsOf(d.cur);
   const outcomeKinds = kindRows.some((k: any) => k.isOutcome);
   // One short line per result type. Types that are not outcomes (reach, profile visits) are marked, never added up.
-  const typeCard = `<section class="card types"><h2>Results by type</h2><div>${kindRows.map((k: any) => `<div class="tline"><b>${k.nonAdditive ? '≈ ' : ''}${num(k.results)}</b><span>${esc(cap(k.plural))}${k.isOutcome || (!outcomeKinds && k.key === 'result') ? '' : ' <em>not in total</em>'}</span><small>${inr(k.spend, cur)} spent${k.results > 0 ? ` · ${inr2(k.spend / k.results, cur)} each` : ''}</small></div>`).join('')}</div>${kindRows.some((k: any) => k.nonAdditive) ? '<p class="note">≈ Reach adds up each day, so Ads Manager shows a lower number.</p>' : ''}</section>`;
+  const typeCard = `<section class="card types"><h2>Results by type</h2><div>${kindRows.map((k: any) => `<div class="tline"><b>${k.nonAdditive ? '≈ ' : ''}${num(k.results)}</b><span>${esc(cap(k.plural))}${k.isOutcome || (!outcomeKinds && k.key === 'result') ? '' : ' <em>not in total</em>'}</span><small>${inr(k.spend, cur)} spent${k.results > 0 && k.key !== 'reach' ? ` · ${inr2(k.spend / k.results, cur)} each` : ''}</small></div>`).join('')}</div>${kindRows.some((k: any) => k.nonAdditive) ? '<p class="note">≈ Reach adds up each day, so Ads Manager shows a lower number.</p>' : ''}</section>`;
   const dl = daysLeft(a, d.week);
   const low = dl != null && dl < LOW_FUNDS_DAYS;
   const failed = a.last_sync_ok === false;
@@ -1074,10 +1077,10 @@ function viewClient() {
     : `<b>No sync recorded yet</b> for this account.`;
   const campSection = `<section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Campaign breakdown</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}${state.campFilter !== 'all' ? ` of ${allCamps.length}` : ''} · ${esc(R.label)}</p></div></div>${campSel}</div>
     ${camps.length ? `<div class="tbl-wrap desk-only camp-tbl"><table><thead><tr><th>Campaign name</th><th class="l">Status</th><th>Spend</th><th>Results</th><th>Cost per result</th><th>Clicks</th><th><abbr title="Times your ads were shown on screen">Impressions</abbr></th><th><abbr title="Click-through rate: clicks ÷ impressions">CTR</abbr></th></tr></thead>
-    <tbody>${campRows.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b>${acctTag(a, x)}</td><td class="l">${stateBadge(a.id, x).trim() || '—'}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
+    <tbody>${campRows.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b>${acctTag(a, x)}</td><td class="l">${stateBadge(a.id, x).trim() || '—'}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${costLabel(x, cur)}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
     <div class="mcards">${campRows.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<div class="mcard"><div class="mh"><b>${esc(x.name)}</b>${acctTag(a, x)}${stateBadge(a.id, x)}</div><div class="mgrid">
       <div><span>Spend</span><b>${inr(x.spend, cur)}</b></div><div><span>Results</span><b>${resultLabel(x)}</b></div>
-      <div><span>Cost per result</span><b>${x.cost != null ? inr2(x.cost, cur) : '—'}</b></div><div><span>Clicks</span><b>${num(x.clicks)}</b></div>
+      <div><span>Cost per result</span><b>${costLabel(x, cur)}</b></div><div><span>Clicks</span><b>${num(x.clicks)}</b></div>
       <div><span>Impressions</span><b>${num(x.impr)}</b></div><div><span>CTR</span><b>${pct(ctr)}</b></div></div></div>`; }).join('')}</div>
     ${camps.length > 5 ? `<button class="btn btn-ghost btn-sm press more-btn" data-more aria-expanded="${state.more}">${state.more ? 'Show top 5' : `Show all ${camps.length} campaigns`}</button>` : ''}` : allCamps.length ? `<p class="empty-note">No ${esc((CAMP_FILTERS.find(([k]) => k === state.campFilter) || ['', ''])[1].toLowerCase())} campaigns in this range. <button class="link-btn press" data-campfilter="all">Show all</button></p>` : '<p class="empty-note">No campaigns in this range yet.</p>'}
   </section>`;
@@ -1096,9 +1099,9 @@ function viewClient() {
   ${head(admin || failed || low ? status : '', failed ? 'sync' : low ? 'funds' : 'done')}
   ${state.dataError ? notice(state.dataError) : ''}
   <section class="kpis four" aria-label="Key numbers">
-    ${kpi({ hero: 1, label: cap(hasRes ? n.p : 'results'), hint: hasRes ? 'What your ads brought in' : 'No leads or sales in this range', icon: hasRes ? n.icon : 'c2l', value: V(() => num(t.results)), delta: empty || !hasRes ? undefined : dlt(t.results, pv.results) })}
-    ${kpi({ tone: 't1', label: 'Amount spent', hint: 'What Meta charged for the ads', icon: 'spend', value: empty ? '—' : inr(t.spend, cur) })}
-    ${kpi({ tone: 't2', label: 'Cost per ' + (hasRes ? n.s : 'result'), hint: 'Spend ÷ ' + (hasRes ? n.p : 'results') + '. Lower is better', icon: 'cpl', value: V(() => inr2(t.cpr, cur)), delta: empty || !hasRes ? undefined : dlt(t.cpr, pv.cpr), mode: 'down' })}
+    ${views ? kpi({ hero: 1, label: 'Times your ads were shown', hint: 'Bought for views, not leads', icon: 'chart', value: num(t.impr), delta: dlt(t.impr, pv.impr) }) : kpi({ hero: 1, label: cap(hasRes ? n.p : 'results'), hint: hasRes ? 'What your ads brought in' : 'No leads or sales in this range', icon: hasRes ? n.icon : 'c2l', value: V(() => num(t.results)), delta: empty || !hasRes ? undefined : dlt(t.results, pv.results) })}
+    ${kpi({ tone: 't1', label: 'Amount spent', hint: 'What Meta charged for the ads', icon: 'spend', value: empty ? '—' : inr(t.spend, cur), delta: empty ? undefined : dlt(t.spend, pv.spend), mode: 'neutral' })}
+    ${views ? kpi({ tone: 't2', label: 'Cost per 1,000 views', hint: 'Lower is better', icon: 'cpl', value: perMille(t) == null ? '—' : inr2(perMille(t), cur), delta: dlt(perMille(t), perMille(pv)), mode: 'down' }) : kpi({ tone: 't2', label: 'Cost per ' + (hasRes ? n.s : 'result'), hint: 'Spend ÷ ' + (hasRes ? n.p : 'results') + '. Lower is better', icon: 'cpl', value: V(() => inr2(t.cpr, cur)), delta: empty || !hasRes ? undefined : dlt(t.cpr, pv.cpr), mode: 'down' })}
     ${balanceCard(a, dl)}
   </section>
   ${empty ? emptyRangeCard(a.id) : `
@@ -1129,6 +1132,13 @@ function smooth(p: number[][]) {
 // Drawn at the card's real width in pixels, so text and line keep their size on any screen.
 const TG = { H: 200, L: 48, R: 14, T: 22, B: 26 };
 let trendW = 640;
+const perMille = (t: any) => (t.impr > 0 ? t.spend / t.impr * 1000 : null);
+// What the client page counts: leads, chats and so on, or views when no campaign was bought for those.
+const nounOf = (rows: DailyRow[]) => (viewsOnly(kindsOf(rows)) ? { s: '1,000 views', p: 'views', P: 'Views', icon: 'chart' } : nounFor(headlineOf(rows).kinds));
+function daysFor(rows: DailyRow[]) {
+  const days = dayAgg(rows);
+  return viewsOnly(kindsOf(rows)) ? days.map((x) => ({ ...x, results: x.impr, spendR: x.spend * 1000, cpr: x.impr > 0 ? x.spend * 1000 / x.impr : null })) : days;
+}
 // Points for the chosen metric. Over 62 days they are full weeks counted back from the last day, else a small graph is only noise.
 function trendOf(data: any[]) {
   const last = data[data.length - 1]?.d;
@@ -1162,7 +1172,7 @@ function trendGeo(rows: any[]) {
   return { W, vals, top, pts };
 }
 const trendVals = (data: any[], m: string) => data.map((x) => (m === 'spend' ? x.spend : m === 'cpl' ? x.cpr : x.results));
-const axisLabel = (v: number, m: string, cur: string) => (m === 'leads' ? num(v) : cur === 'INR' ? '₹' + compact(v) : cur + ' ' + compact(v));
+const axisLabel = (v: number, m: string, cur: string) => (m === 'leads' ? (v >= 10000 ? compact(v) : num(v)) : cur === 'INR' ? '₹' + compact(v) : cur + ' ' + compact(v));
 // One point's value as the tooltip and the text table show it.
 const trendValue = (v: number, m: string, cur: string, n: any) => (m === 'leads' ? num(v) + ' ' + n.p : m === 'cpl' ? inr2(v, cur) : inr(v, cur));
 function trendSVG({ rows, weekly }: { rows: any[]; weekly: boolean }, cur: string, n: any) {
@@ -1197,9 +1207,9 @@ function bindTrend() {
   const a = currentAccount();
   const d = a && dataFor(a.id);
   if (!wrap || !d || !d.cur) return;
-  const series = trendOf(dayAgg(d.cur));
+  const series = trendOf(daysFor(d.cur));
   if (!series.rows.length) return;
-  const n = nounFor(headlineOf(d.cur || []).kinds);
+  const n = nounOf(d.cur || []);
   const cur = a.currency || 'INR';
   const draw = () => {
     const w = Math.round(wrap.clientWidth);

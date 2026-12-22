@@ -10,7 +10,7 @@
 // every response's usage headers set the pause before the next call, so we slow down before Meta blocks us.
 // Secrets (env only, never in git): META_SYSTEM_TOKEN, META_BUSINESS_ID, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 import { createClient } from '@supabase/supabase-js';
-import { addDays, chunks, dayIn, pool, rangeFor, spendIn, throttleDelay, toRow, windows } from './lib.mjs';
+import { addDays, chunks, dayIn, GOAL_FIELDS, logId, pickResult, pool, rangeFor, spendIn, throttleDelay, toRow, windows } from './lib.mjs';
 import { syncOrganic } from './organic.mjs';
 
 const {
@@ -90,6 +90,17 @@ async function asyncInsights(acct, params) {
 const major = (v) => (v == null ? null : Number(v) / 100); // Meta money fields are minor units (paise)
 const CAMPAIGN_FIELDS = 'campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,actions';
 
+// Campaign rows with Meta's own result per campaign. If this API version refuses those fields (error 100), the rows are read
+// without them, so spend still arrives; the run is flagged because results then follow the old guess.
+async function campaignRows(read, flags) {
+  try { return await read(`${CAMPAIGN_FIELDS},${GOAL_FIELDS}`); }
+  catch (e) {
+    if (e.code !== 100) throw e;
+    flags.push('goal_fields_refused');
+    return read(CAMPAIGN_FIELDS);
+  }
+}
+
 async function discoverAccounts() {
   const fields = 'account_id,name,account_status,disable_reason,currency,timezone_name,balance,amount_spent,spend_cap,is_prepay_account,funding_source_details';
   const [owned, shared] = await Promise.all([
@@ -146,7 +157,7 @@ async function syncAds() {
 
   const results = await pool(todo, Number(CONCURRENCY), (a) => syncAccount(a));
   let failed = 0;
-  results.forEach((r, i) => { if (!r.ok) { failed++; console.error(`account ${todo[i].account_id}: ${r.error.message}`); } });
+  results.forEach((r, i) => { if (!r.ok) { failed++; console.error(`account ${logId(todo[i].account_id)}: ${r.error.message}`); } });
   return failed;
 }
 
@@ -165,7 +176,7 @@ async function syncAccount(a) {
 
   const flags = [];
   let notes = '';
-  let start, stop = yesterday, written = 0;
+  let start, stop = yesterday, written = 0, retyped = 0; // retyped: campaign days where Meta's result differs from the old guess
   let status = new Map(); // campaign id -> effective_status, read by write()
   try {
     if (MODE === 'backfill') {
@@ -195,7 +206,7 @@ async function syncAccount(a) {
         try {
           [totals, rowsRaw] = await Promise.all([
             asyncInsights(id, { level: 'account', time_increment: '1', time_range: range, fields: 'spend' }),
-            asyncInsights(id, { level: 'campaign', time_increment: '1', time_range: range, fields: CAMPAIGN_FIELDS }),
+            campaignRows((fields) => asyncInsights(id, { level: 'campaign', time_increment: '1', time_range: range, fields }), flags),
           ]);
         } catch (e) {
           flags.push('async_fallback');
@@ -225,13 +236,14 @@ async function syncAccount(a) {
     const range = JSON.stringify({ since: s, until: e });
     const [total, rows] = await Promise.all([
       graph(`act_${id}/insights`, { fields: 'spend', time_range: range }),
-      graph(`act_${id}/insights`, { level: 'campaign', time_increment: '1', time_range: range, fields: CAMPAIGN_FIELDS }),
+      campaignRows((fields) => graph(`act_${id}/insights`, { level: 'campaign', time_increment: '1', time_range: range, fields }), flags),
     ]);
     await write(s, e, rows, Number(total[0]?.spend ?? 0));
   }
 
   async function write(s, e, raw, expected) {
     const rows = raw.map((r) => toRow(r, status, a.currency));
+    raw.forEach((r, i) => { if (pickResult(r.actions).result_action !== rows[i].result_action) retyped++; });
     if (db) {
       const { error } = await db.rpc('api_write_window', {
         p_account: id, p_start: s, p_stop: e, p_rows: rows, p_expected_spend: expected, p_sync_run_id: runId,
@@ -242,7 +254,7 @@ async function syncAccount(a) {
   }
   async function finish(statusText) {
     const secs = Math.round((Date.now() - t0) / 1000);
-    console.log(`${a.name || id}: ${statusText}, ${written} rows, ${start ?? '-'}..${stop ?? '-'}, ${secs} s${flags.length ? ' [' + flags.join(',') + ']' : ''}`);
+    console.log(`ads ${logId(id)}: ${statusText}, ${written} rows, ${retyped} with a corrected result type, ${start ?? '-'}..${stop ?? '-'}, ${secs} s${flags.length ? ' [' + flags.join(',') + ']' : ''}`);
     if (!db) return;
     await db.from('api_sync_runs').update({
       status: statusText, flags: [...new Set(flags)], notes: notes || `${written} rows`, finished_at: new Date().toISOString(),

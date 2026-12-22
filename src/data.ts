@@ -570,6 +570,9 @@ export function resultKind(action: string | null | undefined): ResultKind {
   if (a.startsWith('video_view') || a.startsWith('video_thruplay') || a.startsWith('video_p')) return RESULT_KINDS.video_view
   if (a === 'post_engagement' || a === 'post_interaction_gross' || a === 'like' || a === 'page_engagement') return RESULT_KINDS.engagement
   if (a === 'omni_landing_page_view' || a === 'landing_page_view' || a === 'page_visit_view') return RESULT_KINDS.page_view
+  // Meta's combined types end in '..._calls' or '..._meta_leads' whatever they count, so read how they start.
+  if (a.startsWith('offsite_lead_add')) return RESULT_KINDS.lead
+  if (a.startsWith('offsite_complete_registration_add')) return RESULT_KINDS.registration
   if (a.includes('messaging')) return RESULT_KINDS.conversation
   if (a.includes('call')) return RESULT_KINDS.call
   if (a.startsWith('offsite_conversion.custom.')) return RESULT_KINDS.custom
@@ -1279,7 +1282,9 @@ export async function listOrganicTotals(platform: 'facebook' | 'instagram', from
     for (const x of (sums.data ?? []) as { object_id: string; metric: string; total: number | string }[]) (byObject[x.object_id] ??= {})[x.metric] = Number(x.total)
     return { metrics, byObject, posts: null }
   }
-  // If the function fails: add the daily rows up here, pages in parallel.
+  // Only when the function is not there: add the daily rows up here. After a timeout this would send hundreds of
+  // heavier requests to a database that is already too busy, so the page shows its error instead.
+  if (sums.error.code !== 'PGRST202') return null
   const page = (off: number, count: boolean) => sb.from('api_organic_daily').select('object_id,metric,value', count ? { count: 'exact' } : {}).eq('platform', platform).in('metric', metrics)
     .gte('date', from).lte('date', to).order('object_id').order('metric').order('date').range(off, off + 999)
   const first = await page(0, true)

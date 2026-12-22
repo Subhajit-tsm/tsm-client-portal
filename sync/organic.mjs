@@ -3,7 +3,7 @@
 // business account. Everything is fetched except accounts marked lost (directly or through a lost client).
 // Meta keeps renaming and retiring organic metrics, so metrics are asked for in one call and, if Meta rejects
 // the list, one at a time: a retired metric is skipped and logged instead of failing the whole account.
-import { addDays, dayIn, flattenDaily, lifetimeValues, pool, rangeFor, totalValues, windows } from './lib.mjs';
+import { addDays, dayIn, flattenDaily, lifetimeValues, pool, rangeFor, totalValues, windows, logId } from './lib.mjs';
 
 const PAGE_DAILY = [
   'page_follows', 'page_daily_follows_unique', 'page_daily_unfollows_unique',
@@ -146,7 +146,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     try { posts = o.platform === 'facebook' ? await fbPosts(o, since, done) : await igMedia(o, since, done); }
     catch (e) {
       if (!(e.code === 10 || (e.code >= 200 && e.code < 300))) throw e;
-      postsDenied.push(`${o.platform} ${o.name}`);
+      postsDenied.push(`${o.platform} ${logId(o.object_id)}`);
       if (db) await db.from('api_organic_accounts').update({ last_error: `posts: ${e.message}` }).eq('platform', o.platform).eq('object_id', o.object_id);
     }
     const uniq = (rows, k) => [...new Map(rows.map((r) => [k(r), r])).values()];
@@ -162,7 +162,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
         if (error) throw error;
       }
     }
-    console.log(`${o.platform} ${o.name}: ${daily.length} daily values, ${posts.length} posts, ${Math.round((Date.now() - t0) / 1000)} s`);
+    console.log(`${o.platform} ${logId(o.object_id)}: ${daily.length} daily values, ${posts.length} posts, ${Math.round((Date.now() - t0) / 1000)} s`);
   });
   // No permission on one account (Meta 10 / 200-299) is that account's state, not a failed run.
   let failed = 0, noAccess = 0;
@@ -170,7 +170,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     if (r.ok) continue;
     const o = todo[i], perm = r.error.code === 10 || (r.error.code >= 200 && r.error.code < 300);
     if (perm) noAccess++; else failed++;
-    console.error(`${o.platform} ${o.name}: ${perm ? 'no access: ' : ''}${r.error.message}`);
+    console.error(`${o.platform} ${logId(o.object_id)}: ${perm ? 'no access: ' : ''}${r.error.message}`);
     if (db) await db.from('api_organic_accounts').update({ last_error: r.error.message }).eq('platform', o.platform).eq('object_id', o.object_id);
   }
   if (noAccess) console.log(`organic: ${noAccess} account(s) without permission (shown as No access in the portal)`);
