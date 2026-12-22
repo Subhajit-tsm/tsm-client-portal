@@ -647,7 +647,12 @@ export function parseFunds(text: string | null | undefined): number | null {
 // Clients whose ad account is not in the Business Manager (set by listAccounts).
 export let goneClients: { id: string; name: string; account: string }[] = []
 export async function listAccounts(): Promise<AdAccount[]> {
-  if (isDemo()) return demo.listAccounts()
+  if (isDemo()) {
+    const list = await demo.listAccounts()
+    groupMembers.clear()
+    registerMine(list)
+    return list
+  }
   const sb = db()
   summary = null // a new sign-in must not reuse the last person's list
   const idx = await clientIndex(true)
@@ -714,7 +719,7 @@ export async function listAccounts(): Promise<AdAccount[]> {
 let mineMode = false
 export const setMineMode = (on: boolean) => { mineMode = on }
 function registerMine(list: AdAccount[]) {
-  if (!mineMode || new Set(list.map((a) => a.client_id)).size < 2) return
+  if (!mineMode || list.length < 2) return
   const cnt = new Map<string, number>()
   for (const a of list) cnt.set(a.currency, (cnt.get(a.currency) ?? 0) + 1)
   const cur = [...cnt.entries()].sort((x, y) => y[1] - x[1])[0][0]
@@ -747,6 +752,7 @@ export function listGroupAccounts(accounts: AdAccount[]): AdAccount[] {
       last_sync_ok: members.every((m) => m.last_sync_ok === true) ? true : members.some((m) => m.last_sync_ok === false) ? false : null,
       group_id: gid,
       is_group: true,
+      parts: members.map((m) => ({ name: m.name, currency: m.currency, balance: m.balance, card: m.card })),
     })
   }
   return out
@@ -754,7 +760,7 @@ export function listGroupAccounts(accounts: AdAccount[]): AdAccount[] {
 
 export async function getDaily(accountId: string, from: string, to: string): Promise<DailyRow[]> {
   checkRange(from, to)
-  if (!isDemo() && isGroupAcct(accountId)) {
+  if (isGroupAcct(accountId)) {
     return (await Promise.all(membersOf(accountId).map(async (id) => (await getDaily(id, from, to)).map((r) => ({ ...r, account_name: acctNames.get(id) }))))).flat()
   }
   if (isDemo()) {

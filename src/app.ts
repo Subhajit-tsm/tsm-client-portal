@@ -10,6 +10,9 @@ import {
 import { orgBuckets } from './org-buckets';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
 
+import { paySummary } from './balance';
+import { previewSrc, mountPreview } from './post-preview';
+
 /* ---------- assets & icons ---------- */
 // Every icon in src/icons by file name, bundled with the app so none of them waits for another website.
 const SVGS = import.meta.glob('./icons/*.svg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
@@ -601,10 +604,25 @@ function deltaHTML(d: number | null, mode = 'up') {
   const tone = mode === 'neutral' ? 'n' : ((mode === 'up') === up ? 'good' : 'care');
   return `<span class="delta"><span class="tone ${tone}">${ph(up ? 'arrow-up-right' : 'arrow-down-right')} ${Math.abs(d * 100).toFixed(1)}%<span class="sr"> ${up ? 'higher' : 'lower'}</span></span>vs ${vsLine()}</span>`;
 }
-function kpi({ label, hint, formula, icon, value, delta, mode = 'up', hero, tone = '' }: any) {
+function kpi({ label, hint, formula, icon, value, delta, mode = 'up', hero, tone = '', extra = '' }: any) {
   // Formula: a hover tooltip on desktop, and a 44px disclosure on phone (where it is shown visibly).
   return `<article class="kpi ${hero ? 'hero' : tone}"><div class="kpi-top">${i3d(icon, 40)}<div class="kpi-label"><span>${esc(label)}</span>${hint ? `<small ${formula ? `title="${esc(formula)}"` : ''}>${esc(hint)}</small>` : ''}${formula ? `<details class="kpi-how"><summary>How it's worked out</summary><p>${esc(formula)}</p></details>` : ''}</div></div>
-   <div class="kpi-val ${value === '—' ? 'none' : ''}">${value}</div>${delta === undefined ? '' : deltaHTML(delta, mode)}</article>`;
+   <div class="kpi-val ${value === '—' ? 'none' : ''}">${value}</div>${delta === undefined ? '' : deltaHTML(delta, mode)}${extra}</article>`;
+}
+// How an account that Meta charges to a card (postpaid) is named on the client's page.
+const CARD_TERM = 'Deferred Settlement';
+const cardVal = `<span class="term">${CARD_TERM}</span>`;
+function balanceCard(a: AdAccount, dl: number | null) {
+  const base = { tone: 't3', icon: 'funds' };
+  if (!a.parts) return kpi(a.card
+    ? { ...base, label: 'Payment', hint: `Postpaid. Meta bills your ${a.card}, so no top-up is needed`, value: cardVal }
+    : { ...base, label: 'Balance left', hint: a.balance == null ? 'Meta shares no payment details for this account' : dl == null ? 'Money left in the ad account' : `Money left. Lasts ${runway(dl)}`, value: a.balance == null ? '—' : inr(a.balance, a.currency || 'INR') });
+  const s = paySummary(a.parts);
+  const others = [s.postpaid ? `${s.postpaid} postpaid` : '', s.unknown ? `${s.unknown} not shared by Meta` : ''].filter(Boolean).join(', ');
+  return kpi({ ...base, label: s.prepaid || !s.postpaid ? 'Balance left' : 'Payment',
+    hint: s.prepaid ? `${s.prepaid > 1 ? 'Total of' : 'In'} ${s.prepaid} prepaid ${pl(s.prepaid, 'account', 'accounts')}${others ? `. ${others}` : dl == null ? '' : `. Lasts ${runway(dl)}`}` : s.postpaid ? `${others}. No top-up is needed for postpaid` : 'Meta shares no payment details for these accounts',
+    value: s.totals.length ? s.totals.map(([c, v]) => inr(v, c)).join('<br>') : s.postpaid ? cardVal : '—',
+    extra: `<ul class="pays" tabindex="0" aria-label="Balance of each account">${a.parts.map((p) => `<li><span title="${esc(p.name)}">${esc(p.name)}</span><b>${p.balance != null ? `${inr(p.balance, p.currency)}<small>Prepaid</small>` : p.card ? `${CARD_TERM}<small>Postpaid</small>` : '<small>Not shared</small>'}</b></li>`).join('')}</ul>` });
 }
 function demoPill() { return isDemo() ? `<span class="sample">${ph('flask')} DEMO DATA</span>` : ''; }
 function splash() { return `<div class="login"><div class="login-form"><p class="sub" role="status">Loading…</p></div></div>`; }
@@ -1068,7 +1086,6 @@ function viewClient() {
   const parts: [string, number, string][] = sorted.slice(0, 3).map((x: any) => [x.name, x.spend, inr(x.spend, cur)]);
   const rest = sorted.slice(3).reduce((s: number, x: any) => s + x.spend, 0);
   if (rest > 0) parts.push(['Other campaigns', rest, inr(rest, cur)]);
-  const balHint = a.card ? `${a.card}, charged by Meta. No top-up` : a.balance == null ? (a.is_group ? 'Open one account to see its balance' : 'Meta shows no balance for this account') : dl == null ? 'Money left in the ad account' : `Money left. Lasts ${runway(dl)}`;
   const series = trendOf(data);
   const late = data.length && data[0].date > R.fromS ? `Data starts ${fmtD(data[0].d)}` : esc(R.label);
   const trend = `<section class="card"><div class="card-h"><div class="ttl"><div><h2>${series.weekly ? 'Week by week' : 'Day by day'}</h2><p>${late}</p></div></div>
@@ -1082,7 +1099,7 @@ function viewClient() {
     ${kpi({ hero: 1, label: cap(hasRes ? n.p : 'results'), hint: hasRes ? 'What your ads brought in' : 'No leads or sales in this range', icon: hasRes ? n.icon : 'c2l', value: V(() => num(t.results)), delta: empty || !hasRes ? undefined : dlt(t.results, pv.results) })}
     ${kpi({ tone: 't1', label: 'Amount spent', hint: 'What Meta charged for the ads', icon: 'spend', value: empty ? '—' : inr(t.spend, cur) })}
     ${kpi({ tone: 't2', label: 'Cost per ' + (hasRes ? n.s : 'result'), hint: 'Spend ÷ ' + (hasRes ? n.p : 'results') + '. Lower is better', icon: 'cpl', value: V(() => inr2(t.cpr, cur)), delta: empty || !hasRes ? undefined : dlt(t.cpr, pv.cpr), mode: 'down' })}
-    ${kpi({ tone: 't3', label: a.card ? 'Payment' : 'Balance left', hint: balHint, icon: 'funds', value: a.card ? 'Pays by card' : a.balance == null ? '—' : inr(a.balance, cur) })}
+    ${balanceCard(a, dl)}
   </section>
   ${empty ? emptyRangeCard(a.id) : `
   <section class="duo">${trend}
@@ -1420,7 +1437,7 @@ function viewApiMeta() {
       isAdmin() ? filterPop('fpay', 'Payment', 'data-apipay', payOf, PAYS.map(([v, l]): [string, string, number] => [v, l, forPay.filter((m: ApiAcct) => v === 'all' || payType(m) === v).length])) : ''}${
       isSuper() && lostEnabled ? filterPop('fkind', 'Clients', 'data-apifilter', fl[0], FILTERS.map((f): [string, string, number] => [f[0], f[1], forKind.filter(f[2]).length])) : ''}<span class="muted" role="status">${shown.length} ${pl(shown.length, 'account', 'accounts')} shown</span></div>
     <div style="height:12px"></div>
-    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th>${isAdmin() ? `<th>Payment</th><th title="Meta's balance field: the amount currently owed or held on the account">Balance</th><th title="Prepaid accounts: the available balance as Meta shows it">Available funds</th><th>Amount spent</th><th>Spend cap</th>` : ''}</tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr class="row-link" data-openapi="${esc(m.id)}"><td>${esc(m.name)}${isLost(m.client_id) ? ' <span class="badge bad">Lost</span>' : ''}</td><td>${bm(m)}</td>${isAdmin() ? `<td>${payType(m) ? `<span class="badge ${payType(m) === 'prepaid' ? 'good' : 'n'}">${payType(m) === 'prepaid' ? 'Prepaid' : 'Postpaid'}</span>` : '<span class="muted">—</span>'}</td><td>${inr2(m.balance, m.currency || 'INR')}</td><td>${m.funding_text ? (payType(m) === 'postpaid' ? 'Pays by card · ' : '') + esc(m.funding_text) : '<span class="muted">—</span>'}</td><td>${inr2(m.amount_spent, m.currency || 'INR')}</td><td>${m.spend_cap == null ? '<span class="muted">No cap</span>' : inr2(m.spend_cap, m.currency || 'INR')}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
+    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th>${isAdmin() ? `<th>Payment</th><th title="Meta's balance field: the amount currently owed or held on the account">Balance</th><th title="Prepaid accounts: the available balance as Meta shows it">Available funds</th><th>Amount spent</th><th>Spend cap</th>` : ''}</tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr class="row-link" data-openapi="${esc(m.id)}"><td>${esc(m.name)}${isLost(m.client_id) ? ' <span class="badge bad">Lost</span>' : ''}</td><td>${bm(m)}</td>${isAdmin() ? `<td>${payType(m) ? `<span class="badge ${payType(m) === 'prepaid' ? 'good' : 'n'}">${payType(m) === 'prepaid' ? 'Prepaid' : 'Postpaid'}</span>` : '<span class="muted">—</span>'}</td><td>${inr2(m.balance, m.currency || 'INR')}</td><td>${m.funding_text ? esc(m.funding_text) : '<span class="muted">—</span>'}</td><td>${inr2(m.amount_spent, m.currency || 'INR')}</td><td>${m.spend_cap == null ? '<span class="muted">No cap</span>' : inr2(m.spend_cap, m.currency || 'INR')}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
   </section></div>`;
 }
 
@@ -1444,6 +1461,7 @@ function postStats(p: any): (number | undefined)[] {
     ? [x.post_media_view, x.post_total_media_view_unique, (x.reactions || 0) + (x.comments || 0) + (x.shares || 0)]
     : [x.views, x.reach, x.total_interactions];
 }
+const prevAttr = (p: any) => (previewSrc(p.permalink || '') ? ` data-prev="${esc(p.permalink)}"` : '');
 function acctPostsCard(o: any, R: any) {
   const d = state.acctPosts[postsKey(o, R)];
   const cell = (v: number | undefined) => `<td class="num">${v == null ? '<span class="muted">—</span>' : num(v)}</td>`;
@@ -1452,7 +1470,7 @@ function acctPostsCard(o: any, R: any) {
   const retry = `<p class="note">Could not load the posts. <button class="link press" data-postsmore>Try again</button></p>`;
   const body = !d || (d.busy && !d.rows.length) ? '<p class="muted" role="status">Loading…</p>'
     : !d.rows.length ? (d.failed ? retry : '<p class="muted">No posts were published in these dates. Pick a longer date range at the top.</p>')
-      : `<div class="tbl-wrap"><table class="ptable"><thead><tr><th>Post</th><th class="num">Views</th><th class="num">Reach</th><th class="num">Interactions</th></tr></thead><tbody>${d.rows.map((p: any) => `<tr><td>${title(p)}<span class="muted">${kind(p)} · ${fmtDY(new Date(p.created_at))}</span></td>${postStats(p).map(cell).join('')}</tr>`).join('')}</tbody></table></div>${
+      : `<div class="tbl-wrap"><table class="ptable"><thead><tr><th>Post</th><th class="num">Views</th><th class="num">Reach</th><th class="num">Interactions</th></tr></thead><tbody>${d.rows.map((p: any) => `<tr${prevAttr(p)}><td>${title(p)}<span class="muted">${kind(p)} · ${fmtDY(new Date(p.created_at))}</span></td>${postStats(p).map(cell).join('')}</tr>`).join('')}</tbody></table></div>${
         d.failed ? retry : d.total > d.rows.length ? `<button class="btn press more-btn" data-postsmore ${d.busy ? 'disabled' : ''}>${d.busy ? 'Loading…' : `Show more (${num(d.total - d.rows.length)} left)`}</button>` : ''}`;
   return panelCard('post', 'Posts', `${d?.total != null ? `${num(d.total)} ${pl(d.total, 'post', 'posts')} published in this range, newest first` : 'Published in this range, newest first'}`, body);
 }
@@ -1562,7 +1580,7 @@ function viewSocial() {
   const list = panelCard('people', `Accounts (${rows.length})`, 'Most viewed first. Open one to see its numbers and posts.', `${rows.length > 6 ? `<label class="field"><span class="sr">Search accounts</span><input type="search" data-socq placeholder="Search by account name or ID" value="${esc(state.socQ)}"></label>` : ''}<div class="plist">${listed.slice(0, state.socShow).map((o: any) => prow({ title: esc(o.name || 'Unnamed'), sub: `${o.platform === 'facebook' ? 'Facebook' : 'Instagram'} · ${num(views(o))} views · ${o.followers == null ? '—' : num(o.followers)} followers`, bar: (views(o) / max) * 100, lead: monoAv(o.name || '?'), right: isAdmin() && o.last_error ? access(o) : ph('caret-right'), attrs: `data-socopen="${esc(o.object_id)}"` })).join('') || '<p class="muted">No account matches.</p>'}</div>${listed.length > state.socShow ? `<button class="btn press more-btn" data-socmore>Show more (${num(listed.length - state.socShow)} left)</button>` : ''}`);
   const top = state.orgPosts[`${mode}|${R.fromS}|${R.toS}`];
   const best = panelCard('sparkles', 'Best posts', 'Published in this range, most liked and shared', top === undefined ? '<p class="muted">Loading…</p>' : top && top.length
-    ? `<div class="posts">${top.map((p: any) => { const link = /^https:/.test(p.permalink || ''); return `<${link ? `a class="post press" target="_blank" rel="noopener noreferrer" href="${esc(p.permalink)}"` : 'div class="post"'}><p>${esc(p.caption || 'Post without a caption')}</p><span>${p.platform === 'facebook' ? 'Facebook' : 'Instagram'} · ${fmtD(new Date(p.created_at))}</span><span>${num(p.score)} likes, comments and shares</span></${link ? 'a' : 'div'}>`; }).join('')}</div>`
+    ? `<div class="posts">${top.map((p: any) => { const link = /^https:/.test(p.permalink || ''); return `<${link ? `a class="post press" target="_blank" rel="noopener noreferrer" href="${esc(p.permalink)}"${prevAttr(p)}` : 'div class="post"'}><p>${esc(p.caption || 'Post without a caption')}</p><span>${p.platform === 'facebook' ? 'Facebook' : 'Instagram'} · ${fmtD(new Date(p.created_at))}</span><span>${num(p.score)} likes, comments and shares</span></${link ? 'a' : 'div'}>`; }).join('')}</div>`
     : '<p class="muted">No posts in this range.</p>');
   const charts = mode === 'all' ? `<section class="grid-2">${panelCard('eye', 'Where people see you', 'Views by platform', donut(split(views), 'Views by platform'))}${panelCard('people', 'Where your followers are', 'Followers by platform', donut(split((o) => o.followers), 'Followers by platform'))}</section>` : '';
   return `<div class="view tight">${head(label)}${kpis}${mode !== 'facebook' && isAdmin() ? igNote(IG_GAP) : ''}${orgHelp(mode === 'facebook' || isAdmin() ? '' : IG_GAP)}${charts}${best}${list}</div>`;
@@ -2691,6 +2709,8 @@ document.addEventListener('input', (e) => {
     }
   }
 });
+
+mountPreview();
 
 document.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;

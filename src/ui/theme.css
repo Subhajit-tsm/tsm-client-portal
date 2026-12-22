@@ -314,3 +314,23 @@ details.all > summary{cursor:pointer;min-height:44px;display:flex;align-items:ce
 .btn-danger{background:#B4325A;color:#fff}
 .modal .hint{margin:0;font-size:12.5px;line-height:1.5}
 .modal .form{gap:18px}
+
+/* how each account is paid */
+.term{display:block;font-size:.8em;line-height:1.15;overflow-wrap:normal}
+.pays{list-style:none;margin:0;padding:0;max-height:150px;overflow-y:auto;font-size:12.5px;border-top:1px solid var(--line)}
+.pays li{padding:8px 0;border-bottom:1px solid var(--line)}
+.pays li:last-child{border-bottom:0}
+.pays span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2)}
+.pays b{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-weight:600}
+.pays small{font-size:12px;font-weight:400;color:var(--ink-3)}
+
+/* post preview on hover */
+.peek{position:fixed;z-index:75;width:330px;height:412px;border-radius:20px;overflow:hidden;background:var(--solid);box-shadow:0 24px 60px rgba(10,40,25,.32),0 0 0 1px var(--line);pointer-events:none;display:grid;place-items:center;font-size:13px;color:var(--ink-3)}
+.peek:is(.fbv,.reel){width:232px}
+.peek iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0;opacity:0;transition:opacity 160ms ease}
+.peek.ready iframe{opacity:1}
+.peek.ig iframe{top:-54px;height:calc(100% + 54px)}
+.peek.reel iframe{width:330px;left:-49px} /* cuts off the black bars beside a reel */
+.peek.fb iframe{width:350px;left:-10px}
+[data-prev]:hover{background:var(--sunk)}
+@media (prefers-reduced-motion:reduce){.peek iframe{transition:none}}

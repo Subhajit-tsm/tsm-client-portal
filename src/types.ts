@@ -1,3 +1,4 @@
+import type { AcctPay } from './balance'
 // Shared data contract for the TSM client portal.
 // Owned by the DATA agent. Other modules import these shapes; change them only together with every consumer.
 
@@ -31,6 +32,7 @@ export interface AdAccount {
   status: 'active' | 'paused'
   balance: number | null
   card?: string | null // 'Visa card' when Meta charges a card (postpaid): there is no balance then
+  parts?: AcctPay[] // "All accounts" only: how each account in it is paid
   last_sync_at: string | null
   last_sync_ok: boolean | null
   group_id?: string | null // set when the account belongs to a client group

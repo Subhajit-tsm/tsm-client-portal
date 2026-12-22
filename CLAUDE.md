@@ -131,6 +131,8 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Done
 
+- 22 Dec 2026: a card account shows "Deferred Settlement" (`CARD_TERM` in `src/app.ts`), with "Postpaid" in the line above it. "All accounts" shows the total of the prepaid accounts plus each account's own balance or payment type (`src/balance.ts`); Meta gives no payment text for 31 accounts, shown as "Not shared".
+  Hovering a post on Organic shows it through the official Instagram / Facebook embed (`src/post-preview.ts`), so no pictures are stored. Only public posts show. Icon style: waiting for the owner to choose from `exports/icon-options.html` (local file).
 - 22 Dec 2026: endless page scroll fixed: the hidden data table under the graph must sit inside `<div class="sr">`, because a table ignores the 1px height. Clients see the sync line only when something needs attention.
   Edit access has one email button, Resend email: it sets a new password and emails it with the portal link. If the email fails, the new password shows once. `reveal-password` is still deployed but the portal no longer calls it.
   Questions use `ask()` in `src/app.ts` (centred `<dialog>`), never `window.confirm`. Icons and logos are files in `src/icons` (Microsoft Fluent, MIT). Accounts where Meta names a card (Visa, Mastercard) show "Pays by card" instead of a balance.
