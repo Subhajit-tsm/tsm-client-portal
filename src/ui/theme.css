@@ -1,44 +1,44 @@
 /* ============================================================
-   UI skin for the tsm. client portal: teal, frosted glass, soft dark mode.
+   UI skin for the tsm. client portal: deep green, frosted glass, soft dark mode.
    Loaded after styles.css. It re-points design tokens and restyles
    surfaces; no data logic lives here.
    ============================================================ */
 :root{
-  --lime:#0F766E; --lime-ink:#0F766E; --lime-soft:#D9F2EE;
-  --shell:#E8F1F0; --shell-2:rgba(255,255,255,.62); --shell-3:rgba(15,118,110,.09); --shell-line:rgba(15,80,75,.12);
-  --shell-ink:#16302E; --shell-ink-2:rgba(22,48,46,.78); --shell-ink-3:rgba(22,48,46,.62);
-  --panel:transparent; --card:rgba(255,255,255,.7); --sunk:rgba(15,118,110,.07); --solid:#fff;
-  --ink:#16302E; --ink-2:rgba(22,48,46,.78); --ink-3:rgba(22,48,46,.64); --line:rgba(15,80,75,.11);
-  --good:#0F766E; --good-soft:#D9F2EE; --care:#96414F; --care-soft:#F9E8EB;
+  --lime:#155C37; --lime-ink:#155C37; --lime-soft:#D9F2E5;
+  --shell:#E8F1EC; --shell-2:rgba(255,255,255,.62); --shell-3:rgba(21,92,55,.09); --shell-line:rgba(15,80,46,.12);
+  --shell-ink:#163023; --shell-ink-2:rgba(22,48,35,.78); --shell-ink-3:rgba(22,48,35,.62);
+  --panel:transparent; --card:rgba(255,255,255,.7); --sunk:rgba(21,92,55,.07); --solid:#fff;
+  --ink:#163023; --ink-2:rgba(22,48,35,.78); --ink-3:rgba(22,48,35,.64); --line:rgba(15,80,46,.11);
+  --good:#155C37; --good-soft:#D9F2E5; --care:#96414F; --care-soft:#F9E8EB;
   --r-card:22px; --r-panel:28px;
   --glass-edge:rgba(255,255,255,.85); --blur:blur(18px) saturate(140%);
-  --page:radial-gradient(60% 50% at 8% 0%,#CDEDE8 0,transparent 70%),radial-gradient(50% 45% at 100% 12%,#D8F0EC 0,transparent 70%),radial-gradient(60% 55% at 70% 100%,#D2F0EA 0,transparent 70%),#EEF4F3;
-  --ui-grad:linear-gradient(150deg,#0F766E 0%,#168B81 100%);
-  --g-deep:radial-gradient(circle at 88% 6%,#2A9D91 0,#12766F 38%,#0D5752 100%);
-  --g-1:radial-gradient(130% 110% at 100% 0,rgba(94,212,198,.42),transparent 66%);
-  --g-2:radial-gradient(130% 110% at 100% 0,rgba(120,205,196,.32),transparent 66%);
-  --g-3:radial-gradient(130% 110% at 100% 0,rgba(160,222,205,.44),transparent 66%);
-  --bar:#A6DFD6; --bar-on:#0F766E;
-  --s1:#0F766E; --s2:#2DB5A5; --s3:#96D9CF; --s4:#C6D3D1;
+  --page:radial-gradient(60% 50% at 8% 0%,#CDEDDC 0,transparent 70%),radial-gradient(50% 45% at 100% 12%,#D8F0E4 0,transparent 70%),radial-gradient(60% 55% at 70% 100%,#D2F0E1 0,transparent 70%),#EEF4F1;
+  --ui-grad:linear-gradient(150deg,#0F4630 0%,#1F7A4E 100%);
+  --g-deep:radial-gradient(circle at 85% 6%,#3FA36B 0,#155C3C 48%,#0D3B28 100%);
+  --g-1:radial-gradient(130% 110% at 100% 0,rgba(94,212,151,.42),transparent 66%);
+  --g-2:radial-gradient(130% 110% at 100% 0,rgba(120,205,161,.32),transparent 66%);
+  --g-3:radial-gradient(130% 110% at 100% 0,rgba(160,222,190,.44),transparent 66%);
+  --bar:#A6DFC2; --bar-on:#155C37;
+  --s1:#155C37; --s2:#2DB56F; --s3:#96D9B6; --s4:#C6D3CC;
 }
-/* Dark is a soft slate teal: no pure black, no pure white, low-saturation accents. */
+/* Dark is a soft slate green: no pure black, no pure white, low-saturation accents. */
 :root[data-theme="dark"]{
   color-scheme:dark;
-  --lime:#6CC7BC; --lime-ink:#8AD3CA; --lime-soft:rgba(108,199,188,.15);
-  --shell:#1A2123; --shell-2:rgba(255,255,255,.04); --shell-3:rgba(255,255,255,.07); --shell-line:rgba(255,255,255,.08);
-  --shell-ink:#D3DEDD; --shell-ink-2:rgba(211,222,221,.8); --shell-ink-3:rgba(211,222,221,.62);
-  --card:rgba(46,57,60,.62); --sunk:rgba(255,255,255,.05); --solid:#283234;
-  --ink:#D3DEDD; --ink-2:rgba(211,222,221,.8); --ink-3:rgba(211,222,221,.64); --line:rgba(255,255,255,.08);
-  --good:#7FCFC3; --good-soft:rgba(108,199,188,.15); --care:#E3AAB3; --care-soft:rgba(227,170,179,.14);
+  --lime:#6CC798; --lime-ink:#8AD3AD; --lime-soft:rgba(108,199,152,.15);
+  --shell:#1A231E; --shell-2:rgba(255,255,255,.04); --shell-3:rgba(255,255,255,.07); --shell-line:rgba(255,255,255,.08);
+  --shell-ink:#D3DED8; --shell-ink-2:rgba(211,222,216,.8); --shell-ink-3:rgba(211,222,216,.62);
+  --card:rgba(46,60,53,.62); --sunk:rgba(255,255,255,.05); --solid:#28342E;
+  --ink:#D3DED8; --ink-2:rgba(211,222,216,.8); --ink-3:rgba(211,222,216,.64); --line:rgba(255,255,255,.08);
+  --good:#7FCFA6; --good-soft:rgba(108,199,152,.15); --care:#E3AAB3; --care-soft:rgba(227,170,179,.14);
   --glass-edge:rgba(255,255,255,.08);
-  --page:radial-gradient(60% 50% at 8% 0%,#203335 0,transparent 70%),radial-gradient(60% 55% at 90% 100%,#1F3132 0,transparent 70%),#1A2123;
-  --ui-grad:linear-gradient(150deg,#24605B 0%,#2D746D 100%);
-  --g-deep:radial-gradient(circle at 88% 6%,#32706B 0,#285955 40%,#213F3E 100%);
-  --g-1:radial-gradient(130% 110% at 100% 0,rgba(94,190,178,.14),transparent 66%);
-  --g-2:radial-gradient(130% 110% at 100% 0,rgba(100,180,170,.12),transparent 66%);
-  --g-3:radial-gradient(130% 110% at 100% 0,rgba(130,190,170,.14),transparent 66%);
-  --bar:#3C5B59; --bar-on:#6CC7BC;
-  --s1:#6CC7BC; --s2:#47958D; --s3:#A9D6D0; --s4:#4B5A5C;
+  --page:radial-gradient(60% 50% at 8% 0%,#20352A 0,transparent 70%),radial-gradient(60% 55% at 90% 100%,#1F3228 0,transparent 70%),#1A231E;
+  --ui-grad:linear-gradient(150deg,#1D4E37 0%,#2A6A4A 100%);
+  --g-deep:radial-gradient(circle at 85% 6%,#37805A 0,#1F5239 48%,#173B2A 100%);
+  --g-1:radial-gradient(130% 110% at 100% 0,rgba(94,190,140,.14),transparent 66%);
+  --g-2:radial-gradient(130% 110% at 100% 0,rgba(100,180,139,.12),transparent 66%);
+  --g-3:radial-gradient(130% 110% at 100% 0,rgba(130,190,159,.14),transparent 66%);
+  --bar:#3C5B4B; --bar-on:#6CC798;
+  --s1:#6CC798; --s2:#47956D; --s3:#A9D6BF; --s4:#4B5C53;
 }
 
 body{background:var(--page);background-attachment:fixed;color:var(--ink)}
@@ -58,11 +58,11 @@ body{background:var(--page);background-attachment:fixed;color:var(--ink)}
 
 .topbar{background:var(--card);border:1px solid var(--glass-edge);backdrop-filter:var(--blur);border-radius:22px;padding:8px 8px 8px 16px;position:relative;z-index:40}
 .tb-btn,.tb-search{background:var(--sunk);border-color:transparent}
-.avatar{background:linear-gradient(135deg,#8FD5CB,#0F766E);color:#fff}
+.avatar{background:linear-gradient(135deg,#8FD5B1,#155C37);color:#fff}
 
 .main{padding:0 12px calc(96px + var(--safe-b)) 0}
 .panel{background:var(--panel)}
-.kpi,.card{background:var(--card);border:1px solid var(--glass-edge);backdrop-filter:var(--blur);box-shadow:0 8px 28px rgba(15,80,75,.07)}
+.kpi,.card{background:var(--card);border:1px solid var(--glass-edge);backdrop-filter:var(--blur);box-shadow:0 8px 28px rgba(15,80,46,.07)}
 .kpi-val{font-weight:650}
 .kpi.t1{background:var(--g-1),var(--card)}
 .kpi.t2{background:var(--g-2),var(--card)}
@@ -75,22 +75,22 @@ body{background:var(--page);background-attachment:fixed;color:var(--ink)}
 .kpi.hero .ic-chip{background:rgba(255,255,255,.2);color:#fff}
 .kpis.four{grid-template-columns:repeat(4,minmax(0,1fr))}
 
-/* one icon style everywhere: line icon in a teal chip */
+/* one icon style everywhere: line icon in a green chip */
 .ic-chip{display:grid;place-items:center;flex:none;border-radius:32%;background:var(--lime-soft);color:var(--lime-ink)}
 .ic-chip .ph{font-size:inherit}
 .side .ic-chip{background:transparent;color:inherit}
 
 /* form controls and popovers */
-.btn-dark,.pop .apply{background:#0F766E;color:#fff}
-.btn-dark:hover{background:#0C625C}
+.btn-dark,.pop .apply{background:#155C37;color:#fff}
+.btn-dark:hover{background:#0C6236}
 .btn-ghost{border:1.5px solid var(--lime);color:var(--lime-ink);background:transparent}
-.chips button[aria-pressed="true"],.seg button[aria-pressed="true"]{background:#0F766E;border-color:#0F766E;color:#fff}
+.chips button[aria-pressed="true"],.seg button[aria-pressed="true"]{background:#155C37;border-color:#155C37;color:#fff}
 .big-search,.mads-range select{border-color:var(--line);background:var(--card)}
-.big-search:focus-within,.field input:focus,.field select:focus{box-shadow:0 0 0 4px rgba(15,118,110,.18)}
-.tb-search:focus-within{box-shadow:0 0 0 3px rgba(15,118,110,.2)}
-.switch[aria-checked="true"]{background:#0F766E}
-.check input{accent-color:#0F766E}
-.tip,.toast{background:#123B37;color:#fff}.toast button{color:#BDEBE4}
+.big-search:focus-within,.field input:focus,.field select:focus{box-shadow:0 0 0 4px rgba(21,92,55,.18)}
+.tb-search:focus-within{box-shadow:0 0 0 3px rgba(21,92,55,.2)}
+.switch[aria-checked="true"]{background:#155C37}
+.check input{accent-color:#155C37}
+.tip,.toast{background:#123B26;color:#fff}.toast button{color:#BDEBD3}
 .badge.n{background:var(--sunk)}
 .badge.info{background:var(--lime-soft);color:var(--lime-ink)}
 .new-badge{background:#B4496B}
@@ -105,7 +105,7 @@ th{letter-spacing:.04em}
 :root[data-theme="dark"] .brand-ic{background:rgba(255,255,255,.85);border-radius:6px}
 
 /* top bar menus: alerts and mail */
-.menu-pop{position:absolute;right:0;top:calc(100% + 8px);width:min(330px,calc(100vw - 32px));background:var(--solid);border:1px solid var(--line);border-radius:18px;padding:12px;box-shadow:0 18px 44px rgba(10,50,46,.2);z-index:66;text-align:left}
+.menu-pop{position:absolute;right:0;top:calc(100% + 8px);width:min(330px,calc(100vw - 32px));background:var(--solid);border:1px solid var(--line);border-radius:18px;padding:12px;box-shadow:0 18px 44px rgba(10,50,29,.2);z-index:66;text-align:left}
 .menu-pop h3{margin:0 0 6px;font-size:14px}
 .menu-pop .look-item{width:100%}
 .menu-pop p{margin:0 0 10px;font-size:13px;color:var(--ink-3)}
@@ -152,15 +152,15 @@ th{letter-spacing:.04em}
 .post span{font-size:12.5px;color:var(--ink-3)}
 details.all > summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;color:var(--lime-ink)}
 
-/* sign-in and new-password screens: teal art, frosted form */
-.login{--shell:#0D4A46}
-.login .login-art{background:var(--g-deep);--lime:#8AE0D4;color:#F1FAF8}
-.login .login-copy h2{color:#F1FAF8}
-.login .login-copy p{color:rgba(241,250,248,.84)}
-.login .l-orb{background:radial-gradient(circle,rgba(138,224,212,.4),rgba(138,224,212,0) 70%)}
-.login .l-ring{border-color:rgba(190,240,232,.24)}
+/* sign-in and new-password screens: green art, frosted form */
+.login{--shell:#0D4A2A}
+.login .login-art{background:var(--g-deep);--lime:#8AE0B4;color:#F1FAF5}
+.login .login-copy h2{color:#F1FAF5}
+.login .login-copy p{color:rgba(241,250,245,.84)}
+.login .l-orb{background:radial-gradient(circle,rgba(138,224,180,.4),rgba(138,224,180,0) 70%)}
+.login .l-ring{border-color:rgba(190,240,214,.24)}
 .login .login-form{background:var(--page)}
-.login .lf{background:var(--card);border:1px solid var(--glass-edge);backdrop-filter:var(--blur);border-radius:26px;padding:30px;box-shadow:0 20px 50px rgba(15,80,75,.14)}
+.login .lf{background:var(--card);border:1px solid var(--glass-edge);backdrop-filter:var(--blur);border-radius:26px;padding:30px;box-shadow:0 20px 50px rgba(15,80,46,.14)}
 .pw-wrap{position:relative;display:block}
 .pw-wrap input{width:100%;padding-right:66px}
 .pw-wrap button{position:absolute;right:6px;top:50%;transform:translateY(-50%);min-height:36px;padding:0 10px;font-size:12.5px;font-weight:600;color:var(--lime-ink)}

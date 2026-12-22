@@ -130,7 +130,7 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Done
 
-- 22 Dec 2026 (branch `dev`): teal glass UI in `src/ui/theme.css` with a soft dark mode (Settings > Appearance, super admin only, saved per device).
+- 22 Dec 2026 (branch `dev`): deep green glass UI in `src/ui/theme.css` with a soft dark mode (Settings > Appearance, super admin only, saved per device).
   Separate home pages for super admin and admin, a simple client dashboard (balance card, bars, funnel, donut), Organic All / Instagram / Facebook
   (clients can open it on staging), bell alerts and an email-report button in the top bar. Demo logins: `?demo=1`, `&as=admin`, `&as=client`
   (use `VITE_API_ONLY=true` with `npm run dev` to see the staging screens; the staging build itself has no demo).

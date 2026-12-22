@@ -683,7 +683,7 @@ function sidebar() {
       <button class="nav-item press" data-toggle="proj" aria-expanded="${projOpen}" aria-controls="subnav-proj" title="Projects">${i3d('folder', 24)}<span class="lbl">Projects</span>${ph('caret-down', 'caret')}</button>
       <div class="subnav" id="subnav-proj" ${projOpen ? '' : 'hidden'}>
         <button class="nav-item press ${(apiOnly ? ['apimeta', 'client'] : ['meta', 'client']).includes(state.view) ? 'active' : ''}" data-go="${apiOnly ? 'apimeta' : 'meta'}" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${apiOnly ? (state.apiAccts?.accounts.filter((m: ApiAcct) => m.bm_status !== null).length ?? '') : clientList().length}</span>${apiOnly ? newBadge(state.apiAccts?.accounts.filter((m: ApiAcct) => m.bm_status !== null && m.choice === 'pending').length) : ''}</button>
-        ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${FBIG_ICON}<span class="lbl">FB / IG</span><span class="count">${state.apiAccts?.organic?.length ?? ''}</span>${newBadge(state.apiAccts?.organic?.filter((o: any) => o.sync_choice === 'pending').length)}</button>` : ''}
+        ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${FBIG_ICON}<span class="lbl">Organic</span><span class="count">${state.apiAccts?.organic?.length ?? ''}</span>${newBadge(state.apiAccts?.organic?.filter((o: any) => o.sync_choice === 'pending').length)}</button>` : ''}
         <span class="nav-item is-soon" title="Google Ads, coming soon">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
         <span class="nav-item is-soon" title="SEO, coming soon">${brand('seo', true)}<span class="lbl">SEO</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
       </div>
@@ -699,13 +699,13 @@ function sidebar() {
   return `<aside ${attrs}>${top}
     <nav class="nav" aria-label="Main">
       <button class="nav-item press ${state.view === 'client' ? 'active' : ''}" data-go="client" title="Dashboard">${i3d('chart', 24)}<span class="lbl">Dashboard</span></button>
-      ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${FBIG_ICON}<span class="lbl">Organic</span></button>` : ''}
       <button class="nav-item press" data-toggle="proj" aria-expanded="${projOpen}" aria-controls="subnav-proj" title="Projects">${i3d('folder', 24)}<span class="lbl">Projects</span>${ph('caret-down', 'caret')}</button>
       <div class="subnav" id="subnav-proj" ${projOpen ? '' : 'hidden'}>
         <button class="nav-item press" data-toggle="meta" aria-expanded="${metaOpen}" aria-controls="subnav-meta" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${accs.filter((x) => !x.is_group).length}</span>${ph('caret-down', 'caret')}</button>
         <div class="subnav" id="subnav-meta" ${metaOpen ? '' : 'hidden'}>
           ${accs.map((x) => `<button class="nav-item press" data-acct="${esc(x.id)}" title="${esc(x.is_group ? 'All accounts' : x.name)}" aria-current="${x.id === currentAccount()?.id && state.view === 'client'}"><span class="lbl">${x.is_group ? 'All accounts' : esc(x.client_name || shortName(x))}</span></button>`).join('')}
         </div>
+        ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${FBIG_ICON}<span class="lbl">Organic</span></button>` : ''}
         <span class="nav-item is-soon" title="Google Ads, coming soon">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
         <span class="nav-item is-soon" title="SEO, coming soon">${brand('seo', true)}<span class="lbl">SEO</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
       </div>
@@ -1122,7 +1122,6 @@ function viewClient() {
     ${demoPill()}
     ${head(status, failed ? 'sync' : low ? 'funds' : 'calm')}
     ${state.dataError ? notice(state.dataError) : ''}
-    <div class="seg" role="group" aria-label="Section" style="align-self:flex-start"><button class="press" aria-pressed="true">Meta Ads</button>${apiOnly ? '<button class="press" data-go="social" aria-pressed="false">Organic</button>' : ''}<button disabled aria-pressed="false">Google Ads · soon</button></div>
     ${story}
     <section class="kpis four" aria-label="Key numbers">
       ${kpi({ hero: 1, label: 'Amount spent', hint: R.label, icon: 'spend', value: empty ? '—' : inr(t.spend, cur) })}
