@@ -22,7 +22,7 @@ export function mountPreview() {
     box = document.createElement('div')
     box.className = `peek ${kind}`
     box.setAttribute('aria-hidden', 'true') // the row already has the caption and the link
-    box.innerHTML = `<span>Loading preview…</span><iframe src="${src.replace(/&/g, '&amp;')}" scrolling="no" tabindex="-1" title="Post preview" sandbox="allow-scripts allow-same-origin" referrerpolicy="strict-origin"></iframe>`
+    box.innerHTML = `<span>Loading the post…</span><iframe src="${src.replace(/&/g, '&amp;')}" scrolling="no" tabindex="-1" title="Post preview" sandbox="allow-scripts allow-same-origin" referrerpolicy="strict-origin"></iframe>`
     box.style.left = `${Math.max(12, x + 24 + w > innerWidth - 12 ? x - w - 24 : x + 24)}px`
     box.style.top = `${Math.max(12, Math.min(y - H / 2, innerHeight - H - 12))}px`
     const frame = box.querySelector('iframe') as HTMLIFrameElement, mine = box
