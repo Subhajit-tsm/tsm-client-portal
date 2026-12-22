@@ -527,4 +527,3 @@ details.how ul{margin:4px 0 0;padding-left:20px;line-height:1.7}
 .pick-list [hidden]{display:none}
 .danger-zone{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}
 
-.new-badge{min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:9px;background:#ef4444;color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center;display:inline-block}

@@ -68,26 +68,21 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   });
   console.log(`organic: ${pages.length} Page(s), ${objects.filter((o) => o.platform === 'instagram').length} Instagram account(s)`);
 
-  // 2. Catalog + fetch choices.
-  const choice = new Map();
+  // 2. Catalog.
   const key = (o) => `${o.platform}:${o.object_id}`;
   if (db) {
-    const { count, error: e0 } = await db.from('api_organic_accounts').select('*', { count: 'exact', head: true });
+    const { error: e0 } = await db.from('api_organic_accounts').select('*', { count: 'exact', head: true });
     if (e0) { console.log(`organic skipped: ${e0.message} (migration 0018 not applied?)`); return 0; }
     const now = new Date().toISOString();
     const rows = objects.map((o) => ({
       platform: o.platform, object_id: o.object_id, name: o.name, page_id: o.page_id ?? null,
       followers: o.followers ?? null, synced_at: now, last_error: o.error ?? null,
-      ...(count === 0 ? { sync_choice: 'fetch' } : {}), // first ever discovery: fetch everything
     }));
     const { error } = await db.from('api_organic_accounts').upsert(rows, { onConflict: 'platform,object_id' });
     if (error) throw error;
-    const { data, error: e2 } = await db.from('api_organic_accounts').select('platform, object_id, sync_choice');
-    if (e2) throw e2;
-    for (const r of data) choice.set(`${r.platform}:${r.object_id}`, r.sync_choice);
-  } else for (const o of objects) choice.set(key(o), 'fetch');
+  }
 
-  // Organic has no Fetch/Skip choice: everything is fetched except accounts marked lost, directly or through a lost client.
+  // Everything is fetched except accounts marked lost, directly or through a lost client.
   const lost = new Set();
   if (db) {
     const [os, ln, cs] = await Promise.all([
@@ -95,6 +90,8 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
       db.from('organic_links').select('platform, object_id, client_id'),
       db.from('client_status').select('client_id').eq('status', 'lost'),
     ]);
+    const bad = os.error || ln.error || cs.error;
+    if (bad) throw bad; // without the lists, lost accounts would be fetched
     for (const r of os.data ?? []) lost.add(`${r.platform}:${r.object_id}`);
     const lostClients = new Set((cs.data ?? []).map((r) => r.client_id));
     for (const r of ln.data ?? []) if (lostClients.has(r.client_id)) lost.add(`${r.platform}:${r.object_id}`);

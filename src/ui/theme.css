@@ -93,7 +93,6 @@ body{background:var(--page);background-attachment:fixed;color:var(--ink)}
 .tip,.toast{background:#123B26;color:#fff}.toast button{color:#BDEBD3}
 .badge.n{background:var(--sunk)}
 .badge.info{background:var(--lime-soft);color:var(--lime-ink)}
-.new-badge{background:#B4496B}
 .trend .tg-s0,.trend .tg-s1{stop-color:var(--lime)}
 .split-row:first-child .track i{background:var(--lime)}
 .mono-av{background:var(--lime-soft);color:var(--lime-ink)}

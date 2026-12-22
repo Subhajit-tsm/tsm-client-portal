@@ -1002,7 +1002,7 @@ export async function getDaily(accountId: string, from: string, to: string): Pro
   }))
 }
 
-// Auto sync box: runs of the API sync (api_sync_runs, one row per account per run) from the last 36 hours, and how many accounts are set to Fetch.
+// Auto sync box: runs of the API sync (api_sync_runs, one row per account per run) from the last 36 hours, and how many accounts are fetched (all but lost ones; only a super admin can read which are lost).
 // Returns null before migration 0017 or on any read error, so the box falls back to the old agent log.
 export interface ApiRunRow { trigger: string; started_at: string; status: string; meta_ad_account_id: string | null }
 export async function listApiSyncToday(): Promise<{ runs: ApiRunRow[]; fetchTotal: number } | null> {
@@ -1011,10 +1011,10 @@ export async function listApiSyncToday(): Promise<{ runs: ApiRunRow[]; fetchTota
   const since = new Date(Date.now() - 36 * 3600 * 1000).toISOString()
   const [r, t] = await Promise.all([
     sb.from('api_sync_runs').select('trigger,started_at,status,meta_ad_account_id').gte('started_at', since).order('started_at', { ascending: false }).limit(1000),
-    sb.from('api_ad_accounts').select('meta_ad_account_id', { count: 'exact', head: true }).eq('sync_choice', 'fetch'),
+    sb.from('api_ad_accounts').select('meta_ad_account_id', { count: 'exact', head: true }),
   ])
   if (r.error || t.error) return null
-  return { runs: (r.data ?? []) as ApiRunRow[], fetchTotal: t.count ?? 0 }
+  return { runs: (r.data ?? []) as ApiRunRow[], fetchTotal: Math.max(0, (t.count ?? 0) - lostIds.size) }
 }
 
 export async function listSyncRuns(limit = 20): Promise<SyncRun[]> {
@@ -1468,11 +1468,10 @@ export interface ApiCompare {
   // One row per ad account for [from, to]: MCP totals, API totals, and the difference (API minus MCP).
   // in_db: known to the portal (clients or the MCP access list). bm_status: Meta account_status from the Business Manager
   // (null until the API sync has seen the account). mcp_state: what the MCP access check said (null = never checked).
-  rows: { in_db: boolean; bm_status: number | null; mcp_state: string | null; choice: SyncChoice | null; meta_ad_account_id: string; mcp_spend: number; api_spend: number; spend_diff: number; mcp_results: number; api_results: number; results_diff: number }[]
+  rows: { in_db: boolean; bm_status: number | null; mcp_state: string | null; meta_ad_account_id: string; mcp_spend: number; api_spend: number; spend_diff: number; mcp_results: number; api_results: number; results_diff: number }[]
   accounts: { meta_ad_account_id: string; name: string | null; account_status: number | null; disable_reason: number | null; balance: number | null; synced_at: string }[]
   runs: { id: string; trigger: string; meta_ad_account_id: string | null; started_at: string; status: string; flags: string[]; notes: string | null }[]
   names: Record<string, string> // ad account id -> client name, so the tab never shows an ID
-  choiceReady: boolean // migration 0018 applied: each account has a Fetch / Skip / Pending choice
   organic: OrganicAccount[] | null // null = migration 0018 not applied
 }
 // Test site (staging build): everything comes from the API sync tables, no MCP wording or comparison.
@@ -1497,8 +1496,8 @@ export async function listTopPosts(platforms: string[], from: string, to: string
 }
 // Made-up organic data for ?demo=1.
 const DEMO_ORG = [
-  { platform: 'instagram', object_id: 'demo-ig', name: 'DEMO Instagram', followers: 5640, sync_choice: 'fetch', last_error: null, synced_at: '2026-12-21T00:00:00Z' },
-  { platform: 'facebook', object_id: 'demo-fb', name: 'DEMO Facebook Page', followers: 2600, sync_choice: 'fetch', last_error: null, synced_at: '2026-12-21T00:00:00Z' },
+  { platform: 'instagram', object_id: 'demo-ig', name: 'DEMO Instagram', followers: 5640, last_error: null, synced_at: '2026-12-21T00:00:00Z' },
+  { platform: 'facebook', object_id: 'demo-fb', name: 'DEMO Facebook Page', followers: 2600, last_error: null, synced_at: '2026-12-21T00:00:00Z' },
 ] as unknown as OrganicAccount[]
 const DEMO_POSTS: TopPost[] = [
   { platform: 'instagram', post_id: '1', object_id: 'demo-ig', caption: 'DEMO: before and after', permalink: null, created_at: '2026-12-15T06:00:00Z', score: 1204 },
@@ -1539,24 +1538,24 @@ export async function listOrganicPostCounts(platform: 'facebook' | 'instagram'):
 }
 // Test site: every ad account the API sync knows plus every portal client, without totals (the dashboards hold the numbers).
 // balance, amount_spent and spend_cap are Meta's own ad account fields, already in major units (null = Meta gave none).
-export interface ApiAcct { id: string; name: string; bm_status: number | null; choice: SyncChoice | null; currency: string | null; client_id: string | null; portal: boolean; balance: number | null; amount_spent: number | null; spend_cap: number | null; funding_text: string | null }
+export interface ApiAcct { id: string; name: string; bm_status: number | null; currency: string | null; client_id: string | null; portal: boolean; balance: number | null; amount_spent: number | null; spend_cap: number | null; funding_text: string | null }
 export async function listApiAccounts(): Promise<{ accounts: ApiAcct[]; organic: OrganicAccount[] | null } | null> {
   if (isDemo()) return { accounts: [], organic: DEMO_ORG }
   const sb = db()
   const [a, c, o] = await Promise.all([
-    sb.from('api_ad_accounts').select('meta_ad_account_id,name,account_status,sync_choice,currency,balance,amount_spent,spend_cap,funding_text').limit(2000),
+    sb.from('api_ad_accounts').select('meta_ad_account_id,name,account_status,currency,balance,amount_spent,spend_cap,funding_text').limit(2000),
     sb.from('clients').select('id,name,meta_ad_account_id,portal_enabled').limit(2000),
-    sb.from('api_organic_accounts').select('platform,object_id,name,followers,sync_choice,last_error,synced_at').order('name').limit(2000),
+    sb.from('api_organic_accounts').select('platform,object_id,name,followers,last_error,synced_at').order('name').limit(2000),
   ])
   if (a.error || c.error) return null
   const bare = (id: unknown) => String(id ?? '').replace(/^act_/, '')
   const byId = new Map<string, ApiAcct>()
-  for (const x of (a.data ?? []) as { meta_ad_account_id: string; name: string | null; account_status: number | null; sync_choice?: SyncChoice | null; currency: string | null; balance: number | string | null; amount_spent: number | string | null; spend_cap: number | string | null; funding_text?: string | null }[])
-    byId.set(bare(x.meta_ad_account_id), { id: bare(x.meta_ad_account_id), name: x.name || '', bm_status: x.account_status, choice: x.sync_choice ?? null, currency: x.currency, client_id: null, portal: false, balance: optNum(x.balance), amount_spent: optNum(x.amount_spent), spend_cap: optNum(x.spend_cap), funding_text: x.funding_text ?? null })
+  for (const x of (a.data ?? []) as { meta_ad_account_id: string; name: string | null; account_status: number | null; currency: string | null; balance: number | string | null; amount_spent: number | string | null; spend_cap: number | string | null; funding_text?: string | null }[])
+    byId.set(bare(x.meta_ad_account_id), { id: bare(x.meta_ad_account_id), name: x.name || '', bm_status: x.account_status, currency: x.currency, client_id: null, portal: false, balance: optNum(x.balance), amount_spent: optNum(x.amount_spent), spend_cap: optNum(x.spend_cap), funding_text: x.funding_text ?? null })
   for (const x of (c.data ?? []) as { id: string; name: string | null; meta_ad_account_id: string | null; portal_enabled: boolean }[]) {
     const id = bare(x.meta_ad_account_id)
     if (!id) continue
-    const r = byId.get(id) ?? { id, name: '', bm_status: null, choice: null, currency: null, client_id: null, portal: false, balance: null, amount_spent: null, spend_cap: null, funding_text: null }
+    const r = byId.get(id) ?? { id, name: '', bm_status: null, currency: null, client_id: null, portal: false, balance: null, amount_spent: null, spend_cap: null, funding_text: null }
     r.client_id = x.id; r.portal = !!x.portal_enabled; if (x.name) r.name = x.name
     byId.set(id, r)
   }
@@ -1597,8 +1596,7 @@ export async function setOrganicLost(items: { platform: string; object_id: strin
     if (error) fail('Could not mark active', error)
   }
 }
-export type SyncChoice = 'fetch' | 'skip' | 'pending'
-export interface OrganicAccount { platform: 'facebook' | 'instagram'; object_id: string; name: string | null; followers: number | null; sync_choice: SyncChoice; last_error: string | null; synced_at: string }
+export interface OrganicAccount { platform: 'facebook' | 'instagram'; object_id: string; name: string | null; followers: number | null; last_error: string | null; synced_at: string }
 // Admin only. Returns null when migration 0017 is not applied or not readable.
 export async function listApiCompare(from: string, to: string): Promise<ApiCompare | null> {
   if (isDemo()) return null
@@ -1619,14 +1617,12 @@ export async function listApiCompare(from: string, to: string): Promise<ApiCompa
     }
   }
   const [mcp, api] = await Promise.all([totals('meta_daily_insights'), totals('api_daily_insights')])
-  const [a, r, cl, ma, ch, org] = await Promise.all([
+  const [a, r, cl, ma, org] = await Promise.all([
     sb.from('api_ad_accounts').select('meta_ad_account_id,name,account_status,disable_reason,balance,synced_at').order('name'),
     sb.from('api_sync_runs').select('id,trigger,meta_ad_account_id,started_at,status,flags,notes').order('started_at', { ascending: false }).limit(20),
     sb.from('clients').select('meta_ad_account_id,name'),
     sb.from('meta_account_access').select('meta_ad_account_id,name,access_state'),
-    // Separate reads so the tab still works before migration 0018 adds these.
-    sb.from('api_ad_accounts').select('meta_ad_account_id,sync_choice'),
-    sb.from('api_organic_accounts').select('platform,object_id,name,followers,sync_choice,last_error,synced_at').order('platform').order('name'),
+    sb.from('api_organic_accounts').select('platform,object_id,name,followers,last_error,synced_at').order('platform').order('name'),
   ])
   if (!mcp || !api || a.error || r.error) return null
   const bare = (id: unknown) => String(id).replace(/^act_/, '')
@@ -1635,25 +1631,17 @@ export async function listApiCompare(from: string, to: string): Promise<ApiCompa
   const mcpState = new Map<string, string>()
   for (const c of (cl.data ?? []) as { meta_ad_account_id: string; name: string | null }[]) { inDb.add(bare(c.meta_ad_account_id)); if (c.name) names[bare(c.meta_ad_account_id)] = c.name }
   for (const x of (ma.data ?? []) as { meta_ad_account_id: string; name: string | null; access_state: string }[]) { inDb.add(bare(x.meta_ad_account_id)); mcpState.set(bare(x.meta_ad_account_id), x.access_state); if (x.name && !names[bare(x.meta_ad_account_id)]) names[bare(x.meta_ad_account_id)] = x.name }
-  const choice = new Map<string, SyncChoice>()
-  for (const x of (ch.error ? [] : ch.data ?? []) as { meta_ad_account_id: string; sync_choice: SyncChoice }[]) choice.set(x.meta_ad_account_id, x.sync_choice)
   const bm = new Map<string, number | null>()
   for (const x of (a.data ?? []) as { meta_ad_account_id: string; name: string | null; account_status: number | null }[]) { bm.set(x.meta_ad_account_id, x.account_status); if (x.name && !names[x.meta_ad_account_id]) names[x.meta_ad_account_id] = x.name }
   // Every account we know from any source: the portal database, the MCP access list, and the Business Manager.
   const ids = new Set<string>([...inDb, ...bm.keys(), ...mcp.keys(), ...api.keys()])
   const rows: ApiCompare['rows'] = [...ids].map((id) => {
     const m = mcp.get(id) ?? { spend: 0, results: 0 }, p = api.get(id) ?? { spend: 0, results: 0 }
-    return { in_db: inDb.has(id), bm_status: bm.get(id) ?? null, mcp_state: mcpState.get(id) ?? null, choice: choice.get(id) ?? null, meta_ad_account_id: id, mcp_spend: m.spend, api_spend: p.spend, spend_diff: Math.round((p.spend - m.spend) * 100) / 100, mcp_results: m.results, api_results: p.results, results_diff: p.results - m.results }
+    return { in_db: inDb.has(id), bm_status: bm.get(id) ?? null, mcp_state: mcpState.get(id) ?? null, meta_ad_account_id: id, mcp_spend: m.spend, api_spend: p.spend, spend_diff: Math.round((p.spend - m.spend) * 100) / 100, mcp_results: m.results, api_results: p.results, results_diff: p.results - m.results }
   })
   rows.sort((x, y) => (names[x.meta_ad_account_id] ?? '~').localeCompare(names[y.meta_ad_account_id] ?? '~'))
   return { from, to, rows, accounts: (a.data ?? []) as ApiCompare['accounts'], runs: (r.data ?? []) as ApiCompare['runs'], names,
-    choiceReady: !ch.error, organic: org.error ? null : (org.data ?? []) as OrganicAccount[] }
-}
-// Admin: fetch or skip an ad account / Page / Instagram account in the API sync (migration 0018, set_sync_choice).
-export async function setSyncChoice(kind: 'ad_account' | 'organic', id: string, choice: 'fetch' | 'skip', platform?: string): Promise<{ ok: boolean; message: string }> {
-  const { error } = await db().rpc('set_sync_choice', { p_kind: kind, p_id: id, p_choice: choice, p_platform: platform ?? null })
-  if (error) return { ok: false, message: error.message }
-  return { ok: true, message: choice === 'fetch' ? 'Will be fetched from the next sync.' : 'Will be skipped from the next sync.' }
+    organic: org.error ? null : (org.data ?? []) as OrganicAccount[] }
 }
 // Admin: ask GitHub Actions to run the API sync now (the force fetch). Separate from the live Refresh button.
 export async function triggerApiSync(mode: 'manual' | 'backfill', range?: string, scope?: 'ads' | 'organic'): Promise<{ ok: boolean; message: string }> {

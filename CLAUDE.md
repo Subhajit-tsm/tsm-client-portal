@@ -87,7 +87,8 @@ How the dashboard picks numbers (`src/data.ts`):
 ## Open work
 
 000. **Phase 1 fast sync + organic: MERGED to `main` 18 Dec 2026 (PR 9 into dev, PR 8 into main); the 12 am / 12 pm IST schedule is now active. Full handoff: `HANDOFF-2026-12-18-meta-api-sync.md`.** Sync fetches every ad account in the
-   Business Manager except ones set to Skip; a newly seen account is Pending until an admin picks Fetch or Skip (API compare tab).
+   Business Manager except accounts of clients marked lost (Clients & access, super admin). The Fetch / Skip choice was removed 22 Dec 2026 on `dev`; column `sync_choice` is unused.
+   The scheduled run uses the sync code on `main`, which ignores the lost marking until `dev` is merged.
    4 accounts in parallel, usage-header throttling, async report jobs for ranges over 93 days. Organic Facebook Page + Instagram
    daily metrics and posts (`sync/organic.mjs`). Migration `0018_fetch_choice_and_organic.sql` APPLIED to live 17 Dec 2026 (Sam approved).
    First real run 17 Dec: ads 103/103 in 41 s, organic 219 accounts in ~4 min, 5 min 46 s total; organic tables 4 MB. Organic needs the system user token to have

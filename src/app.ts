@@ -4,7 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
-  apiCompareEnabled, apiOnly, listOrganicTotals, listOrganicPostCounts, getDailyAll, listTopPosts, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
+  apiCompareEnabled, apiOnly, listOrganicTotals, listOrganicPostCounts, getDailyAll, listTopPosts, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, listApiCompare, triggerApiSync,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -74,8 +74,6 @@ const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '
 const i3d = (k: string, s = 28) => (ICONS[k] ? `<span class="ic-chip" style="width:${s}px;height:${s}px;font-size:${Math.round(s * 0.6)}px">${ph(ICONS[k])}</span>` : '');
 const ph = (n: string, cls = '') => `<i class="ph ph-${n} ${cls}" aria-hidden="true"></i>`;
 // Facebook and Instagram logos side by side (sidebar entry of the test site).
-// Red dot with a number, like a chat app: accounts the sync found that are waiting for a Fetch or Skip choice.
-const newBadge = (n?: number) => (n ? `<span class="new-badge" title="${n} new ${n === 1 ? 'account' : 'accounts'} waiting for your choice" aria-label="${n} new ${n === 1 ? 'account' : 'accounts'} waiting for your choice">${n}</span>` : '');
 const FBIG_ICON = '<span class="brand-ic"><svg width="26" height="24" viewBox="0 0 26 24" aria-hidden="true"><circle cx="8" cy="12" r="7.5" fill="#1877F2"/><path fill="#fff" d="M9.1 19.5v-6.2h2.1l.3-2.4H9.1V9.4c0-.7.2-1.2 1.2-1.2h1.3V6.1c-.2 0-1-.1-1.9-.1-1.9 0-3.1 1.100-3.1 3.200v1.700H4.600v2.400h2v6.200z"/><defs><linearGradient id="ig" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#FEDA75"/><stop offset=".35" stop-color="#FA7E1E"/><stop offset=".6" stop-color="#D62976"/><stop offset="1" stop-color="#4F5BD5"/></linearGradient></defs><rect x="14" y="8" width="11" height="11" rx="3.200" fill="url(#ig)"/><circle cx="19.500" cy="13.500" r="2.500" fill="none" stroke="#fff" stroke-width="1.100"/><circle cx="22.200" cy="10.700" r=".7" fill="#fff"/></svg></span>';
 const brand = (k: keyof typeof ASSET, crop?: boolean) => `<span class="brand-ic ${crop ? 'crop' : ''}"><img src="${ASSET[k]}" alt="" height="24"></span>`;
 const errMsg = (e: unknown) => (e && (e as Error).message) || String(e) || 'Something went wrong.';
@@ -700,8 +698,8 @@ function sidebar() {
       <button class="nav-item press ${state.view === 'home' ? 'active' : ''}" data-go="home" title="Home">${i3d('house', 24)}<span class="lbl">Home</span></button>
       <button class="nav-item press" data-toggle="proj" aria-expanded="${projOpen}" aria-controls="subnav-proj" title="Projects">${i3d('folder', 24)}<span class="lbl">Projects</span>${ph('caret-down', 'caret')}</button>
       <div class="subnav" id="subnav-proj" ${projOpen ? '' : 'hidden'}>
-        <button class="nav-item press ${(apiOnly ? ['apimeta', 'client'] : ['meta', 'client']).includes(state.view) ? 'active' : ''}" data-go="${apiOnly ? 'apimeta' : 'meta'}" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${apiOnly ? (state.apiAccts?.accounts.filter((m: ApiAcct) => m.bm_status !== null).length ?? '') : clientList().length}</span>${apiOnly ? newBadge(state.apiAccts?.accounts.filter((m: ApiAcct) => m.bm_status !== null && m.choice === 'pending').length) : ''}</button>
-        ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${FBIG_ICON}<span class="lbl">Organic</span><span class="count">${state.apiAccts?.organic?.length ?? ''}</span>${newBadge(state.apiAccts?.organic?.filter((o: any) => o.sync_choice === 'pending').length)}</button>` : ''}
+        <button class="nav-item press ${(apiOnly ? ['apimeta', 'client'] : ['meta', 'client']).includes(state.view) ? 'active' : ''}" data-go="${apiOnly ? 'apimeta' : 'meta'}" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${apiOnly ? (state.apiAccts?.accounts.filter((m: ApiAcct) => m.bm_status !== null).length ?? '') : clientList().length}</span></button>
+        ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${FBIG_ICON}<span class="lbl">Organic</span><span class="count">${state.apiAccts?.organic?.length ?? ''}</span></button>` : ''}
         <span class="nav-item is-soon" title="Google Ads, coming soon">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
         <span class="nav-item is-soon" title="SEO, coming soon">${brand('seo', true)}<span class="lbl">SEO</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
       </div>
@@ -1401,7 +1399,6 @@ function apiCompareTab() {
     ['db', 'In our database', (m) => m.in_db],
     ['bmonly', 'Only in Business Manager', (m) => !m.in_db && m.bm_status !== null],
     ['gap', "MCP can't read, API can", (m) => m.bm_status !== null && !!m.mcp_state && m.mcp_state !== 'accessible'],
-    ...(c.choiceReady ? [['pending', 'Waiting for your choice', (m: any) => m.choice === 'pending'] as [string, string, (m: any) => boolean]] : []),
     ['all', 'All', () => true],
   ];
   const fl = FILTERS.find((f) => f[0] === state.apiFilter) || FILTERS[0];
@@ -1411,9 +1408,6 @@ function apiCompareTab() {
   const bmCell = (m: any) => (m.bm_status !== null ? `<span class="badge ${m.bm_status === 1 || m.bm_status === 201 ? 'good' : 'care'}">${esc(BM_STATUS[m.bm_status] || 'Status ' + m.bm_status)}</span>` : bmLoaded ? '<span class="badge n">Not in Business Manager</span>' : '—');
   const mcpCell = (m: any) => { const s = m.mcp_state ? MA_STATES[m.mcp_state] || MA_STATES.unknown : null; return s ? `<span class="badge ${s.cls}">${esc(s.label)}</span>` : '—'; };
   const badge = (v: number, tol: number) => (Math.abs(v) > tol ? `<span class="badge bad">${v > 0 ? '+' : ''}${v}</span>` : '<span class="badge good">0</span>');
-  // Fetch / Skip switch. New accounts arrive as Pending and are not fetched until an admin picks.
-  const choiceCell = (kind: string, id: string, ch: string | null, platform = '') => (!c.choiceReady ? '—' :
-    `<div class="seg" role="group" aria-label="Fetch data">${ch === 'pending' ? '<span class="badge care">New</span> ' : ''}${['fetch', 'skip'].map((v) => `<button class="press" data-syncchoice="${v}" data-kind="${kind}" data-id="${esc(id)}" data-platform="${esc(platform)}" aria-pressed="${ch === v}" ${state.apiBusy ? 'disabled' : ''}>${v === 'fetch' ? 'Fetch' : 'Skip'}</button>`).join('')}</div>`);
   const ago = (t: string) => new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   return `<section class="card">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><label class="sub">From <input type="date" data-apirange="from" value="${esc(c.from)}" max="${esc(c.to)}"></label><label class="sub">To <input type="date" data-apirange="to" value="${esc(c.to)}" min="${esc(c.from)}"></label></div>
@@ -1421,9 +1415,9 @@ function apiCompareTab() {
     ${bmLoaded ? '' : '<p class="sub" style="margin:8px 0">The Business Manager column fills after the first real API sync (dry runs save nothing).</p>'}
     <p class="sub" style="margin:12px 0"><b>${shown.length}</b> accounts shown · <b style="color:${bad.length ? 'var(--bad, #b42318)' : 'inherit'}">${bad.length}</b> with a difference (spend over ₹1 or any results difference)</p>
     <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now (API)</button><button class="btn btn-ghost btn-sm press" data-apisync="backfill" ${state.apiBusy ? 'disabled' : ''}>Backfill older months</button></div>
-    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Fetch data</th><th>Meta (Business Manager)</th><th>MCP</th><th>MCP spend</th><th>API spend</th><th>Diff</th><th>MCP results</th><th>API results</th><th>Diff</th></tr></thead><tbody>${shown.map((m: any) => `<tr><td>${esc(nm.get(m.meta_ad_account_id))}</td><td>${m.bm_status !== null ? choiceCell('ad_account', m.meta_ad_account_id, m.choice) : '—'}</td><td>${bmCell(m)}</td><td>${mcpCell(m)}</td><td>${num(m.mcp_spend)}</td><td>${m.api_spend || m.api_results ? num(m.api_spend) : '—'}</td><td>${badge(m.spend_diff, 1)}</td><td>${m.mcp_results}</td><td>${m.api_spend || m.api_results ? m.api_results : '—'}</td><td>${badge(m.results_diff, 0)}</td></tr>`).join('')}<tr><td><b>Total</b></td><td></td><td></td><td></td><td><b>${num(sum('mcp_spend'))}</b></td><td><b>${num(sum('api_spend'))}</b></td><td>${badge(Math.round(sum('spend_diff') * 100) / 100, 1)}</td><td><b>${sum('mcp_results')}</b></td><td><b>${sum('api_results')}</b></td><td>${badge(sum('results_diff'), 0)}</td></tr></tbody></table></div>` : '<p class="empty-note">No data in this range. Run "Fetch now (API)" or pick other dates.</p>'}
+    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th><th>MCP</th><th>MCP spend</th><th>API spend</th><th>Diff</th><th>MCP results</th><th>API results</th><th>Diff</th></tr></thead><tbody>${shown.map((m: any) => `<tr><td>${esc(nm.get(m.meta_ad_account_id))}</td><td>${bmCell(m)}</td><td>${mcpCell(m)}</td><td>${num(m.mcp_spend)}</td><td>${m.api_spend || m.api_results ? num(m.api_spend) : '—'}</td><td>${badge(m.spend_diff, 1)}</td><td>${m.mcp_results}</td><td>${m.api_spend || m.api_results ? m.api_results : '—'}</td><td>${badge(m.results_diff, 0)}</td></tr>`).join('')}<tr><td><b>Total</b></td><td></td><td></td><td><b>${num(sum('mcp_spend'))}</b></td><td><b>${num(sum('api_spend'))}</b></td><td>${badge(Math.round(sum('spend_diff') * 100) / 100, 1)}</td><td><b>${sum('mcp_results')}</b></td><td><b>${sum('api_results')}</b></td><td>${badge(sum('results_diff'), 0)}</td></tr></tbody></table></div>` : '<p class="empty-note">No data in this range. Run "Fetch now (API)" or pick other dates.</p>'}
     <h3 style="margin:20px 0 8px">Facebook Pages and Instagram (organic)</h3>
-    ${c.organic === null ? '<p class="sub">Organic tables are not set up yet (migration 0018 not applied).</p>' : c.organic.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Platform</th><th>Followers</th><th>Fetch data</th><th>Access</th></tr></thead><tbody>${c.organic.map((o: any) => `<tr><td>${esc(o.name || 'Unnamed')}</td><td>${o.platform === 'facebook' ? 'Facebook' : 'Instagram'}</td><td>${o.followers ?? '—'}</td><td>${choiceCell('organic', o.object_id, o.sync_choice, o.platform)}</td><td>${o.last_error ? `<span class="badge care" title="${esc(o.last_error)}">No access</span>` : '<span class="badge good">OK</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No Pages found yet. They appear after the first organic sync.</p>'}
+    ${c.organic === null ? '<p class="sub">Organic tables are not set up yet (migration 0018 not applied).</p>' : c.organic.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Platform</th><th>Followers</th><th>Access</th></tr></thead><tbody>${c.organic.map((o: any) => `<tr><td>${esc(o.name || 'Unnamed')}</td><td>${o.platform === 'facebook' ? 'Facebook' : 'Instagram'}</td><td>${o.followers ?? '—'}</td><td>${o.last_error ? `<span class="badge care" title="${esc(o.last_error)}">No access</span>` : '<span class="badge good">OK</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No Pages found yet. They appear after the first organic sync.</p>'}
     <h3 style="margin:20px 0 8px">Recent API runs</h3>
     ${c.runs.length ? `<ul class="split-list">${c.runs.map((r: any) => `<li><span class="nm">${esc(r.meta_ad_account_id ? nm.get(r.meta_ad_account_id) : 'All accounts')} ·${esc(r.trigger)} · ${esc(r.status)}${r.flags?.length ? ' · ' + esc(r.flags.join(', ')) : ''}</span><span class="vl">${esc(ago(r.started_at))}</span></li>`).join('')}</ul>` : '<p class="sub">No runs yet.</p>'}
   </section>`;
@@ -1439,9 +1433,6 @@ function loadRangeDefaults() {
   if (!state.apiFrom) state.apiFrom = ist(Date.now() - 7 * 864e5);
 }
 const BM_STATUS: Record<number, string> = { 1: 'Active', 2: 'Disabled', 3: 'Unsettled', 7: 'Risk review', 9: 'Grace period', 100: 'Pending closure', 101: 'Closed', 201: 'Active', 202: 'Closed' };
-const choiceSeg = (kind: string, id: string, ch: string | null, platform = '') =>
-  `<div class="seg" role="group" aria-label="Fetch data">${ch === 'pending' ? '<span class="badge care">New</span> ' : ''}${['fetch', 'skip'].map((v) => `<button class="press" data-syncchoice="${v}" data-kind="${kind}" data-id="${esc(id)}" data-platform="${esc(platform)}" aria-pressed="${ch === v}" ${state.apiBusy ? 'disabled' : ''}>${v === 'fetch' ? 'Fetch' : 'Skip'}</button>`).join('')}</div>`;
-
 // Prepaid or postpaid, read from Meta's funding text (prepaid accounts show "Available balance"); null when Meta gives no text.
 function payType(m: ApiAcct): 'prepaid' | 'postpaid' | null {
   if (!m.funding_text) return null;
@@ -1454,9 +1445,8 @@ function viewApiMeta() {
   if (d === null) return '<h1 class="h1">Meta Ads</h1><p class="sub">Account list not available.</p>';
   const FILTERS: [string, string, (m: ApiAcct) => boolean][] = [
     ['all', 'All accounts', () => true],
-    ['fetch', 'Fetching', (m) => m.choice === 'fetch'],
-    ['skip', 'Skipped', (m) => m.choice === 'skip'],
-    ['pending', 'Waiting for your choice', (m) => m.choice === 'pending'],
+    ['active', 'Active', (m) => !isLost(m.client_id)],
+    ['lost', 'Lost, not fetched', (m) => isLost(m.client_id)],
   ];
   const fl = FILTERS.find((f) => f[0] === state.apiFilter) || FILTERS[0];
   const q = String(state.q || '').trim().toLowerCase();
@@ -1472,11 +1462,11 @@ function viewApiMeta() {
     <div class="mads-bar"><label class="big-search">${ph('magnifying-glass')}<input type="search" data-apiq placeholder="Search by account name or ID" value="${esc(state.apiQ)}" aria-label="Search accounts"></label>
       <label class="mads-range"><span>Fetch dates</span><select data-fetchrange>${range.map(([v, l]) => `<option value="${v}"${v === state.fetchRange ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <button class="btn btn-dark press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>${state.apiBusy ? 'Starting…' : 'Fetch now'}</button></div>
-    <p class="sub" style="margin:-8px 0 14px">Fetch now runs the sync: it reads the chosen dates from Meta again and saves them. The dashboards then show the saved data.</p>
-    <div class="chips" role="group" aria-label="Which accounts">${FILTERS.map((f) => `<button class="press" data-apifilter="${f[0]}" aria-pressed="${f[0] === fl[0]}">${f[1]} (${accts.filter(f[2]).length})</button>`).join('')}</div>
+    <p class="sub" style="margin:-8px 0 14px">Fetch now runs the sync: it reads the chosen dates from Meta again and saves them. Accounts marked lost in Clients &amp; access are not fetched. The dashboards then show the saved data.</p>
+    ${isSuper() && lostEnabled ? `<div class="chips" role="group" aria-label="Which accounts">${FILTERS.map((f) => `<button class="press" data-apifilter="${f[0]}" aria-pressed="${f[0] === fl[0]}">${f[1]} (${accts.filter(f[2]).length})</button>`).join('')}</div>` : ''}
     ${isAdmin() ? `<div class="chips" role="group" aria-label="Payment type" style="margin-top:8px"><span class="sub" style="align-self:center">Payment type</span>${PAYS.map(([v, l]) => `<button class="press" data-apipay="${v}" aria-pressed="${v === payOf}">${l} (${accts.filter(fl[2]).filter((m: ApiAcct) => v === 'all' || payType(m) === v).length})</button>`).join('')}</div>` : ''}
     <div style="height:12px"></div>
-    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th>${isAdmin() ? `<th>Payment</th><th title="Meta's balance field: the amount currently owed or held on the account">Balance</th><th title="Prepaid accounts: the available balance as Meta shows it">Available funds</th><th>Amount spent</th><th>Spend cap</th>` : ''}<th>Fetch data</th></tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr class="row-link" data-openapi="${esc(m.id)}"><td>${esc(m.name)}</td><td>${bm(m)}</td>${isAdmin() ? `<td>${payType(m) ? `<span class="badge ${payType(m) === 'prepaid' ? 'good' : 'n'}">${payType(m) === 'prepaid' ? 'Prepaid' : 'Postpaid'}</span>` : '<span class="muted">—</span>'}</td><td>${inr2(m.balance, m.currency || 'INR')}</td><td>${m.funding_text ? esc(m.funding_text) : '<span class="muted">—</span>'}</td><td>${inr2(m.amount_spent, m.currency || 'INR')}</td><td>${m.spend_cap == null ? '<span class="muted">No cap</span>' : inr2(m.spend_cap, m.currency || 'INR')}</td>` : ''}<td>${m.choice ? choiceSeg('ad_account', m.id, m.choice) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
+    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th>${isAdmin() ? `<th>Payment</th><th title="Meta's balance field: the amount currently owed or held on the account">Balance</th><th title="Prepaid accounts: the available balance as Meta shows it">Available funds</th><th>Amount spent</th><th>Spend cap</th>` : ''}</tr></thead><tbody>${shown.map((m: ApiAcct) => `<tr class="row-link" data-openapi="${esc(m.id)}"><td>${esc(m.name)}${isLost(m.client_id) ? ' <span class="badge bad">Lost</span>' : ''}</td><td>${bm(m)}</td>${isAdmin() ? `<td>${payType(m) ? `<span class="badge ${payType(m) === 'prepaid' ? 'good' : 'n'}">${payType(m) === 'prepaid' ? 'Prepaid' : 'Postpaid'}</span>` : '<span class="muted">—</span>'}</td><td>${inr2(m.balance, m.currency || 'INR')}</td><td>${m.funding_text ? esc(m.funding_text) : '<span class="muted">—</span>'}</td><td>${inr2(m.amount_spent, m.currency || 'INR')}</td><td>${m.spend_cap == null ? '<span class="muted">No cap</span>' : inr2(m.spend_cap, m.currency || 'INR')}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts in this list.</p>'}
   </section></div>`;
 }
 
@@ -2468,12 +2458,6 @@ document.addEventListener('click', (e) => {
     addToPortal({ meta_ad_account_id: row.id, name: row.name, currency: row.currency })
       .then(async () => { state.apiAccts = await listApiAccounts(); await ensureData(true); const r = state.apiAccts?.accounts.find((x: ApiAcct) => x.id === row.id); if (r?.client_id) go(r.client_id); })
       .catch((e) => toast(errMsg(e), 'error'));
-    return;
-  }
-  if (d.syncchoice) {
-    state.apiBusy = true; render();
-    setSyncChoice(d.kind as any, d.id, d.syncchoice as any, d.platform || undefined).then((r) => toast(r.message)).catch(() => toast('Could not save the choice'))
-      .finally(() => { state.apiBusy = false; if (apiOnly) { state.apiAccts = undefined; state.orgTotals = {}; navigate(state.view); } else { state.apiCmp = undefined; loadApiCmp(); } render(); });
     return;
   }
   if (d.apisync) {
