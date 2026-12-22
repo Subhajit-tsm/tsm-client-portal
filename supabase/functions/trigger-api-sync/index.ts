@@ -1,6 +1,6 @@
 // trigger-api-sync: admin-only "force fetch" for the Meta API sync (test track).
-// Starts the GitHub Actions workflow meta-sync.yml on the dev branch. Separate from trigger-sync,
-// which still starts the MCP agent for the live portal.
+// Starts the GitHub Actions workflow meta-sync.yml on the dev branch. This is the only sync:
+// the old MCP agent and its trigger-sync function were removed in Dec 2026.
 // Secrets: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY (auto-injected),
 //          GITHUB_TOKEN (fine-grained, Actions: read and write on this repo only), GITHUB_REPO (owner/name),
 //          GITHUB_REF (optional, default dev).

@@ -3,9 +3,9 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange, takeSignOutReason,
-  listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
-  apiCompareEnabled, apiOnly, listOrganicTotals, listOrganicPostCounts, getDailyAll, listTopPosts, listAccountPosts, IG_NEW_FOLLOWERS_FROM, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, listApiCompare, triggerApiSync,
-  getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
+  listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, isLost, lostEnabled, loadLost, setClientsLost, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
+  apiOnly, listOrganicTotals, listOrganicPostCounts, getDailyAll, listTopPosts, listAccountPosts, IG_NEW_FOLLOWERS_FROM, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, triggerApiSync,
+  hasDailyData, getDataBounds, getRecentCampaignStatus, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
 
@@ -35,9 +35,9 @@ const PRESETS: Record<string, { label: string; days?: number }> = {
   lm: { label: 'Last month' },
   life: { label: 'Lifetime' }, // daily mode only: first to last date with data
 };
-// Snapshot mode (no daily rows) offers only the synced 28-day window.
+// With no daily rows at all, only this range is offered.
 const LIVE_PRESET = '28d';
-// Daily mode: the account has rows in meta_daily_insights, so every range is real.
+// Daily mode: the account has rows in api_daily_insights, so every range is real.
 // state.daily / state.bounds are filled by loadDailyFlags() before the picker is drawn.
 const dailyMode = (): boolean => {
   if (isDemo()) return false;
@@ -64,7 +64,7 @@ const NOUN: Record<string, { s: string; p: string; P: string; icon: string }> = 
   messages: { s: 'conversation', p: 'conversations', P: 'Conversations', icon: 'message' },
   results: { s: 'result', p: 'results', P: 'Results', icon: 'chart' },
 };
-const COOLDOWN_MS = 10 * 60 * 1000; // matches the server-side cooldown in trigger-sync
+const COOLDOWN_MS = 10 * 60 * 1000; // matches the server-side cooldown in trigger-api-sync
 const ROW_TTL_MS = 2 * 60 * 1000;
 const DAY_MS = 864e5;
 const LOW_FUNDS_DAYS = 5;
@@ -135,12 +135,9 @@ const state: any = {
   accountId: null as string | null,
   preset: '30d',
   custom: null as { from: string; to: string } | null,
-  snapshot: null as SnapshotInfo | null, // live only: period of the latest synced snapshot
   daily: {} as Record<string, boolean>, // account id -> has daily campaign rows (live)
   bounds: {} as Record<string, { first: string | null; last: string | null }>, // account id -> first/last data date
   boundsAt: {} as Record<string, number>,
-  cobj: {} as Record<string, Map<string, string>>, // account id -> campaign id -> objective (campaign_status.objective, if that column exists)
-  cstatus: {} as Record<string, Map<string, string>>, // account id -> campaign id -> current Meta status (campaign_status table)
   recent: {} as Record<string, Map<string, string>>, // account id -> campaign id -> status, for campaigns with spend in the last 7 data days
   boundsErr: {} as Record<string, string>,
   metric: 'leads',
@@ -157,18 +154,15 @@ const state: any = {
   accessTab: 'people',
   canGroups: false, // an admin allowed to manage groups (a super admin always can)
   roleSettings: undefined as RoleSettings | null | undefined, // undefined = not loaded, null = migration 0011 not applied
-  metaAccess: undefined as MetaAccessRow[] | null | undefined, // undefined = not loaded, null = table missing
-  maFilter: 'all',
-  maQ: '', apiQ: '', socQ: '', fetchRange: 'last_7',
+  apiQ: '', socQ: '', fetchRange: 'last_7',
   orgTotals: {} as Record<string, any>,
   cliKind: 'meta' as 'meta' | 'facebook' | 'instagram', orgLinks: undefined as Map<string, string> | undefined | null, orgLost: undefined as Set<string> | undefined | null,
   apiAccts: undefined as any, // test site: undefined = loading, null = unavailable
   socMode: 'all' as 'all' | 'facebook' | 'instagram', socSel: null as string | null, orgPosts: {} as Record<string, any>, orgCounts: {} as Record<string, any>,
   menu: null as 'bell' | 'mail' | null, more: false,
-  apiCmp: undefined as any, // undefined = not loaded, null = migration 0017 not applied
   apiPay: 'all', apiStatus: 'all', // dropdown filters on the Meta Ads list: payment type and Business Manager status
   socShow: 50, acctPosts: {} as Record<string, any>, // Organic: accounts listed so far, and one account's posts by account and range
-  apiFilter: apiOnly ? 'all' : 'db', apiFrom: '', apiTo: '', // API compare date range (IST). Empty = last 30 days ending yesterday.
+  apiFilter: 'all', apiFrom: '', apiTo: '',
   apiBusy: false,
   actions: undefined as any, // undefined = not loaded, null = log table missing, array = rows
   modal: null as { kind: string; arg?: string } | null,
@@ -194,7 +188,7 @@ const logoSrc = () => (document.documentElement.dataset.theme === 'dark' ? ASSET
 {
   const dp = store.get('tsm.defaultRange');
   if (dp && PRESETS[dp]) state.preset = dp;
-  // Live: ensureData() drops to the 28-day snapshot if the account has no daily rows.
+  // Live: ensureData() drops to the last 28 days if the account has no daily rows.
   try { const n = JSON.parse(store.get('tsm.notif') || 'null'); if (n) state.notif = { ...state.notif, ...n }; } catch (e) { /* ignore */ }
 }
 
@@ -318,13 +312,6 @@ async function loadAllRows(plan: [string, string, string][], force: boolean) {
     for (const p of list) rowCache.set(rowKey(...p), { at: Date.now(), rows: all.get(p[0]) || [] });
   }));
 }
-async function loadSnapshotNote() {
-  if (isDemo()) return;
-  const a = currentAccount() || state.accounts[0];
-  if (!a) return;
-  try { state.snapshot = await getSnapshotInfo(a.id); }
-  catch (e) { console.warn('Could not load the data period:', e); state.snapshot = null; }
-}
 // Which accounts have daily rows, and their first/last dates. Bounds are re-read after 2 minutes.
 const BOUNDS_TTL_MS = 2 * 60 * 1000;
 // Returns false when any account's daily check failed. A failed account keeps its previous flag.
@@ -349,8 +336,7 @@ async function loadDailyFlags(force = false): Promise<boolean> {
         state.boundsAt[a.id] = now;
         const lastDay = state.bounds[a.id]?.last;
         if (wantStatus(a)) {
-          const [recent, cstatus] = await Promise.all([lastDay ? getRecentCampaignStatus(a.id, lastDay) : new Map(), getCampaignStatuses(a.id).catch(() => new Map())]);
-          state.recent[a.id] = recent; state.cstatus[a.id] = cstatus;
+          state.recent[a.id] = lastDay ? await getRecentCampaignStatus(a.id, lastDay) : new Map();
         }
         delete state.boundsErr[a.id];
       } catch (e) {
@@ -363,7 +349,7 @@ async function loadDailyFlags(force = false): Promise<boolean> {
 async function ensureData(force = false) {
   try {
     const dailyOk = await loadDailyFlags(force);
-    // Snapshot accounts only offer the synced 28-day window; drop any other choice.
+    // Without daily rows only the last 28 days are offered; drop any other choice.
     // Skipped when the daily check failed, so a transient error never resets the user's range.
     if (dailyOk && !isDemo() && !dailyMode() && (state.preset !== LIVE_PRESET || state.custom)) {
       state.preset = LIVE_PRESET;
@@ -371,7 +357,7 @@ async function ensureData(force = false) {
     }
     const plan = neededLoads();
     if (apiOnly && isAdmin() && !isDemo() && plan.length > 6) await loadAllRows(plan, force);
-    if (plan.length) await Promise.all([loadSnapshotNote(), ...plan.map(([a, f, t]) => loadRows(a, f, t, force && !(apiOnly && isAdmin() && plan.length > 6 && state.daily[a])))]);
+    if (plan.length) await Promise.all(plan.map(([a, f, t]) => loadRows(a, f, t, force && !(apiOnly && isAdmin() && plan.length > 6 && state.daily[a]))));
     state.dataError = dailyOk ? null : 'Could not check which accounts have daily data. Showing the last known view.';
   } catch (e) {
     state.dataError = errMsg(e);
@@ -488,31 +474,24 @@ function dayAgg(rows: DailyRow[] = []) {
 // so it is only current for campaigns with spend in the last 7 data days (state.recent). A campaign that
 // is stored as ACTIVE but has had no recent spend is shown as "No recent spend", never as Active.
 function campaignState(accId: string, c: any): { label: string; cls: string; icon: string; tip: string } | null {
-  if (isDemo() || (!c.status && !state.cstatus[accId]?.get(c.id))) return null;
-  const current = state.cstatus[accId]?.get(c.id); // checked by the agent every run, so always current
-  const fresh = current || state.recent[accId]?.get(c.id);
+  if (isDemo() || !c.status) return null;
+  const fresh = state.recent[accId]?.get(c.id);
   const st = (fresh || c.status || '').toUpperCase();
   if (['ARCHIVED', 'DELETED'].includes(st)) return { label: 'Closed', cls: 'bad', icon: 'arrow-down', tip: 'Archived or deleted in Meta' };
   if (st.includes('PAUSED')) return { label: 'Paused', cls: 'care', icon: 'pause', tip: 'Paused in Meta' };
   if (st === 'ACTIVE') {
     return fresh
-      ? { label: 'Active', cls: 'good', icon: 'arrow-up', tip: current ? 'Running in Meta (status checked on the last sync)' : 'Running in Meta, with spend in the last 7 days of data' }
+      ? { label: 'Active', cls: 'good', icon: 'arrow-up', tip: 'Running in Meta, with spend in the last 7 days of data' }
       : { label: 'No recent spend', cls: 'n', icon: 'minus', tip: 'Last stored as active, but no spend in the last 7 days of data. Meta status is only refreshed for campaigns that spend.' };
   }
   return null;
 }
-// Filter bucket of a campaign, from the same status sources as campaignState (agent-checked status first).
+// Filter bucket of a campaign, from the same status source as campaignState.
 // 'active' means running with a fresh status. A campaign stored as active but with no recent spend, or with an
 // unknown status, is neither active nor paused: it only appears under "Not active".
 type CampBucket = 'active' | 'paused' | 'archived' | 'deleted' | 'other';
-// Objective shown as 'Outcome Leads' -> 'Leads'. '-' when the agent has not stored one.
-const objLabel = (accId: string, cid: string) => {
-  const o = state.cobj[accId]?.get(cid);
-  return o ? o.replace(/^OUTCOME_/, '').toLowerCase().replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : '-';
-};
 function campaignBucket(accId: string, c: any): CampBucket {
-  const current = state.cstatus[accId]?.get(c.id);
-  const fresh = current || state.recent[accId]?.get(c.id);
+  const fresh = state.recent[accId]?.get(c.id);
   const st = (fresh || c.status || '').toUpperCase();
   if (st === 'ARCHIVED') return 'archived';
   if (st === 'DELETED') return 'deleted';
@@ -591,7 +570,7 @@ function todaySlots() {
       const status = rows.some((r) => r.status === 'running') ? 'running' : rows.some((r) => r.status === 'success') ? 'ok' : 'failed';
       return { id: k, trigger: 'scheduled', requested_by_email: null, started_at: rows[rows.length - 1].started_at, finished_at: null, status, note: null } as SyncRun;
     });
-    const todays = [...state.syncRuns, ...apiRuns].filter((r: SyncRun) => r.trigger === 'scheduled' && r.started_at && sameISTDay(new Date(r.started_at), now));
+    const todays = apiRuns.filter((r: SyncRun) => r.trigger === 'scheduled' && r.started_at && sameISTDay(new Date(r.started_at), now));
     const pick = (lo: number, hi: number) => todays
       .filter((r: SyncRun) => { const h = istHour(new Date(r.started_at)); return h >= lo && h < hi; })
       .sort((a: SyncRun, b: SyncRun) => (a.started_at < b.started_at ? 1 : -1))[0];
@@ -630,12 +609,6 @@ function kpi({ label, hint, formula, icon, value, delta, mode = 'up', hero, tone
 function demoPill() { return isDemo() ? `<span class="sample">${ph('flask')} DEMO DATA</span>` : ''; }
 function splash() { return `<div class="login"><div class="login-form"><p class="sub" role="status">Loading…</p></div></div>`; }
 
-// Live data is a fixed snapshot: say which period it covers and when it was synced.
-function snapshotNote() {
-  const s = state.snapshot as SnapshotInfo | null;
-  if (!s || !s.date_start || !s.date_stop) return '';
-  return `<p class="note" style="margin:12px 0 0">Data period: ${esc(fmtRange(parseISO(s.date_start), parseISO(s.date_stop)))} · synced ${fmtDT(s.synced_at)}</p>`;
-}
 // Test site: the sync log lists the API runs (one line per run, all accounts of that run folded together).
 function apiLogRows(): string {
   const groups = new Map<string, { at: string; trigger: string; ok: number; bad: number; running: number }>();
@@ -665,7 +638,7 @@ function datePop(where: string) {
    <div role="radiogroup" aria-label="Preset ranges">${Object.entries(presetOptions()).map(([k, p]) => `<button class="opt" role="radio" aria-checked="${state.preset === k && !state.custom}" data-preset="${k}" data-where="${where}">${p.label}${state.preset === k && !state.custom ? ph('check') : ''}</button>`).join('')}</div>
    ${canCustom ? `<hr><div class="pop-title" style="padding-top:0">Custom range</div><div class="custom"><label>From<input type="date" data-cfrom value="${s}"${minD ? ` min="${minD}"` : ''} max="${maxD}"></label><label>To<input type="date" data-cto value="${e}"${minD ? ` min="${minD}"` : ''} max="${maxD}"></label></div>
    <button class="apply press" data-apply-custom data-where="${where}" type="button">Apply custom range</button>` : ''}
-   ${span ? `<p class="note" style="margin:10px 4px 4px">Data available ${esc(fmtRange(parseISO(span.first), parseISO(span.last)))}</p>` : snapshotNote()}</div>`;
+   ${span ? `<p class="note" style="margin:10px 4px 4px">Data available ${esc(fmtRange(parseISO(span.first), parseISO(span.last)))}</p>` : ''}</div>`;
 }
 
 // Dropdown filter that opens like the date button. `attr` is the data attribute the click handler reads.
@@ -811,7 +784,7 @@ function refreshInner(label: string) {
     : left > 0 ? `${ph('clock-counter-clockwise')} Available in ${mins} min` : `${ph('arrows-clockwise')} ${label}`;
 }
 function refreshButton(label = 'Refresh all') {
-  if (!isAdmin()) return ''; // staff (admin and super admin) can start a sync (the trigger-sync function checks too)
+  if (!isAdmin()) return ''; // staff (admin and super admin) can start a sync (the trigger-api-sync function checks too)
   const left = Math.max(0, state.cooldownUntil - Date.now());
   const busy = state.refreshing || left > 0;
   return `<button class="btn btn-dark press" data-refresh data-label="${esc(label)}" ${busy ? 'disabled' : ''}>${refreshInner(label)}</button>`;
@@ -1275,8 +1248,8 @@ function viewAccess() {
   <div class="head"><div><h1>Clients &amp; access</h1><p class="sub">Who can sign in, and which ad accounts each person can see. Clients only ever see the accounts you tick for them.</p></div>
     <div class="head-actions"><button class="btn btn-dark press" data-modal="invite">${ph('user-plus')} Invite person</button></div></div>
   ${state.dataError ? notice(state.dataError) : ''}
-  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `${apiOnly ? '' : `<button class="press" data-tab="meta" aria-pressed="${state.accessTab === 'meta'}">Meta access</button>`}${apiCompareEnabled && !apiOnly ? `<button class="press" data-tab="apicmp" aria-pressed="${state.accessTab === 'apicmp'}">API compare</button>` : ''}<button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
-  ${state.accessTab === 'apicmp' && sup && apiCompareEnabled && !apiOnly ? apiCompareTab() : state.accessTab === 'meta' && sup && !apiOnly ? metaAccessTab() : state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
+  <div class="seg" role="group" aria-label="Show"><button class="press" data-tab="people" aria-pressed="${state.accessTab === 'people'}">People (${people ? people.length : '…'})</button><button class="press" data-tab="clients" aria-pressed="${state.accessTab === 'clients'}">Clients (${clients.length})</button>${sup ? `<button class="press" data-tab="admins" aria-pressed="${state.accessTab === 'admins'}">Admins</button><button class="press" data-tab="activity" aria-pressed="${state.accessTab === 'activity'}">Activity</button>` : ''}</div>
+  ${state.accessTab === 'admins' && sup ? adminsTab() : state.accessTab === 'activity' && sup ? activityTab() : state.accessTab === 'clients' ? clientsTab : peopleTab}</div>`;
 }
 
 // Test site: Clients tab sub-views. Meta Ads = the clients list; Facebook / Instagram = Pages linked to clients.
@@ -1363,86 +1336,6 @@ function adminsTab() {
     ${cards || '<p class="empty-note" style="margin-top:12px">No admins yet. Open a person in People and change their role to Admin.</p>'}`;
 }
 
-const MA_STATES: Record<string, { label: string; cls: string; tip?: string }> = {
-  accessible: { label: 'Accessible', cls: 'good' },
-  mcp_blocked: { label: 'Active in Meta, MCP can\'t read it yet', cls: 'info', tip: 'Meta Ads MCP rollout restriction, not an account problem' },
-  unsettled: { label: 'Unsettled', cls: 'care', tip: 'Payment owed to Meta' },
-  disabled: { label: 'Disabled', cls: 'bad', tip: 'Disabled by Meta' },
-  unqueryable: { label: 'Not queryable', cls: 'n', tip: 'Meta returned no data for this account' },
-  unknown: { label: 'Unknown', cls: 'n' },
-  lost: { label: 'Lost client', cls: 'bad' }, // super admin marking (client_status), not a Meta state
-};
-const stOf = (r: MetaAccessRow): string => (r.client_id && isLost(r.client_id) ? 'lost' : r.access_state);
-function metaAccessTab() {
-  const rows = state.metaAccess;
-  if (rows === undefined) return '<p class="sub" role="status">Loading…</p>';
-  if (rows === null) return '<p class="sub">The Meta access list is not available yet.</p>';
-  if (!rows.length) return '<p class="sub">No accounts checked yet. The list fills after the next sync run.</p>';
-  const acc = rows.filter((r) => stOf(r) === 'accessible').length;
-  const lostN = rows.filter((r) => stOf(r) === 'lost').length;
-  const blocked = rows.filter((r) => ['unsettled', 'unqueryable', 'disabled'].includes(stOf(r))).length;
-  const mcpN = rows.filter((r) => stOf(r) === 'mcp_blocked').length;
-  const notIn = rows.filter((r) => !r.client_id || !r.portal_enabled).length;
-  const q = state.maQ.trim().toLowerCase();
-  const list = rows.filter((r) => (state.maFilter === 'all' || stOf(r) === state.maFilter) && (!q || `${r.name || ''} ${r.meta_ad_account_id}`.toLowerCase().includes(q)));
-  const chips = [['all', 'All', rows.length], ...Object.entries(MA_STATES).map(([k, v]) => [k, v.label, rows.filter((r) => stOf(r) === k).length])].filter((c) => c[0] === 'all' || c[2] || state.maFilter === c[0]);
-  const ago = (t: string | null) => (t ? new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
-  return `<section class="card">
-    <p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> accounts seen · <b>${acc}</b> ${lostEnabled ? 'active and accessible' : 'accessible'}${lostEnabled ? ` · <b>${lostN}</b> lost clients` : ''} · <b>${blocked}</b> with an account problem (unsettled, disabled or not queryable) · <b>${mcpN}</b> MCP-restricted · <b>${notIn}</b> not in portal</p>
-    <div class="chips" role="group" aria-label="Filter by state">${chips.map(([k, l, n]) => `<button class="press" data-mafilter="${k}" aria-pressed="${state.maFilter === k}">${l} (${n})</button>`).join('')}</div>
-    <label class="field" style="margin:12px 0"><span class="sr">Search accounts</span><input type="search" data-maq placeholder="Search by name or ad account ID" value="${esc(state.maQ)}"></label>
-    ${list.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Ad account ID</th><th>State</th><th>90-day spend</th><th>Last checked</th><th>In portal</th></tr></thead><tbody>${list.map((r) => {
-      const st = MA_STATES[stOf(r)] || MA_STATES.unknown;
-      const inPortal = !!r.client_id && r.portal_enabled;
-      return `<tr><td><b style="font-weight:500">${esc(r.name || '—')}</b></td><td class="mono">${esc(r.meta_ad_account_id)}</td>
-      <td><span class="badge ${st.cls}" ${st.tip ? `title="${esc(st.tip)}"` : ''}>${esc(st.label)}</span>${r.state_note ? `<div class="sub" style="font-size:12px;margin-top:2px">${esc(r.state_note)}</div>` : ''}</td>
-      <td>${r.spend_90d == null ? '—' : inr(r.spend_90d, r.currency || 'INR')}</td><td>${esc(ago(r.checked_at))}</td>
-      <td>${inPortal ? '<span class="badge good">Yes</span>' : r.access_state === 'accessible' ? `<button class="btn btn-ghost btn-sm press" data-addportal="${esc(r.meta_ad_account_id)}">${ph('plus')} Add to portal</button>` : '<span class="badge n">No</span>'}</td></tr>`;
-    }).join('')}</tbody></table></div>` : '<p class="empty-note">No accounts match.</p>'}
-  </section>`;
-}
-// Test track: MCP data vs Meta API data, per account per month. Only on the staging build.
-function loadApiCmp() {
-  const ist = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-  if (!state.apiTo) state.apiTo = ist(Date.now() - 864e5); // yesterday: today is still moving
-  if (!state.apiFrom) state.apiFrom = ist(Date.now() - 30 * 864e5);
-  listApiCompare(state.apiFrom, state.apiTo).then((r) => { state.apiCmp = r; render(); }).catch(() => { state.apiCmp = null; render(); });
-}
-function apiCompareTab() {
-  const c = state.apiCmp;
-  if (c === undefined) return '<p class="sub" role="status">Loading…</p>';
-  if (c === null) return '<p class="sub">API tables are not set up yet (migration 0017 not applied) or not readable.</p>';
-  const nm = { get: (id: string) => c.names[String(id).replace(/^act_/, '')] || 'Unnamed account' };
-  const num = (v: number | null) => (v == null ? '—' : inr(v, 'INR'));
-  const bmLoaded = c.accounts.length > 0; // the API sync has listed the Business Manager at least once
-  const BM_STATUS: Record<number, string> = { 1: 'Active', 2: 'Disabled', 3: 'Unsettled', 7: 'Risk review', 9: 'Grace period', 100: 'Pending closure', 101: 'Closed', 201: 'Active', 202: 'Closed' };
-  const FILTERS: [string, string, (m: any) => boolean][] = [
-    ['db', 'In our database', (m) => m.in_db],
-    ['bmonly', 'Only in Business Manager', (m) => !m.in_db && m.bm_status !== null],
-    ['gap', "MCP can't read, API can", (m) => m.bm_status !== null && !!m.mcp_state && m.mcp_state !== 'accessible'],
-    ['all', 'All', () => true],
-  ];
-  const fl = FILTERS.find((f) => f[0] === state.apiFilter) || FILTERS[0];
-  const shown = c.rows.filter(fl[2]).sort((x: any, y: any) => nm.get(x.meta_ad_account_id).localeCompare(nm.get(y.meta_ad_account_id)));
-  const bad = shown.filter((m: any) => Math.abs(m.spend_diff) > 1 || m.results_diff !== 0);
-  const sum = (k: string) => shown.reduce((s: number, m: any) => s + m[k], 0);
-  const bmCell = (m: any) => (m.bm_status !== null ? `<span class="badge ${m.bm_status === 1 || m.bm_status === 201 ? 'good' : 'care'}">${esc(BM_STATUS[m.bm_status] || 'Status ' + m.bm_status)}</span>` : bmLoaded ? '<span class="badge n">Not in Business Manager</span>' : '—');
-  const mcpCell = (m: any) => { const s = m.mcp_state ? MA_STATES[m.mcp_state] || MA_STATES.unknown : null; return s ? `<span class="badge ${s.cls}">${esc(s.label)}</span>` : '—'; };
-  const badge = (v: number, tol: number) => (Math.abs(v) > tol ? `<span class="badge bad">${v > 0 ? '+' : ''}${v}</span>` : '<span class="badge good">0</span>');
-  const ago = (t: string) => new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-  return `<section class="card">
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><label class="sub">From <input type="date" data-apirange="from" value="${esc(c.from)}" max="${esc(c.to)}"></label><label class="sub">To <input type="date" data-apirange="to" value="${esc(c.to)}" min="${esc(c.from)}"></label></div>
-    <div class="chips" role="group" aria-label="Which accounts">${FILTERS.map((f) => `<button class="press" data-apifilter="${f[0]}" aria-pressed="${f[0] === fl[0]}">${f[1]} (${c.rows.filter(f[2]).length})</button>`).join('')}</div>
-    ${bmLoaded ? '' : '<p class="sub" style="margin:8px 0">The Business Manager column fills after the first real API sync (dry runs save nothing).</p>'}
-    <p class="sub" style="margin:12px 0"><b>${shown.length}</b> accounts shown · <b style="color:${bad.length ? 'var(--bad, #b42318)' : 'inherit'}">${bad.length}</b> with a difference (spend over ₹1 or any results difference)</p>
-    <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn btn-sm press" data-apisync="manual" ${state.apiBusy ? 'disabled' : ''}>Fetch now (API)</button><button class="btn btn-ghost btn-sm press" data-apisync="backfill" ${state.apiBusy ? 'disabled' : ''}>Backfill older months</button></div>
-    ${shown.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Meta (Business Manager)</th><th>MCP</th><th>MCP spend</th><th>API spend</th><th>Diff</th><th>MCP results</th><th>API results</th><th>Diff</th></tr></thead><tbody>${shown.map((m: any) => `<tr><td>${esc(nm.get(m.meta_ad_account_id))}</td><td>${bmCell(m)}</td><td>${mcpCell(m)}</td><td>${num(m.mcp_spend)}</td><td>${m.api_spend || m.api_results ? num(m.api_spend) : '—'}</td><td>${badge(m.spend_diff, 1)}</td><td>${m.mcp_results}</td><td>${m.api_spend || m.api_results ? m.api_results : '—'}</td><td>${badge(m.results_diff, 0)}</td></tr>`).join('')}<tr><td><b>Total</b></td><td></td><td></td><td><b>${num(sum('mcp_spend'))}</b></td><td><b>${num(sum('api_spend'))}</b></td><td>${badge(Math.round(sum('spend_diff') * 100) / 100, 1)}</td><td><b>${sum('mcp_results')}</b></td><td><b>${sum('api_results')}</b></td><td>${badge(sum('results_diff'), 0)}</td></tr></tbody></table></div>` : '<p class="empty-note">No data in this range. Run "Fetch now (API)" or pick other dates.</p>'}
-    <h3 style="margin:20px 0 8px">Facebook Pages and Instagram (organic)</h3>
-    ${c.organic === null ? '<p class="sub">Organic tables are not set up yet (migration 0018 not applied).</p>' : c.organic.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Platform</th><th>Followers</th><th>Access</th></tr></thead><tbody>${c.organic.map((o: any) => `<tr><td>${esc(o.name || 'Unnamed')}</td><td>${o.platform === 'facebook' ? 'Facebook' : 'Instagram'}</td><td>${o.followers ?? '—'}</td><td>${o.last_error ? `<span class="badge care" title="${esc(o.last_error)}">No access</span>` : '<span class="badge good">OK</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No Pages found yet. They appear after the first organic sync.</p>'}
-    <h3 style="margin:20px 0 8px">Recent API runs</h3>
-    ${c.runs.length ? `<ul class="split-list">${c.runs.map((r: any) => `<li><span class="nm">${esc(r.meta_ad_account_id ? nm.get(r.meta_ad_account_id) : 'All accounts')} ·${esc(r.trigger)} · ${esc(r.status)}${r.flags?.length ? ' · ' + esc(r.flags.join(', ')) : ''}</span><span class="vl">${esc(ago(r.started_at))}</span></li>`).join('')}</ul>` : '<p class="sub">No runs yet.</p>'}
-  </section>`;
-}
 // Test site only. Date range control, placed at the right of a page header.
 function rangeBox(attr: string) {
   loadRangeDefaults();
@@ -2451,22 +2344,12 @@ document.addEventListener('click', (e) => {
       .catch((e) => { toast(errMsg(e), 'error'); return ensurePeople(true); });
     return;
   }
-  if (d.mafilter) { state.maFilter = d.mafilter; render(); return; }
   if (d.lostone) {
     const ids: string[] = [d.lostone.split('|')[0]];
     const lost = d.lostone.split('|')[1] === '1';
     (b as HTMLButtonElement).disabled = true;
     setClientsLost(ids, lost)
       .then(() => { toast(`${ids.length} ${ids.length === 1 ? 'account' : 'accounts'} marked ${lost ? 'lost' : 'active'}`); render(); })
-      .catch((e) => { toast(errMsg(e), 'error'); (b as HTMLButtonElement).disabled = false; });
-    return;
-  }
-  if (d.addportal) {
-    const row = state.metaAccess?.find((r: MetaAccessRow) => r.meta_ad_account_id === d.addportal);
-    if (!row) return;
-    (b as HTMLButtonElement).disabled = true;
-    addToPortal(row)
-      .then(async () => { toast(`${row.name || row.meta_ad_account_id} added to the portal`); state.metaAccess = await listMetaAccess(); await ensureData(true); render(); })
       .catch((e) => { toast(errMsg(e), 'error'); (b as HTMLButtonElement).disabled = false; });
     return;
   }
@@ -2544,14 +2427,12 @@ document.addEventListener('click', (e) => {
     const range = (document.querySelector('[data-fetchrange]') as HTMLSelectElement | null)?.value || undefined; // read before render() resets the select
     state.apiBusy = true; render();
     triggerApiSync(d.apisync as any, range, apiOnly && state.view === 'apimeta' ? 'ads' : undefined).then((r) => { toast(r.message); }).catch(() => toast('Could not start the API sync'))
-      .finally(() => { state.apiBusy = false; state.apiCmp = undefined; if (apiOnly) { state.apiAccts = undefined; navigate(state.view); } else loadApiCmp(); render(); });
+      .finally(() => { state.apiBusy = false; state.apiAccts = undefined; navigate(state.view); render(); });
     return;
   }
   if (d.tab) {
     state.accessTab = d.tab;
     if (d.tab === 'admins' && state.roleSettings === undefined) getRoleSettings().then((r) => { state.roleSettings = r; render(); }).catch(() => { state.roleSettings = null; render(); });
-    if (d.tab === 'meta' && state.metaAccess === undefined) listMetaAccess().then((r) => { state.metaAccess = r; render(); }).catch(() => { state.metaAccess = null; render(); });
-    if (d.tab === 'apicmp' && state.apiCmp === undefined) loadApiCmp();
     if (d.tab === 'activity' && state.actions === undefined) listAdminActions().then((r) => { state.actions = r; render(); }).catch(() => { state.actions = null; render(); });
     render(`[data-tab="${d.tab}"]`);
     return;
@@ -2618,13 +2499,6 @@ document.addEventListener('change', (e) => {
     if (state.apiFrom <= state.apiTo) { state.orgTotals = {}; loadSocial(); render(); }
     return;
   }
-  if (t.matches('[data-apirange]')) {
-    const v = (t as HTMLInputElement).value;
-    if (!v) return;
-    if ((t as HTMLInputElement).dataset.apirange === 'from') state.apiFrom = v; else state.apiTo = v;
-    if (state.apiFrom <= state.apiTo) { state.apiCmp = undefined; loadApiCmp(); render(); }
-    return;
-  }
   if (t.matches('[data-acctsel]')) {
     setAccount((t as HTMLSelectElement).value);
     render('[data-acctsel]');
@@ -2681,7 +2555,6 @@ document.addEventListener('input', (e) => {
   if (t.matches('[data-fetchrange]')) { state.fetchRange = (t as HTMLSelectElement).value; return; }
   if (t.matches('[data-apiq]')) { state.apiQ = t.value; render('[data-apiq]'); return; }
   if (t.matches('[data-socq]')) { state.socQ = t.value; state.socShow = 50; render('[data-socq]'); return; }
-  if (t.matches('[data-maq]')) { state.maQ = t.value; render('[data-maq]'); return; }
   if (t.matches('[data-msearch]')) {
     state.q = t.value;
     refreshMetaList();

@@ -6,10 +6,6 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const ACCOUNT_ID = /^act_\d+$/
 
 // Live schema (project cxxjvmazwbuiyluchqte). One client = one Meta ad account.
-// Metrics are period-total snapshots per sync run, not daily rows.
-const SNAPSHOT_PRESET = 'last_28d'
-const MIN_WINDOW_DAYS = 14 // requests shorter than this (e.g. the 7-day run-rate) never get snapshot totals
-const MIN_OVERLAP = 0.8 // share of the snapshot window a request must cover to receive it
 const CLIENT_INDEX_TTL_MS = 60_000
 const DAY_MS = 864e5
 
@@ -34,33 +30,6 @@ interface ClientIndex {
   accountToClient: Map<string, string>
 }
 
-interface SnapshotRow {
-  client_id: string
-  sync_run_id: string | null
-  date_preset: string | null
-  date_start?: string | null
-  date_stop?: string | null
-  synced_at: string | null
-  currency: string | null
-  available_funds: number | string | null
-  funds_status: string | null
-  ctr_pct: number | string | null
-  cost_per_click: number | string | null
-  click_to_lead_rate_pct: number | string | null
-}
-
-interface RunRow {
-  id: string
-  client_id: string | null
-  synced_at: string | null
-  date_start: string | null
-  date_stop: string | null
-  date_preset: string | null
-  status: string | null
-  flags: string[] | null
-  notes: string | null
-}
-
 interface CampaignRow {
   campaign_id: string
   campaign_name: string | null
@@ -70,25 +39,12 @@ interface CampaignRow {
   impressions: number | string | null
 }
 
-export interface SnapshotInfo {
-  preset: string
-  date_start: string | null
-  date_stop: string | null
-  synced_at: string | null
-  ctr_pct: number | null
-  cost_per_click: number | null
-  click_to_lead_rate_pct: number | null
-  available_funds: number | null
-  funds_status: string | null
-}
-
 // ---------- helpers ----------
 
-// Test site (staging build): every number comes from the API sync tables (api_*), never from the MCP agent's tables.
-export const apiOnly = import.meta.env.MODE === 'staging' || import.meta.env.VITE_API_ONLY === 'true' // live can switch it on at build time
-// api_daily_insights has no client_id column (rows are keyed by Meta ad account id only).
-const DAILY_TABLE = apiOnly ? 'api_daily_insights' : 'meta_daily_insights'
-const clientScope = (cid: string): Record<string, string> => (apiOnly ? {} : { client_id: cid })
+// Every number comes from the Meta API sync tables (api_*). The old MCP agent's tables were removed in migration 0026.
+export const apiOnly = true
+// Rows are keyed by Meta ad account id only.
+const DAILY_TABLE = 'api_daily_insights'
 
 export function isDemo(): boolean {
   // The staging (test server) build always uses real data: no demo fallback, no ?demo=1.
@@ -171,55 +127,11 @@ function dayIndex(iso: string): number {
   return Math.round(Date.UTC(y, m - 1, d) / DAY_MS)
 }
 
-// A run's outcome for the UI. 'partial' still counts as a usable sync.
-function runOk(status: string | null | undefined): boolean | null {
-  if (!status) return null
-  const s = status.toLowerCase()
-  if (s === 'ok' || s === 'success' || s === 'complete' || s === 'partial') return true
-  if (s === 'running') return null
-  return false
-}
-
 function runStatus(status: string | null | undefined): SyncRun['status'] {
   const s = (status ?? '').toLowerCase()
   if (s === 'ok' || s === 'success' || s === 'complete') return 'ok'
   if (s === 'failed' || s === 'error') return 'failed'
   return 'running'
-}
-
-// Snapshot window of a sync run: the run's own dates, falling back to the account row's dates.
-// The agent may leave the dates empty; then derive them from the preset, ending the day before sync
-// (Meta's last_Nd presets exclude today). Sync date is taken in IST, the accounts' timezone.
-const PRESET_DAYS: Record<string, number> = { last_7d: 7, last_14d: 14, last_28d: 28, last_30d: 30, last_90d: 90 }
-function windowOf(run: RunRow | null, row: SnapshotRow): { start: string | null; stop: string | null } {
-  const start = optStr(run?.date_start) ?? optStr(row.date_start) ?? null
-  const stop = optStr(run?.date_stop) ?? optStr(row.date_stop) ?? null
-  if (start && stop) return { start, stop }
-  const preset = optStr((row as { date_preset?: string | null }).date_preset) ?? ''
-  const synced = optStr((row as { synced_at?: string | null }).synced_at) ?? optStr((run as { synced_at?: string | null } | null)?.synced_at)
-  const days = PRESET_DAYS[preset]
-  if (!days || !synced) return { start, stop }
-  const ist = new Date(new Date(synced).getTime() + 330 * 60_000)
-  const end = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() - 1))
-  const begin = new Date(end.getTime() - (days - 1) * 86_400_000)
-  const iso = (d: Date) => d.toISOString().slice(0, 10)
-  return { start: iso(begin), stop: iso(end) }
-}
-
-// True when [from, to] is a period the snapshot can stand in for: long enough, and covering
-// most of the snapshot window. The previous period and the 7-day run-rate window both fail this.
-function requestMatchesSnapshot(from: string, to: string, start: string | null, stop: string | null): boolean {
-  const reqDays = dayIndex(to) - dayIndex(from) + 1
-  if (reqDays < MIN_WINDOW_DAYS) return false
-  if (!start || !stop) return false
-  const spanDays = dayIndex(stop) - dayIndex(start) + 1
-  const overlapStart = Math.max(dayIndex(from), dayIndex(start))
-  const overlapEnd = Math.min(dayIndex(to), dayIndex(stop))
-  const overlapDays = overlapEnd - overlapStart + 1
-  if (spanDays <= 0 || overlapDays <= 0) return false
-  // Both directions: the snapshot covers most of the request (so Lifetime or long custom ranges never get
-  // 28-day totals), and the request covers most of the snapshot window.
-  return overlapDays / reqDays >= MIN_OVERLAP && overlapDays / spanDays >= MIN_OVERLAP
 }
 
 // ---------- client groups (display only) ----------
@@ -295,30 +207,8 @@ async function accountOf(cid: string): Promise<string> {
   return acct || NO_ACCOUNT
 }
 
-// The latest snapshot row for a client (last_28d preferred) plus its sync run.
-async function fetchSnapshot(clientId: string): Promise<{ row: SnapshotRow; run: RunRow | null } | null> {
-  const sb = db()
-  const { data, error } = await sb.from('v_latest_account').select('*').eq('client_id', clientId).limit(20)
-  if (error) fail('Could not load the account snapshot', error)
-  const rows = (data ?? []) as SnapshotRow[]
-  const row = rows.find((r) => r.date_preset === SNAPSHOT_PRESET) ?? rows[0]
-  if (!row) return null
-  let run: RunRow | null = null
-  if (row.sync_run_id) {
-    const { data: runData, error: runErr } = await sb
-      .from('sync_runs')
-      .select('id,client_id,synced_at,date_start,date_stop,date_preset,status,flags,notes')
-      .eq('id', row.sync_run_id)
-      .maybeSingle()
-    if (runErr) fail('Could not load the sync run', runErr)
-    run = (runData ?? null) as RunRow | null
-  }
-  return { row, run }
-}
-
-// ---------- daily campaign rows (public.meta_daily_insights) ----------
-// One row per campaign per day, written by the agent backfill. A client with no rows there
-// keeps the snapshot behaviour above. The per-client check is cached so it costs one head
+// ---------- daily campaign rows (public.api_daily_insights) ----------
+// One row per campaign per day, written by the API sync. The per-client check is cached so it costs one head
 // query per client per window; a false result is re-checked after DAILY_RECHECK_MS so a
 // finished backfill shows up without a page reload.
 const DAILY_PAGE = 1000
@@ -331,7 +221,6 @@ const dailyFlagInflight = new Map<string, Promise<boolean>>()
 interface AcctSummary { first: string; last: string; actions: string[] }
 let summary: { at: number; p: Promise<Map<string, AcctSummary> | null> } | null = null
 function dailySummary(): Promise<Map<string, AcctSummary> | null> {
-  if (!apiOnly) return Promise.resolve(null)
   if (!summary || Date.now() - summary.at > 2 * 60_000) {
     summary = { at: Date.now(), p: (async () => {
       const { data, error } = await db().rpc('portal_daily_summary').limit(5000)
@@ -354,8 +243,7 @@ async function clientHasDaily(cid: string): Promise<boolean> {
     const acct = await accountOf(cid)
     const { count, error } = await db()
       .from(DAILY_TABLE)
-      .select(apiOnly ? 'meta_ad_account_id' : 'client_id', { count: 'exact', head: true })
-      .match(clientScope(cid))
+      .select('meta_ad_account_id', { count: 'exact', head: true })
       .eq('meta_ad_account_id', acct)
     if (error) throw new Error(`Could not check daily data: ${error.message}`)
     const has = (count ?? 0) > 0
@@ -397,7 +285,7 @@ export async function getDataBounds(accountId: string): Promise<{ first: string 
   const all = await dailySummary()
   if (all) return { first: all.get(acct)?.first ?? null, last: all.get(acct)?.last ?? null }
   const edge = (ascending: boolean) =>
-    db().from(DAILY_TABLE).select('date').match(clientScope(cid)).eq('meta_ad_account_id', acct)
+    db().from(DAILY_TABLE).select('date').eq('meta_ad_account_id', acct)
       .order('date', { ascending }).limit(1).maybeSingle()
   const [lo, hi] = await Promise.all([edge(true), edge(false)])
   if (lo.error) fail('Could not read the first data date', lo.error)
@@ -419,7 +307,6 @@ async function fetchDailyRows(cid: string, from: string, to: string): Promise<Da
     const { data, error } = await db()
       .from(DAILY_TABLE)
       .select('date,campaign_id,campaign_name,campaign_status,spend,leads,clicks,impressions,result_action')
-      .match(clientScope(cid))
       .eq('meta_ad_account_id', acct)
       .gte('date', from)
       .lte('date', to)
@@ -475,65 +362,6 @@ export async function getDailyAll(from: string, to: string): Promise<Map<string,
   return out
 }
 
-// Current Meta status of every campaign the agent has checked (table campaign_status, prompt v17).
-// Empty until the agent has run with v17; the portal then falls back to the status stored on daily rows.
-export async function getCampaignStatuses(accountId: string): Promise<Map<string, string>> {
-  const out = new Map<string, string>()
-  if (isDemo()) return out
-  if (isGroupAcct(accountId)) {
-    for (const m of await Promise.all(membersOf(accountId).map(getCampaignStatuses))) m.forEach((v, k) => out.set(k, v))
-    return out
-  }
-  const cid = await resolveClientId(accountId)
-  const acct = await accountOf(cid)
-  for (let offset = 0; ; ) {
-    const { data, error } = await db()
-      .from('campaign_status')
-      .select('campaign_id,status')
-      .eq('client_id', cid)
-      .eq('meta_ad_account_id', acct)
-      .order('campaign_id', { ascending: true })
-      .range(offset, offset + DAILY_PAGE - 1)
-    if (error) throw new Error(`Could not load campaign status: ${error.message}`)
-    const rows = (data ?? []) as { campaign_id: string; status: string | null }[]
-    if (rows.length === 0) break
-    offset += rows.length
-    for (const r of rows) out.set(String(r.campaign_id), (r.status || 'UNKNOWN').toUpperCase())
-  }
-  return out
-}
-
-// Campaign objectives from campaign_status.objective. That column may not exist yet: any error gives an empty map
-// (and is remembered, so the query is not repeated), and the portal shows '-'.
-let objectiveColumnMissing = false
-export async function getCampaignObjectives(accountId: string): Promise<Map<string, string>> {
-  const out = new Map<string, string>()
-  if (isDemo() || objectiveColumnMissing) return out
-  if (isGroupAcct(accountId)) {
-    for (const m of await Promise.all(membersOf(accountId).map(getCampaignObjectives))) m.forEach((v, k) => out.set(k, v))
-    return out
-  }
-  try {
-    const cid = await resolveClientId(accountId)
-    const acct = await accountOf(cid)
-    for (let offset = 0; ; ) {
-      const { data, error } = await db()
-        .from('campaign_status')
-        .select('campaign_id,objective')
-        .eq('client_id', cid)
-        .eq('meta_ad_account_id', acct)
-        .order('campaign_id', { ascending: true })
-        .range(offset, offset + DAILY_PAGE - 1)
-      if (error) { objectiveColumnMissing = true; return new Map() }
-      const rows = (data ?? []) as { campaign_id: string; objective: string | null }[]
-      if (rows.length === 0) break
-      offset += rows.length
-      for (const r of rows) if (r.objective) out.set(String(r.campaign_id), String(r.objective))
-    }
-  } catch { /* no objective data: show '-' */ }
-  return out
-}
-
 // Campaigns that had a daily row in the 7 days up to `lastDay`, with the status Meta reported when that
 // row was last written. A campaign missing here has had no spend this week, so its stored status is old.
 export async function getRecentCampaignStatus(accountId: string, lastDay: string): Promise<Map<string, string>> {
@@ -553,7 +381,6 @@ export async function getRecentCampaignStatus(accountId: string, lastDay: string
     const { data, error } = await db()
       .from(DAILY_TABLE)
       .select('campaign_id,campaign_status,synced_at')
-      .match(clientScope(cid))
       .eq('meta_ad_account_id', acct)
       .gte('date', from)
       .lte('date', lastDay)
@@ -775,7 +602,7 @@ async function clientResultType(cid: string): Promise<ResultType> {
   const { data: last, error: lastErr } = await sb
     .from(DAILY_TABLE)
     .select('date')
-    .match(clientScope(cid))
+
     .eq('meta_ad_account_id', acct)
     .not('result_action', 'is', null)
     .order('date', { ascending: false })
@@ -788,7 +615,7 @@ async function clientResultType(cid: string): Promise<ResultType> {
   const { data, error } = await sb
     .from(DAILY_TABLE)
     .select('result_action')
-    .match(clientScope(cid))
+
     .eq('meta_ad_account_id', acct)
     .not('result_action', 'is', null)
     .gte('date', from)
@@ -801,7 +628,6 @@ async function clientResultType(cid: string): Promise<ResultType> {
   return kinds.size === 1 ? [...kinds][0] : 'results'
 }
 
-let snapClients: Set<string> | null = null // clients that have an agent snapshot, known after listAccounts
 const acctNames = new Map<string, string>() // portal account id -> client name, for the combined view
 // "Available balance (₹1,234.00)" -> 1234. Anything else (card, postpaid) -> null, never a guess.
 export function parseFunds(text: string | null | undefined): number | null {
@@ -814,24 +640,14 @@ export async function listAccounts(): Promise<AdAccount[]> {
   const sb = db()
   summary = null // a new sign-in must not reuse the last person's list
   const idx = await clientIndex(true)
-  const [types, { data, error }, latestRun, dbg, fundsRes] = await Promise.all([
+  const [types, syncRes, dbg, fundsRes] = await Promise.all([
     Promise.all(idx.clients.map(async (c) => [c.id, await clientResultType(c.id)] as const)),
-    sb.from('v_latest_account').select('*').limit(5000),
-    latestRunByClient(),
+    sb.rpc('portal_sync_status').limit(5000), // migration 0026; an error only hides the last sync time
     dbGroups(),
-    apiOnly ? sb.rpc('account_funds').limit(5000) : null,
+    sb.rpc('account_funds').limit(5000),
   ])
   const typeByClient = new Map<string, ResultType>(types)
-  if (error) fail('Could not load ad accounts', error)
-  const snapByClient = new Map<string, SnapshotRow>()
-  for (const r of (data ?? []) as SnapshotRow[]) {
-    const cur = snapByClient.get(r.client_id)
-    if (!cur || (r.date_preset === SNAPSHOT_PRESET && cur.date_preset !== SNAPSHOT_PRESET)) {
-      snapByClient.set(r.client_id, r)
-    }
-  }
-
-  snapClients = new Set(snapByClient.keys())
+  const syncOf = new Map(((syncRes.data ?? []) as { meta_ad_account_id: string; synced_at: string; ok: boolean }[]).map((r) => [r.meta_ad_account_id, r]))
 
   const groupOf = new Map<string, string>(dbg.byClient)
   const gnames = new Map<string, string>(dbg.names)
@@ -839,8 +655,7 @@ export async function listAccounts(): Promise<AdAccount[]> {
 
   const list = idx.clients
     .map((c): AdAccount => {
-      const snap = snapByClient.get(c.id)
-      const run = latestRun.get(c.id)
+      const sync = syncOf.get(accountIdFor(c))
       return {
         id: accountIdFor(c),
         name: c.name,
@@ -848,11 +663,11 @@ export async function listAccounts(): Promise<AdAccount[]> {
         client_name: c.name,
         industry: null,
         result_type: typeByClient.get(c.id) ?? 'results',
-        currency: snap?.currency || c.currency || 'INR',
+        currency: c.currency || 'INR',
         status: 'active',
-        balance: optNum(snap?.available_funds),
-        last_sync_at: snap?.synced_at ?? null,
-        last_sync_ok: runOk(run?.status),
+        balance: null,
+        last_sync_at: sync?.synced_at ?? null,
+        last_sync_ok: sync?.ok ?? null,
         group_id: groupOf.get(c.id) ?? null,
       }
     })
@@ -920,52 +735,6 @@ export function listGroupAccounts(accounts: AdAccount[]): AdAccount[] {
   return out
 }
 
-// Latest sync run per client, from the newest runs first.
-// Paged 1000 at a time like fetchDailyRows, so an old last run is never cut off by the server row cap.
-const RUN_PAGE = 1000
-async function latestRunByClient(): Promise<Map<string, RunRow>> {
-  const out = new Map<string, RunRow>()
-  for (let offset = 0; ; ) {
-    const { data, error } = await db()
-      .from('sync_runs')
-      .select('id,client_id,synced_at,date_start,date_stop,date_preset,status,flags,notes')
-      .order('synced_at', { ascending: false })
-      .order('id', { ascending: true })
-      .range(offset, offset + RUN_PAGE - 1)
-    if (error) fail('Could not load sync runs', error)
-    const rows = (data ?? []) as RunRow[]
-    if (rows.length === 0) break
-    offset += rows.length
-    for (const r of rows) {
-      // A sync still in progress says nothing about health yet: use the last FINISHED run.
-      if ((r.status ?? '').toLowerCase() === 'running') continue
-      if (r.client_id && !out.has(r.client_id)) out.set(r.client_id, r)
-    }
-  }
-  return out
-}
-
-// Period totals for the account's latest snapshot. Null when nothing has synced yet.
-export async function getSnapshotInfo(accountId: string): Promise<SnapshotInfo | null> {
-  if (isDemo() || isGroupAcct(accountId)) return null
-  const cid = await resolveClientId(accountId)
-  const snap = await fetchSnapshot(cid)
-  if (!snap) return null
-  const { row, run } = snap
-  const w = windowOf(run, row)
-  return {
-    preset: row.date_preset ?? SNAPSHOT_PRESET,
-    date_start: w.start,
-    date_stop: w.stop,
-    synced_at: row.synced_at ?? run?.synced_at ?? null,
-    ctr_pct: optNum(row.ctr_pct),
-    cost_per_click: optNum(row.cost_per_click),
-    click_to_lead_rate_pct: optNum(row.click_to_lead_rate_pct),
-    available_funds: optNum(row.available_funds),
-    funds_status: optStr(row.funds_status),
-  }
-}
-
 export async function getDaily(accountId: string, from: string, to: string): Promise<DailyRow[]> {
   checkRange(from, to)
   if (!isDemo() && isGroupAcct(accountId)) {
@@ -979,43 +748,11 @@ export async function getDaily(accountId: string, from: string, to: string): Pro
   // Accounts with daily campaign rows: every range is a real sum over those rows.
   const cid = await resolveClientId(accountId)
   const daily = await hasDailyData(accountId)
-  // A failed check must not silently fall back to the snapshot: surface it so the UI keeps the chosen range.
+  // A failed check must not look like an account without data: surface it so the UI keeps the chosen range.
   if (daily === 'error') throw new Error('Could not check which data this account has. Try again.')
   if (daily === 'has') return fetchDailyRows(cid, from, to)
 
-  // Otherwise the live data is a single period-total snapshot, not daily rows. The snapshot is returned
-  // only for a request that covers its window; any other range (previous period, 7-day run-rate) gets
-  // no rows, so the UI shows no change instead of a made-up comparison.
-  if (snapClients && !snapClients.has(cid)) return []
-  const snap = await fetchSnapshot(cid)
-  if (!snap) return []
-  const w = windowOf(snap.run, snap.row)
-  if (!requestMatchesSnapshot(from, to, w.start, w.stop)) return []
-  if (!w.stop) return []
-
-  const preset = snap.row.date_preset ?? SNAPSHOT_PRESET
-  const runId = snap.row.sync_run_id
-  if (!runId) return []
-  const { data, error } = await db()
-    .from('v_latest_campaigns')
-    .select('campaign_id,campaign_name,spend,leads,clicks,impressions')
-    .eq('client_id', cid)
-    .eq('date_preset', preset)
-    .eq('sync_run_id', runId)
-    .order('campaign_id', { ascending: true })
-    .limit(1000)
-  if (error) fail('Could not load campaign data', error)
-
-  return ((data ?? []) as CampaignRow[]).map((r) => ({
-    date: w.stop as string,
-    campaign_id: String(r.campaign_id),
-    campaign_name: r.campaign_name ?? '',
-    spend: num(r.spend),
-    results: num(r.leads),
-    result_action: null, // the snapshot view does not carry the action
-    clicks: num(r.clicks),
-    impressions: num(r.impressions),
-  }))
+  return []
 }
 
 // Auto sync box: runs of the API sync (api_sync_runs, one row per account per run) from the last 36 hours, and how many accounts are fetched (all but lost ones; only a super admin can read which are lost).
@@ -1033,39 +770,12 @@ export async function listApiSyncToday(): Promise<{ runs: ApiRunRow[]; fetchTota
   return { runs: (r.data ?? []) as ApiRunRow[], fetchTotal: Math.max(0, (t.count ?? 0) - lostIds.size) }
 }
 
+// Refresh button presses. The scheduled runs are in listApiSyncToday.
 export async function listSyncRuns(limit = 20): Promise<SyncRun[]> {
   const n = Math.min(Math.max(1, Math.floor(limit)), 200)
   if (isDemo()) return demo.listSyncRuns(n)
   const sb = db()
-  const idx = await clientIndex()
-
-  const { data, error } = await sb
-    .from('sync_runs')
-    .select('id,client_id,synced_at,status,flags,notes')
-    .order('synced_at', { ascending: false })
-    .limit(n)
-  if (error) fail('Could not load the sync log', error)
-
-  const scheduled: SyncRun[] = ((data ?? []) as RunRow[])
-    .filter((r) => !r.client_id || idx.byId.has(r.client_id)) // hide runs for switched-off accounts
-    .map((r) => {
-    const clientName = r.client_id ? idx.byId.get(r.client_id)?.name : undefined
-    const flags = (r.flags ?? []).filter(Boolean)
-    const isPartial = (r.status ?? '').toLowerCase() === 'partial'
-    const detail = isPartial ? `Partial: ${flags.join(', ') || 'no flags recorded'}` : optStr(r.notes)
-    return {
-      id: r.id,
-      trigger: 'scheduled',
-      requested_by_email: null,
-      started_at: r.synced_at ?? new Date(0).toISOString(),
-      finished_at: null,
-      status: isPartial ? 'ok' : runStatus(r.status),
-      note: [clientName, detail].filter(Boolean).join(' · ') || null,
-    }
-  })
-
-  // Manual refreshes are logged by the trigger-sync function in portal_refresh_log.
-  // A read failure there must not hide the scheduled runs, so it is logged and skipped.
+  // Manual refreshes are logged by the trigger-api-sync function in portal_refresh_log.
   let manual: SyncRun[] = []
   const { data: logData, error: logErr } = await sb.from('portal_refresh_log').select('*').limit(n)
   if (logErr) {
@@ -1088,7 +798,7 @@ export async function listSyncRuns(limit = 20): Promise<SyncRun[]> {
       .filter((r): r is SyncRun => r !== null)
   }
 
-  return [...scheduled, ...manual]
+  return manual
     .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))
     .slice(0, n)
 }
@@ -1447,62 +1157,6 @@ export async function setClientsLost(clientIds: string[], lost: boolean): Promis
 
 // ---------- Meta access (which ad accounts the Meta login can read) ----------
 export type MetaAccessState = 'accessible' | 'mcp_blocked' | 'unsettled' | 'disabled' | 'unqueryable' | 'unknown'
-export interface MetaAccessRow {
-  meta_ad_account_id: string
-  name: string | null
-  access_state: MetaAccessState
-  state_note: string | null
-  currency: string | null
-  timezone: string | null
-  spend_90d: number | null
-  checked_at: string | null
-  client_id: string | null // set when the account is already a client
-  portal_enabled: boolean
-}
-// Admin only. Returns null when the table is missing or not readable.
-export async function listMetaAccess(): Promise<MetaAccessRow[] | null> {
-  if (isDemo()) return []
-  const sb = db()
-  const [a, c] = await Promise.all([
-    sb.from('meta_account_access').select('meta_ad_account_id,name,access_state,state_note,currency,timezone,spend_90d,checked_at').order('name', { ascending: true }),
-    sb.from('clients').select('id,meta_ad_account_id,portal_enabled'),
-  ])
-  if (a.error || c.error) return null
-  const byAcct = new Map(((c.data ?? []) as { id: string; meta_ad_account_id: string; portal_enabled: boolean }[]).map((x) => [String(x.meta_ad_account_id), x]))
-  return ((a.data ?? []) as any[]).map((r) => {
-    const cl = byAcct.get(String(r.meta_ad_account_id))
-    return { ...r, spend_90d: r.spend_90d == null ? null : Number(r.spend_90d), client_id: cl?.id ?? null, portal_enabled: !!cl?.portal_enabled } as MetaAccessRow
-  })
-}
-// Admin: make an accessible Meta account a portal client. The database guard may refuse; its message is shown.
-export async function addToPortal(row: { meta_ad_account_id: string; name: string | null; currency: string | null }): Promise<void> {
-  if (isDemo()) throw demo.readOnlyError('Adding an account')
-  const sb = db()
-  const acct = String(row.meta_ad_account_id)
-  const { data: existing, error: e1 } = await sb.from('clients').select('id').eq('meta_ad_account_id', acct).maybeSingle()
-  if (e1) fail('Could not check clients', e1)
-  const res = existing
-    ? await sb.from('clients').update({ portal_enabled: true }).eq('id', (existing as { id: string }).id)
-    : await sb.from('clients').insert({ name: row.name || acct, meta_ad_account_id: acct, currency: row.currency, portal_enabled: true })
-  if (res.error) throw new Error(`Could not add the account: ${res.error.message}. The database may only allow this from the owner's SQL editor.`)
-  indexCache = null
-}
-
-// ---- Meta API test track (migration 0017). Shown only on the staging build; live keeps using the MCP data. ----
-export const apiCompareEnabled = import.meta.env.MODE === 'staging' || import.meta.env.VITE_ENABLE_API_COMPARE === 'true'
-export interface ApiCompare {
-  from: string
-  to: string
-  // One row per ad account for [from, to]: MCP totals, API totals, and the difference (API minus MCP).
-  // in_db: known to the portal (clients or the MCP access list). bm_status: Meta account_status from the Business Manager
-  // (null until the API sync has seen the account). mcp_state: what the MCP access check said (null = never checked).
-  rows: { in_db: boolean; bm_status: number | null; mcp_state: string | null; meta_ad_account_id: string; mcp_spend: number; api_spend: number; spend_diff: number; mcp_results: number; api_results: number; results_diff: number }[]
-  accounts: { meta_ad_account_id: string; name: string | null; account_status: number | null; disable_reason: number | null; balance: number | null; synced_at: string }[]
-  runs: { id: string; trigger: string; meta_ad_account_id: string | null; started_at: string; status: string; flags: string[]; notes: string | null }[]
-  names: Record<string, string> // ad account id -> client name, so the tab never shows an ID
-  organic: OrganicAccount[] | null // null = migration 0018 not applied
-}
-// Test site (staging build): everything comes from the API sync tables, no MCP wording or comparison.
 // Per Page / Instagram account sums of the headline metrics over [from, to], paged 1000 rows at a time.
 const ORG_METRICS: Record<'facebook' | 'instagram', string[]> = {
   facebook: ['page_media_view', 'page_post_engagements', 'page_video_views', 'page_daily_follows_unique'],
@@ -1644,52 +1298,6 @@ export async function setOrganicLost(items: { platform: string; object_id: strin
   }
 }
 export interface OrganicAccount { platform: 'facebook' | 'instagram'; object_id: string; name: string | null; followers: number | null; last_error: string | null; synced_at: string }
-// Admin only. Returns null when migration 0017 is not applied or not readable.
-export async function listApiCompare(from: string, to: string): Promise<ApiCompare | null> {
-  if (isDemo()) return null
-  const sb = db()
-  // Sum spend and results per ad account for the range. Paged 1000 rows at a time (PostgREST cap),
-  // ordered by a unique key so pages never overlap.
-  const totals = async (table: string) => {
-    const out = new Map<string, { spend: number; results: number }>()
-    for (let off = 0; ; off += 1000) {
-      const { data, error } = await sb.from(table).select('meta_ad_account_id,spend,leads')
-        .gte('date', from).lte('date', to).order('date').order('meta_ad_account_id').order('campaign_id').range(off, off + 999)
-      if (error) return null
-      for (const x of data ?? []) {
-        const t = out.get(x.meta_ad_account_id) ?? { spend: 0, results: 0 }
-        t.spend += Number(x.spend); t.results += Number(x.leads); out.set(x.meta_ad_account_id, t)
-      }
-      if (!data || data.length < 1000) return out
-    }
-  }
-  const [mcp, api] = await Promise.all([totals('meta_daily_insights'), totals('api_daily_insights')])
-  const [a, r, cl, ma, org] = await Promise.all([
-    sb.from('api_ad_accounts').select('meta_ad_account_id,name,account_status,disable_reason,balance,synced_at').order('name'),
-    sb.from('api_sync_runs').select('id,trigger,meta_ad_account_id,started_at,status,flags,notes').order('started_at', { ascending: false }).limit(20),
-    sb.from('clients').select('meta_ad_account_id,name'),
-    sb.from('meta_account_access').select('meta_ad_account_id,name,access_state'),
-    sb.from('api_organic_accounts').select('platform,object_id,name,followers,last_error,synced_at').order('platform').order('name'),
-  ])
-  if (!mcp || !api || a.error || r.error) return null
-  const bare = (id: unknown) => String(id).replace(/^act_/, '')
-  const names: Record<string, string> = {}
-  const inDb = new Set<string>()
-  const mcpState = new Map<string, string>()
-  for (const c of (cl.data ?? []) as { meta_ad_account_id: string; name: string | null }[]) { inDb.add(bare(c.meta_ad_account_id)); if (c.name) names[bare(c.meta_ad_account_id)] = c.name }
-  for (const x of (ma.data ?? []) as { meta_ad_account_id: string; name: string | null; access_state: string }[]) { inDb.add(bare(x.meta_ad_account_id)); mcpState.set(bare(x.meta_ad_account_id), x.access_state); if (x.name && !names[bare(x.meta_ad_account_id)]) names[bare(x.meta_ad_account_id)] = x.name }
-  const bm = new Map<string, number | null>()
-  for (const x of (a.data ?? []) as { meta_ad_account_id: string; name: string | null; account_status: number | null }[]) { bm.set(x.meta_ad_account_id, x.account_status); if (x.name && !names[x.meta_ad_account_id]) names[x.meta_ad_account_id] = x.name }
-  // Every account we know from any source: the portal database, the MCP access list, and the Business Manager.
-  const ids = new Set<string>([...inDb, ...bm.keys(), ...mcp.keys(), ...api.keys()])
-  const rows: ApiCompare['rows'] = [...ids].map((id) => {
-    const m = mcp.get(id) ?? { spend: 0, results: 0 }, p = api.get(id) ?? { spend: 0, results: 0 }
-    return { in_db: inDb.has(id), bm_status: bm.get(id) ?? null, mcp_state: mcpState.get(id) ?? null, meta_ad_account_id: id, mcp_spend: m.spend, api_spend: p.spend, spend_diff: Math.round((p.spend - m.spend) * 100) / 100, mcp_results: m.results, api_results: p.results, results_diff: p.results - m.results }
-  })
-  rows.sort((x, y) => (names[x.meta_ad_account_id] ?? '~').localeCompare(names[y.meta_ad_account_id] ?? '~'))
-  return { from, to, rows, accounts: (a.data ?? []) as ApiCompare['accounts'], runs: (r.data ?? []) as ApiCompare['runs'], names,
-    organic: org.error ? null : (org.data ?? []) as OrganicAccount[] }
-}
 // Admin: ask GitHub Actions to run the API sync now (the force fetch). Separate from the live Refresh button.
 export async function triggerApiSync(mode: 'manual' | 'backfill', range?: string, scope?: 'ads' | 'organic'): Promise<{ ok: boolean; message: string }> {
   const { data, error } = await callFunction<{ ok?: boolean; message?: string }>('trigger-api-sync', { body: { mode, range, scope } })
