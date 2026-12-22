@@ -732,6 +732,12 @@ async function clientResultType(cid: string): Promise<ResultType> {
 }
 
 const acctNames = new Map<string, string>() // portal account id -> client name, for the combined view
+// "Available balance (₹1,234.00)" -> 1234. Anything else (card, postpaid) -> null, never a guess.
+export function parseFunds(text: string | null | undefined): number | null {
+  const m = /available balance[^\d-]*([\d,]+(?:\.\d+)?)/i.exec(text ?? '')
+  return m ? Number(m[1].replace(/,/g, '')) : null
+}
+
 export async function listAccounts(): Promise<AdAccount[]> {
   if (isDemo()) return demo.listAccounts()
   const sb = db()
@@ -778,6 +784,13 @@ export async function listAccounts(): Promise<AdAccount[]> {
       }
     })
     .sort((a, b) => a.name.localeCompare(b.name))
+
+  // Prepaid balance as Meta words it. Needs migration 0023; before it the call fails and balances stay blank.
+  if (apiOnly) {
+    const { data } = await sb.rpc('account_funds')
+    const funds = new Map(((data ?? []) as { meta_ad_account_id: string; funding_text: string }[]).map((x) => [x.meta_ad_account_id.replace(/^act_/, ''), parseFunds(x.funding_text)]))
+    for (const a of list) a.balance = funds.get(a.id.replace(/^act_/, '')) ?? a.balance
+  }
 
   groupMembers.clear()
   groupNames.clear()
@@ -1410,8 +1423,37 @@ const ORG_METRICS: Record<'facebook' | 'instagram', string[]> = {
   facebook: ['page_media_view', 'page_post_engagements', 'page_video_views'],
   instagram: ['reach', 'views', 'total_interactions'],
 }
+export interface TopPost { platform: string; post_id: string; object_id: string; caption: string | null; permalink: string | null; created_at: string; score: number }
+// The three most liked and shared posts published in [from, to]. RLS limits a client to their own pages.
+export async function listTopPosts(platforms: string[], from: string, to: string): Promise<TopPost[] | null> {
+  if (isDemo()) return DEMO_POSTS.filter((p) => platforms.includes(p.platform))
+  // The database sorts by the main reaction count first, so an old post with many likes is not missed.
+  const found = await Promise.all(platforms.map((p) => db().from('api_organic_posts').select('platform,post_id,object_id,caption,permalink,created_at,metrics')
+    .eq('platform', p).gte('created_at', `${from}T00:00:00+05:30`).lte('created_at', `${to}T23:59:59+05:30`)
+    .order(p === 'facebook' ? 'metrics->reactions' : 'metrics->likes', { ascending: false, nullsFirst: false }).limit(50)))
+  if (found.some((r) => r.error)) return null
+  const data = found.flatMap((r) => r.data ?? [])
+  return (data as (Omit<TopPost, 'score'> & { metrics: Record<string, unknown> | null })[])
+    .map((p) => ({ ...p, score: ['likes', 'reactions', 'comments', 'shares', 'saved'].reduce((s, k) => s + (Number(p.metrics?.[k]) || 0), 0) }))
+    .sort((a, b) => b.score - a.score).slice(0, 3)
+}
+// Made-up organic data for ?demo=1.
+const DEMO_ORG = [
+  { platform: 'instagram', object_id: 'demo-ig', name: 'DEMO Instagram', followers: 5640, sync_choice: 'fetch', last_error: null, synced_at: '2026-12-21T00:00:00Z' },
+  { platform: 'facebook', object_id: 'demo-fb', name: 'DEMO Facebook Page', followers: 2600, sync_choice: 'fetch', last_error: null, synced_at: '2026-12-21T00:00:00Z' },
+] as unknown as OrganicAccount[]
+const DEMO_POSTS: TopPost[] = [
+  { platform: 'instagram', post_id: '1', object_id: 'demo-ig', caption: 'DEMO: before and after', permalink: null, created_at: '2026-12-15T06:00:00Z', score: 1204 },
+  { platform: 'facebook', post_id: '2', object_id: 'demo-fb', caption: 'DEMO: meet the team', permalink: null, created_at: '2026-12-11T06:00:00Z', score: 880 },
+]
+
 export async function listOrganicTotals(platform: 'facebook' | 'instagram', from: string, to: string): Promise<{ metrics: string[]; byObject: Record<string, Record<string, number>>; posts: Record<string, number> } | null> {
-  if (isDemo()) return null
+  if (isDemo()) {
+    const fb = platform === 'facebook'
+    const [a, b, c] = ORG_METRICS[platform]
+    const id = fb ? 'demo-fb' : 'demo-ig'
+    return { metrics: ORG_METRICS[platform], byObject: { [id]: { [a]: fb ? 13400 : 19800, [b]: fb ? 960 : 28400, [c]: fb ? 4100 : 2000 } }, posts: { [id]: fb ? 9 : 13 } }
+  }
   const sb = db()
   const metrics = ORG_METRICS[platform]
   const byObject: Record<string, Record<string, number>> = {}
@@ -1444,7 +1486,7 @@ export async function listOrganicTotals(platform: 'facebook' | 'instagram', from
 // balance, amount_spent and spend_cap are Meta's own ad account fields, already in major units (null = Meta gave none).
 export interface ApiAcct { id: string; name: string; bm_status: number | null; choice: SyncChoice | null; currency: string | null; client_id: string | null; portal: boolean; balance: number | null; amount_spent: number | null; spend_cap: number | null; funding_text: string | null }
 export async function listApiAccounts(): Promise<{ accounts: ApiAcct[]; organic: OrganicAccount[] | null } | null> {
-  if (isDemo()) return null
+  if (isDemo()) return { accounts: [], organic: DEMO_ORG }
   const sb = db()
   const [a, c, o] = await Promise.all([
     sb.from('api_ad_accounts').select('meta_ad_account_id,name,account_status,sync_choice,currency,balance,amount_spent,spend_cap,funding_text').limit(2000),

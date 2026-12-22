@@ -4,7 +4,7 @@ import type { AdAccount, Client, DailyRow, Me, Person, SyncRun } from './types'
 // Deterministic: no Math.random, so the same inputs always render the same numbers.
 // Used only when isDemo() is true. Nothing in this file talks to a server.
 
-const DEMO_END = '2026-12-03'
+const DEMO_END = new Date(Date.now() + 330 * 60_000 - 864e5).toISOString().slice(0, 10) // yesterday in IST
 const DEMO_DAYS = 90
 
 const ADMIN_ID = 'demo-admin'
@@ -144,24 +144,22 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100
 }
 
-function demoAsClient(): boolean {
-  try {
-    return typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('as') === 'client'
-  } catch {
-    return false
-  }
-}
-
+// ?demo=1 is the super admin; &as=admin and &as=client show the other two logins.
 function currentPerson(): Person {
-  return demoAsClient() ? PEOPLE[1] : PEOPLE[0]
+  const as = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('as') : null
+  return as === 'client' ? PEOPLE[2] : as === 'admin' ? PEOPLE[1] : PEOPLE[0]
 }
 
 function isAdminView(): boolean {
   return currentPerson().role === 'super_admin'
 }
 
+// An admin sees only the clients assigned to them.
+const assigned = (): string[] => currentPerson().assigned_client_ids ?? []
+
 function visibleAccountIds(): string[] {
   if (isAdminView()) return ALL_ACCOUNT_IDS
+  if (currentPerson().role === 'admin') return ACCOUNTS.filter((a) => assigned().includes(a.client_id)).map((a) => a.id)
   return GRANTS[currentPerson().user_id] ?? []
 }
 
@@ -214,6 +212,7 @@ export function getDemoMe(): Me {
 
 export function listClients(): Client[] {
   if (isAdminView()) return CLIENTS.slice()
+  if (currentPerson().role === 'admin') return CLIENTS.filter((c) => assigned().includes(c.id))
   return CLIENTS.filter((c) => c.id === currentPerson().client_id)
 }
 

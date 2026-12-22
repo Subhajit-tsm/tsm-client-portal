@@ -130,6 +130,12 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Done
 
+- 22 Dec 2026 (branch `dev`): teal glass UI in `src/ui/theme.css` with a soft dark mode (Settings > Appearance, super admin only, saved per device).
+  Separate home pages for super admin and admin, a simple client dashboard (balance card, bars, funnel, donut), Organic All / Instagram / Facebook
+  (clients can open it on staging), bell alerts and an email-report button in the top bar. Demo logins: `?demo=1`, `&as=admin`, `&as=client`
+  (use `VITE_API_ONLY=true` with `npm run dev` to see the staging screens; the staging build itself has no demo).
+- NOT APPLIED: migration `0023_client_account_funds.sql` (`account_funds()`), which lets clients and admins read the prepaid balance. Until then Balance left shows a dash.
+
 - 8 Dec 2026: campaign status labels in the Campaign breakdown (Active green up arrow, Paused amber, Closed red down arrow, No recent spend grey). Migration `0008_campaign_status.sql` applied: table `campaign_status` and function `sync_campaign_status()` (tested with a rolled-back write; a wrong ad account is rejected). The table is empty until the agent runs prompt v17.
 
 - 7 Dec 2026: migration `0007_daily_meta_account_id.sql` applied (dry run on live data first, rolled

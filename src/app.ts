@@ -4,7 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, listMetaAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, type MetaAccessRow, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
-  apiCompareEnabled, apiOnly, listOrganicTotals, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
+  apiCompareEnabled, apiOnly, listOrganicTotals, listTopPosts, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, listApiCompare, triggerApiSync, setSyncChoice,
   getSnapshotInfo, type SnapshotInfo, hasDailyData, getDataBounds, getRecentCampaignStatus, getCampaignStatuses, getCampaignObjectives, resultKind,
 } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -19,17 +19,11 @@ const ASSET = {
   googleG: 'https://upload.wikimedia.org/wikipedia/commons/c/c1/Google_%22G%22_logo.svg',
   seo: 'https://upload.wikimedia.org/wikipedia/commons/5/5c/Google_Search_Console_Logo_2025.svg',
 };
-const FE = 'https://cdn.jsdelivr.net/gh/microsoft/fluentui-emoji@1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/assets/';
-const I3D_PATHS: Record<string, string> = {
-  house: 'House/3D/house_3d.png', folder: 'File%20folder/3D/file_folder_3d.png', people: 'Busts%20in%20silhouette/3D/busts_in_silhouette_3d.png', gear: 'Gear/3D/gear_3d.png',
-  lead: 'Bust%20in%20silhouette/3D/bust_in_silhouette_3d.png', call: 'Telephone%20receiver/3D/telephone_receiver_3d.png', message: 'Speech%20balloon/3D/speech_balloon_3d.png',
-  cpl: 'Label/3D/label_3d.png', spend: 'Money%20with%20wings/3D/money_with_wings_3d.png', ctr: 'Computer%20mouse/3D/computer_mouse_3d.png', cpc: 'Coin/3D/coin_3d.png', c2l: 'Bullseye/3D/bullseye_3d.png',
-  funds: 'Purse/3D/purse_3d.png', done: 'Check%20mark%20button/3D/check_mark_button_3d.png', pending: 'Hourglass%20not%20done/3D/hourglass_not_done_3d.png',
-  sync: 'Counterclockwise%20arrows%20button/3D/counterclockwise_arrows_button_3d.png', calendar: 'Spiral%20calendar/3D/spiral_calendar_3d.png',
-  chart: 'Chart%20increasing/3D/chart_increasing_3d.png', bars: 'Bar%20chart/3D/bar_chart_3d.png', bell: 'Bell/3D/bell_3d.png', lock: 'Locked/3D/locked_3d.png', key: 'Key/3D/key_3d.png',
-  sparkles: 'Sparkles/3D/sparkles_3d.png', calm: 'Herb/3D/herb_3d.png', door: 'Door/3D/door_3d.png', building: 'Office%20building/3D/office_building_3d.png', invite: 'Envelope%20with%20arrow/3D/envelope_with_arrow_3d.png',
+const ICONS: Record<string, string> = {
+  house: 'house', folder: 'folder', people: 'users', gear: 'gear', lead: 'user', call: 'phone', message: 'chat-circle', cpl: 'tag', spend: 'money', ctr: 'cursor-click', cpc: 'coin', c2l: 'target',
+  funds: 'wallet', done: 'check-circle', pending: 'hourglass', sync: 'arrows-clockwise', calendar: 'calendar-blank', chart: 'chart-line-up', bars: 'chart-bar', bell: 'bell', lock: 'lock', key: 'key',
+  sparkles: 'sparkle', calm: 'leaf', door: 'sign-out', building: 'buildings', invite: 'envelope-simple', eye: 'eye', heart: 'heart', post: 'article',
 };
-const I3D: Record<string, string> = Object.fromEntries(Object.entries(I3D_PATHS).map(([k, v]) => [k, FE + v]));
 
 /* ---------- constants ---------- */
 const PRESETS: Record<string, { label: string; days?: number }> = {
@@ -77,7 +71,7 @@ const LOW_FUNDS_DAYS = 5;
 
 /* ---------- helpers ---------- */
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-const i3d = (k: string, s = 28, alt = '') => (I3D[k] ? `<img class="i3d" src="${I3D[k]}" width="${s}" height="${s}" alt="${alt}" loading="lazy" decoding="async">` : '');
+const i3d = (k: string, s = 28) => (ICONS[k] ? `<span class="ic-chip" style="width:${s}px;height:${s}px;font-size:${Math.round(s * 0.6)}px">${ph(ICONS[k])}</span>` : '');
 const ph = (n: string, cls = '') => `<i class="ph ph-${n} ${cls}" aria-hidden="true"></i>`;
 // Facebook and Instagram logos side by side (sidebar entry of the test site).
 // Red dot with a number, like a chat app: accounts the sync found that are waiting for a Fetch or Skip choice.
@@ -171,7 +165,8 @@ const state: any = {
   orgTotals: {} as Record<string, any>,
   cliKind: 'meta' as 'meta' | 'facebook' | 'instagram', orgLinks: undefined as Map<string, string> | undefined | null, orgLost: undefined as Set<string> | undefined | null,
   apiAccts: undefined as any, // test site: undefined = loading, null = unavailable
-  socMode: 'facebook' as 'facebook' | 'instagram', socSel: null as string | null,
+  socMode: 'all' as 'all' | 'facebook' | 'instagram', socSel: null as string | null, orgPosts: {} as Record<string, any>,
+  menu: null as 'bell' | 'mail' | null,
   apiCmp: undefined as any, // undefined = not loaded, null = migration 0017 not applied
   apiPay: 'all', // new UI: payment type filter on the admin Meta Ads list (all, prepaid, postpaid)
   apiFilter: apiOnly ? 'all' : 'db', apiFrom: '', apiTo: '', // API compare date range (IST). Empty = last 30 days ending yesterday.
@@ -193,6 +188,10 @@ const store = {
   set(k: string, v: string) { try { localStorage.setItem(k, v); } catch (e) { /* private mode: ignore */ } },
 };
 state.collapsed = store.get('tsm.side') === '1';
+// Light or dark, chosen by a super admin in Settings and kept on this device.
+const applyTheme = (t: string | null) => { document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'light'; };
+applyTheme(store.get('tsm.theme'));
+const logoSrc = () => (document.documentElement.dataset.theme === 'dark' ? ASSET.tsmFull : ASSET.tsmFullLight);
 {
   const dp = store.get('tsm.defaultRange');
   if (dp && PRESETS[dp]) state.preset = dp;
@@ -606,9 +605,9 @@ function deltaHTML(d: number | null, mode = 'up') {
   const tone = mode === 'neutral' ? 'n' : ((mode === 'up') === up ? 'good' : 'care');
   return `<span class="delta"><span class="tone ${tone}">${ph(up ? 'arrow-up-right' : 'arrow-down-right')} ${Math.abs(d * 100).toFixed(1)}%<span class="sr"> ${up ? 'higher' : 'lower'}</span></span>vs ${vsLine()}</span>`;
 }
-function kpi({ label, hint, formula, icon, value, delta, mode = 'up', hero }: any) {
+function kpi({ label, hint, formula, icon, value, delta, mode = 'up', hero, tone = '' }: any) {
   // Formula: a hover tooltip on desktop, and a 44px disclosure on phone (where it is shown visibly).
-  return `<article class="kpi ${hero ? 'hero' : ''}"><div class="kpi-top">${i3d(icon, 40)}<div class="kpi-label"><span>${esc(label)}</span>${hint ? `<small ${formula ? `title="${esc(formula)}"` : ''}>${esc(hint)}</small>` : ''}${formula ? `<details class="kpi-how"><summary>How it's worked out</summary><p>${esc(formula)}</p></details>` : ''}</div></div>
+  return `<article class="kpi ${hero ? 'hero' : tone}"><div class="kpi-top">${i3d(icon, 40)}<div class="kpi-label"><span>${esc(label)}</span>${hint ? `<small ${formula ? `title="${esc(formula)}"` : ''}>${esc(hint)}</small>` : ''}${formula ? `<details class="kpi-how"><summary>How it's worked out</summary><p>${esc(formula)}</p></details>` : ''}</div></div>
    <div class="kpi-val ${value === '—' ? 'none' : ''}">${value}</div>${delta === undefined ? '' : deltaHTML(delta, mode)}</article>`;
 }
 function demoPill() { return isDemo() ? `<span class="sample">${ph('flask')} DEMO DATA</span>` : ''; }
@@ -672,7 +671,7 @@ function syncCard() {
 function sidebar() {
   const phone = isPhone();
   const r = rail();
-  const top = `<div class="side-top"><img class="logo-full" src="${ASSET.tsmFullLight}" alt="tsm."><img class="logo-mark" src="${ASSET.tsmMark}" alt="tsm.">
+  const top = `<div class="side-top"><img class="logo-full" src="${logoSrc()}" alt="tsm."><img class="logo-mark" src="${ASSET.tsmMark}" alt="tsm.">
     <button class="collapse-btn press" data-collapse aria-label="${state.collapsed ? 'Expand' : 'Collapse'} sidebar" title="${state.collapsed ? 'Expand' : 'Collapse'} sidebar">${ph(state.collapsed ? 'caret-double-right' : 'caret-double-left')}</button>
     <button class="side-close press" data-side="close" aria-label="Close menu">${ph('x')}</button></div>`;
   const attrs = `id="side" class="side ${state.sideOpen ? 'open' : ''}" aria-label="Sidebar" ${phone && !state.sideOpen ? 'inert' : ''}`;
@@ -700,6 +699,7 @@ function sidebar() {
   return `<aside ${attrs}>${top}
     <nav class="nav" aria-label="Main">
       <button class="nav-item press ${state.view === 'client' ? 'active' : ''}" data-go="client" title="Dashboard">${i3d('chart', 24)}<span class="lbl">Dashboard</span></button>
+      ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${FBIG_ICON}<span class="lbl">Organic</span></button>` : ''}
       <button class="nav-item press" data-toggle="proj" aria-expanded="${projOpen}" aria-controls="subnav-proj" title="Projects">${i3d('folder', 24)}<span class="lbl">Projects</span>${ph('caret-down', 'caret')}</button>
       <div class="subnav" id="subnav-proj" ${projOpen ? '' : 'hidden'}>
         <button class="nav-item press" data-toggle="meta" aria-expanded="${metaOpen}" aria-controls="subnav-meta" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${accs.filter((x) => !x.is_group).length}</span>${ph('caret-down', 'caret')}</button>
@@ -714,6 +714,40 @@ function sidebar() {
       <button class="nav-item press" data-signout title="Sign out">${i3d('door', 24)}<span class="lbl">Sign out</span></button>
     </nav>${syncCard()}</aside>`;
 }
+// Things that need action, for the bell and the home page.
+function lookItems() {
+  const accs: AdAccount[] = state.accounts;
+  const look: any[] = [];
+  accs.forEach((a) => {
+    const dl = daysLeft(a, dataFor(a.id).week);
+    if (a.balance != null && dl != null && dl < LOW_FUNDS_DAYS) look.push({ ic: 'funds', t: `${a.client_name}: funds running low`, s: `${shortName(a)} · ${inr(a.balance, a.currency)} left, lasts ${runway(dl)}`, id: a.client_id, acc: a.id, b: 'Top-up' });
+  });
+  [...new Set(accs.filter((a) => a.last_sync_ok === false).map((a) => a.client_id))].forEach((cid) => {
+    const failing = clientAccounts(cid).filter((a) => a.last_sync_ok === false);
+    look.push({ ic: 'sync', t: `${clientInfo(cid).name}: couldn't update`, s: `The latest sync couldn't read ${failing.map(shortName).join(', ')}. Figures may be out of date.`, id: cid, acc: failing[0]?.id, b: 'Sync' });
+  });
+  return look;
+}
+const lookButtons = (look: any[]) => (look.length ? look.map((x) => `<button class="look-item press" data-open="${esc(x.id)}" data-acc="${esc(x.acc)}">${i3d(x.ic, 32)}<span class="t"><b>${esc(x.t)}</b><span>${esc(x.s)}</span></span><span class="badge care">${x.b}</span></button>`).join('')
+  : `<div class="calm-empty">${i3d('done', 28)} Nothing needs attention right now.</div>`);
+// A ready-to-send email with the numbers on screen. The person picks who it goes to in their own mail app.
+function mailLink() {
+  const R = rangeInfo();
+  const all: string[] = state.accounts.map((a: AdAccount) => {
+    const d = dataFor(a.id);
+    if (!d.cur) return '';
+    const t = agg(d.cur), n = nounFor(headlineOf(d.cur).kinds);
+    return `${a.client_name}${clientAccounts(a.client_id).length > 1 ? ` (${shortName(a)})` : ''}: spent ${inr(t.spend, a.currency)}${t.heads ? `, ${num(t.results)} ${n.p}, ${inr2(t.cpr, a.currency)} per ${n.s}` : ''}`;
+  }).filter(Boolean);
+  const lines = all.length > 20 ? [...all.slice(0, 20), `and ${all.length - 20} more accounts`] : all;
+  return `mailto:?subject=${encodeURIComponent('Ad report, ' + R.label)}&body=${encodeURIComponent(`Ad results, ${R.label}\n\n${lines.join('\n')}`)}`;
+}
+function topMenus() {
+  const look = lookItems();
+  const menu = (k: 'bell' | 'mail', icon: string, label: string, body: () => string, dot = false) => `<div class="pop-anchor"><button class="tb-btn tb-icon press" data-menu="${k}" aria-haspopup="dialog" aria-expanded="${state.menu === k}" aria-label="${label}">${ph(icon)}${dot ? '<span class="tb-dot"></span>' : ''}</button>${state.menu === k ? `<div class="menu-pop" role="dialog" aria-label="${label}">${body()}</div>` : ''}</div>`;
+  return menu('mail', 'envelope-simple', 'Email a report', () => `<h3>Email a report</h3><p>Opens your mail app with the numbers for ${esc(rangeInfo().label)} filled in.</p><a class="btn btn-dark press" href="${esc(mailLink())}">Write email</a>`)
+    + menu('bell', 'bell', look.length ? `Notifications, ${look.length} new` : 'Notifications', () => `<h3>Notifications</h3>${lookButtons(look)}`, look.length > 0);
+}
 function topbar() {
   const showDate = ['home', 'meta', 'client', 'social'].includes(state.view);
   const R = rangeInfo();
@@ -722,9 +756,10 @@ function topbar() {
   const sub = isAdmin() ? `${isSuper() ? 'Super admin' : 'Admin'} · TSM` : clientInfo(state.clientId).name;
   return `<header class="topbar">
     <button class="tb-btn tb-icon menu-btn press" data-side="open" aria-label="Open menu" aria-expanded="${state.sideOpen}" aria-controls="side">${ph('list')}</button>
-    <img class="mob-logo" src="${ASSET.tsmFullLight}" alt="tsm.">
+    <img class="mob-logo" src="${logoSrc()}" alt="tsm.">
     <div class="spacer"></div>
     ${showDate ? `<div class="pop-anchor"><button class="tb-btn press" data-date="top" aria-haspopup="dialog" aria-expanded="${state.dateOpen === 'top'}" aria-controls="pop-top" aria-label="Date range: ${R.label}">${ph('calendar-blank')}<span class="lbl">${R.label}</span>${ph('caret-down')}</button>${datePop('top')}</div>` : ''}
+    ${topMenus()}
     <div class="user"><span class="avatar" aria-hidden="true">${esc(initials(who))}</span><div><b>${esc(who)}</b><span>${esc(sub)}</span></div></div>
   </header>`;
 }
@@ -768,9 +803,44 @@ function startCooldownTicker() {
   if (cooldownTimer === undefined && Date.now() < state.cooldownUntil) cooldownTimer = window.setInterval(tickCooldown, 30_000);
 }
 
+// Small chart helpers. Values are always written next to the shape, so colour is never the only clue.
+function vbars(items: [string, number][], fmt: (n: number) => string = num) {
+  const max = Math.max(1, ...items.map((i) => i[1]));
+  return `<div class="vbars">${items.map(([l, v]) => `<div class="vbar ${v === max && v > 0 ? 'on' : ''}" title="${esc(l)}: ${fmt(v)}"><b>${items.length <= 10 ? fmt(v) : ''}</b><i style="height:${(v / max) * 75}%"></i><span>${items.length <= 10 ? esc(l) : ''}</span></div>`).join('')}</div>`;
+}
+function donut(parts: [string, number, string][], label: string) {
+  const total = parts.reduce((s, p) => s + (p[1] || 0), 0);
+  if (!(total > 0)) return '<p class="muted">Nothing to show in this range.</p>';
+  let at = 0;
+  const stops = parts.map((p, i) => { const from = at; at += ((p[1] || 0) / total) * 100; const gap = Math.max(from, at - 0.8); return `var(--s${i + 1}) ${from}% ${gap}%,transparent ${gap}% ${at}%`; }).join(',');
+  return `<div class="donut"><div class="ring" role="img" aria-label="${esc(label)}" style="background:conic-gradient(${stops})"></div><div class="legend">${parts.map((p, i) => `<div><i style="background:var(--s${i + 1})"></i><span>${esc(p[0])}</span><b>${esc(p[2])} · ${Math.round(((p[1] || 0) / total) * 100)}%</b></div>`).join('')}</div></div>`;
+}
+const panelCard = (icon: string, title: string, sub: string, body: string, cls = '') => `<section class="card ${cls}"><div class="card-h"><div class="ttl">${i3d(icon, 32)}<div><h2>${title}</h2><p>${sub}</p></div></div></div>${body}</section>`;
+function prow({ title, sub, right = '', bar, care = false, attrs = '', lead = '' }: { title: string; sub: string; right?: string; bar?: number; care?: boolean; attrs?: string; lead?: string }) {
+  const tag = attrs ? 'button' : 'div';
+  return `<${tag} class="prow ${attrs ? 'press' : ''}" ${attrs}>${lead}<span class="t"><b>${title}</b><span>${sub}</span>${bar == null ? '' : `<span class="meter ${care ? 'care' : ''}"><i style="width:${Math.max(2, Math.min(100, bar))}%"></i></span>`}</span>${right}</${tag}>`;
+}
+const monoAv = (s: string) => `<span class="mono-av" aria-hidden="true">${esc(initials(s))}</span>`;
+function syncDeepCard() {
+  const last = (apiOnly && state.apiSync ? state.apiSync.runs : state.syncRuns)[0];
+  return `<section class="card deep"><h2>Meta sync</h2><div class="big">${last ? fmtDT(last.started_at) : 'No runs yet'}</div><p>Last run · ${todaySlots().map((s) => `${s.label}: ${s.txt}`).join(' · ')}</p>${refreshButton('Fetch now')}</section>`;
+}
+function teamCard(rows: any[]) {
+  const admins = (state.people || []).filter((p: Person) => p.role === 'admin');
+  const body = !state.people ? '<p class="muted">Loading…</p>' : admins.length ? `<div class="plist">${admins.map((p: any) => {
+    const mine = rows.filter((r) => (p.assigned_client_ids || []).includes(r.c.id));
+    const low = mine.filter((r) => r.low.length).length;
+    return prow({ title: esc(p.full_name || p.email), sub: `${mine.length} ${pl(mine.length, 'client', 'clients')}`, lead: monoAv(p.full_name || p.email), right: low ? `<span class="badge care">${low} low balance</span>` : '<span class="badge good">On track</span>' });
+  }).join('')}</div>` : '<p class="muted">No admins yet. Invite one from Clients &amp; access.</p>';
+  return panelCard('people', 'Your team', 'Clients handled by each admin', body);
+}
+let peopleAsked = false;
+
 function viewHome() {
   const accs = state.accounts;
   if (!accs.length) return emptyAccounts();
+  const boss = isSuper();
+  if (boss && !state.people && !peopleAsked) { peopleAsked = true; queueMicrotask(() => { void ensurePeople().finally(() => { peopleAsked = false; }); }); }
   const R = rangeInfo();
   const ready = accs.every((a) => { const d = dataFor(a.id); return d.cur && d.prev && d.week; });
   const head = (statusHTML: string, icon = ready ? 'calm' : 'pending') => `<div class="head"><div><h1>${greeting()}, ${esc(firstName(state.me?.full_name))}</h1>
@@ -780,88 +850,67 @@ function viewHome() {
     const failed = !!state.dataError;
     return `<div class="view">${demoPill()}${failed ? head("Couldn't load the latest numbers", 'sync') : head('Loading the latest numbers…')}${state.dataError ? notice(state.dataError) : loadingCard()}</div>`;
   }
-  const rows = accs.map((a) => {
-    const d = dataFor(a.id);
-    return { a, t: agg(d.cur), p: agg(d.prev), dl: daysLeft(a, d.week), H: headlineOf(d.cur || []) };
-  });
-  const sum = (k: string, f: (r: any) => boolean = () => true) => rows.filter(f).reduce((s, r) => s + (r.t[k] || 0), 0);
-  const psum = (k: string, f: (r: any) => boolean = () => true) => rows.filter(f).reduce((s, r) => s + (r.p[k] || 0), 0);
-  const sp = sum('spend'), psp = psum('spend');
+  const rows = accs.map((a) => { const d = dataFor(a.id); return { a, t: agg(d.cur), p: agg(d.prev), dl: daysLeft(a, d.week), H: headlineOf(d.cur || []) }; });
+  const sp = rows.reduce((s, r) => s + (r.t.spend || 0), 0), psp = rows.reduce((s, r) => s + (r.p.spend || 0), 0);
   const merged = mergeKinds(rows.map((r) => r.H.kinds));
-  // Previous period per result type. Unlike types are never added into one total, so the change badge only
-  // appears when the view has exactly one type.
+  // Previous period per result type. Unlike types are never added into one total.
   const prevKinds = mergeKinds(accs.map((a) => headlineOf(dataFor(a.id).prev || []).kinds));
   const N = nounFor(merged);
   const mixed = new Set(accs.map((a) => a.currency)).size > 1;
   // Accounts without daily rows only hold the synced 28-day window, so they drop out of any other range.
   const covered = (a: AdAccount) => isDemo() || !!state.daily[a.id] || (state.preset === LIVE_PRESET && !state.custom);
   const excluded = accs.filter((a) => !covered(a));
-  const coverage = excluded.length && !apiOnly // accounts with no stored days just add 0, so the list is only useful on the old pages
+  const coverage = excluded.length && !apiOnly
     ? `<p class="note" style="margin:0">Totals include ${accs.length - excluded.length} of ${accs.length} accounts for this range. Not included: ${excluded.map((a) => esc(a.client_name)).join(', ')}.</p>`
     : '';
   const soleKind: any = merged.length === 1 ? merged[0] : null;
   const soleDelta = soleKind ? dlt(soleKind.results, prevKinds.find((k: any) => k.key === soleKind.key)?.results ?? null) : undefined;
   const cur = accs[0].currency || 'INR';
   const spendByCur = new Map<string, number>(); // each currency on its own, never added into one number
-  accs.forEach((a) => spendByCur.set(a.currency || 'INR', 0));
   rows.forEach((r) => spendByCur.set(r.a.currency || 'INR', (spendByCur.get(r.a.currency || 'INR') || 0) + (r.t.spend || 0)));
   const spendVal = !mixed ? inr(sp, cur) : `<div class="mix">${[...spendByCur].sort((a, b) => b[1] - a[1]).map(([c, v]) => `<div class="mix-row"><b>${inr(v, c)}</b><span>${esc(c)}</span></div>`).join('')}</div>`;
-  const look: any[] = [];
-  rows.forEach((r) => {
-    if (r.a.balance != null && r.dl != null && r.dl < LOW_FUNDS_DAYS) {
-      look.push({ ic: 'funds', t: `${r.a.client_name} — funds running low`, s: `${shortName(r.a)} · ${inr(r.a.balance, r.a.currency)} left, lasts ${runway(r.dl)}`, id: r.a.client_id, acc: r.a.id, b: 'Top-up' });
-    }
+  const look = lookItems();
+  const clients = clientRows().map((r) => {
+    const dls = r.accs.map((a) => daysLeft(a, dataFor(a.id).week)).filter((x): x is number => x != null);
+    return { ...r, minDl: dls.length ? Math.min(...dls) : null };
   });
-  const failedClients = [...new Set(accs.filter((a) => a.last_sync_ok === false).map((a) => a.client_id))];
-  failedClients.forEach((cid) => {
-    const failing = clientAccounts(cid).filter((a) => a.last_sync_ok === false);
-    look.push({ ic: 'sync', t: `${clientInfo(cid).name} — couldn't update`, s: `The latest sync couldn't read ${failing.map(shortName).join(', ')}. Figures may be out of date.`, id: cid, acc: failing[0]?.id, b: 'Sync' });
-  });
-  const top = [...rows].sort((a, b) => b.t.spend - a.t.spend).slice(0, 5);
-  // Latest data day across all accounts whose bounds are known (daily mode only).
+  const lost = clientList().filter((c) => isLost(c.id)).length, active = clientList().length - lost;
+  const lowN = clients.filter((r) => r.low.length).length;
   const knownLast = accs.map((a) => state.bounds[a.id]?.last).filter(Boolean).sort().pop();
   const dataThrough = knownLast ? ` Data through ${fmtDY(parseISO(knownLast))}.` : '';
-  const allOk = accs.every((a) => a.last_sync_ok === true);
   const statusTxt = look.length
-    ? `<b>${look.length} ${look.length === 1 ? 'thing needs' : 'things need'} a look.</b> Everything else covers ${accs.length} ${pl(accs.length, 'ad account', 'ad accounts')}.${dataThrough}`
-    : `<b>${allOk ? 'Synced normally' : 'Nothing flagged'}</b> across ${accs.length} ${pl(accs.length, 'ad account', 'ad accounts')}.${dataThrough}`;
-  const slots = todaySlots();
-  const amLine = slotLine(accs, 0, 12, true);
-  const pmLine = slotLine(accs, 12, 24, istHour(new Date()) >= 12);
+    ? `<b>${look.length} ${look.length === 1 ? 'thing needs' : 'things need'} a look.</b> ${boss ? 'The whole agency at a glance.' : 'Here are your clients today.'}${dataThrough}`
+    : `<b>All clear.</b> ${boss ? 'The whole agency at a glance.' : 'Your clients are doing fine.'}${dataThrough}`;
+  const kpis = `<section class="kpis four" aria-label="Key numbers">
+    ${kpi({ hero: 1, label: boss ? 'Active clients' : 'My clients', hint: boss && lost ? `${lost} lost` : `${accs.length} ${pl(accs.length, 'ad account', 'ad accounts')}`, icon: 'people', value: num(active) })}
+    ${kpi({ tone: 't1', label: 'Ad spend', hint: R.label, icon: 'spend', value: spendVal, delta: mixed ? undefined : dlt(sp, psp), mode: 'neutral' })}
+    ${kpi({ tone: 't2', label: merged.length === 1 ? 'Total ' + N.p : 'Results by type', hint: merged.length > 1 ? 'Each type on its own, never added together' : 'Meta results in this range', icon: 'chart', value: merged.length ? `<div class="mix">${merged.map((k: any) => `<div class="mix-row"><b>${num(k.results)}</b><span>${esc(k.plural)} · ${inr2(k.results > 0 ? k.spend / k.results : null, cur)} each</span></div>`).join('')}</div>` : '—', delta: soleDelta })}
+    ${kpi({ tone: 't3', label: boss ? 'Low-balance clients' : 'Top-ups needed', hint: lowN ? `Under ${LOW_FUNDS_DAYS} days of balance left` : 'No balance running out', icon: 'funds', value: num(lowN) })}
+  </section>`;
+  const needs = panelCard(look.length ? 'bell' : 'done', 'Needs a look', look.length ? 'Only what needs action.' : 'All clear.', `<div class="look">${lookButtons(look)}</div>
+    <details class="how"><summary class="press">${ph('info')} How is this list decided?</summary><ul>
+      <li><b>Funds running low</b>: prepaid balance covers less than ${LOW_FUNDS_DAYS} days at the average spend over the last 7 complete days (calc).</li>
+      <li><b>Couldn't update</b>: the latest sync failed for that ad account.</li></ul></details>`);
+  const logRows = apiOnly && state.apiSync ? apiLogRows() : state.syncRuns.slice(0, 5).map((r: SyncRun) => `<div class="r"><div class="t"><b>${fmtDT(r.started_at)} · ${r.trigger === 'manual' ? 'Manual' : 'Scheduled'}</b><span>${esc(r.requested_by_email || 'Scheduled run')}${r.note ? ' · ' + esc(r.note) : ''}</span></div><span class="badge ${r.status === 'ok' ? 'good' : r.status === 'failed' ? 'care' : 'n'}">${r.status === 'ok' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</span></div>`).join('') || '<p class="muted">No runs recorded yet.</p>';
+  const top = [...clients].sort((a, b) => b.t.spend - a.t.spend).slice(0, 6);
+  const topMax = Math.max(1, ...top.map((r) => r.t.spend));
+  const clientLine = (r: any) => r.res.map((x: any) => `${num(x.n)} ${x.n === 1 ? x.one : x.p}`).join(' · ') || 'No results in this range';
+  const where = panelCard('bars', 'Where the spend goes', `Top clients · ${esc(R.label)}`, `<div class="plist">${top.map((r) => prow({ title: esc(r.c.name), sub: esc(clientLine(r)), bar: mixed ? undefined : (r.t.spend / topMax) * 100, lead: monoAv(r.c.name), right: `<b class="num">${r.spendTxt}</b>`, attrs: `data-open="${esc(r.c.id)}"` })).join('')}</div>`);
+  const byNeed = [...clients].sort((a, b) => (a.minDl ?? Infinity) - (b.minDl ?? Infinity));
+  const mine = panelCard('people', 'My clients', 'Who needs you first is on top. The bar shows balance left, full at 30 days.', `<div class="plist">${byNeed.map((r) => prow({ title: esc(r.c.name), sub: esc(clientLine(r)) + ' · spent ' + r.spendTxt, bar: r.minDl == null ? undefined : (r.minDl / 30) * 100, care: r.minDl != null && r.minDl < LOW_FUNDS_DAYS, lead: monoAv(r.c.name), attrs: `data-open="${esc(r.c.id)}"`, right: r.minDl == null ? '<span class="badge n">No balance info</span>' : `<span class="badge ${r.minDl < LOW_FUNDS_DAYS ? 'care' : 'good'}">${runway(r.minDl)} left</span>` })).join('')}</div>`);
+  const weekday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((l): [string, number] => [l, 0]);
+  if (merged.length === 1) accs.forEach((a) => dayAgg(dataFor(a.id).cur || []).forEach((x: any) => { weekday[(x.d.getDay() + 6) % 7][1] += x.results; }));
+  const byDay = merged.length === 1 ? panelCard('calendar', `${N.P} by day of week`, 'Darkest bar is the best day', vbars(weekday)) : '';
   return `<div class="view">
   ${demoPill()}
   ${head(statusTxt)}
   ${state.dataError ? notice(state.dataError) : ''}
-  ${mixed ? `<p class="note" style="margin:0">Total spend is shown per currency. Cost per result still mixes currencies, so check each account for its own figures.</p>` : ''}
+  ${mixed ? `<p class="note" style="margin:0">Spend is shown per currency. Cost per result still mixes currencies, so check each account for its own figures.</p>` : ''}
   ${coverage}
-  <section class="kpis" aria-label="Totals across all clients">
-    ${kpi({ hero: 1, label: merged.length === 1 ? 'Total ' + N.p : 'Totals by type', hint: merged.length > 1 ? 'Each result type on its own, never added together' : merged.length ? `Meta ${N.p} in this range` : 'No outcome results yet', icon: 'chart', value: merged.length ? `<div class="mix">${merged.map((k: any) => `<div class="mix-row"><b>${num(k.results)}</b><span>${esc(k.plural)}</span></div>`).join('')}</div>` : '—', delta: soleDelta })}
-    ${kpi({ label: 'Total spend', hint: 'All Meta ad accounts', icon: 'spend', value: spendVal, delta: mixed ? undefined : dlt(sp, psp), mode: 'neutral' })}
-    ${kpi({ label: merged.length === 1 ? 'Cost per ' + N.s : 'Cost per result', hint: "By type, so different results aren't mixed", icon: 'cpl', value: merged.length ? `<div class="mix">${merged.map((k: any) => `<div class="mix-row"><b>${inr2(k.results > 0 ? k.spend / k.results : null, cur)}</b><span>per ${esc(k.label.toLowerCase())}</span></div>`).join('')}</div>` : '—' })}
-  </section>
-
+  ${kpis}
   <section class="grid-main">
-    <div class="stack">
-    <div class="card"><div class="card-h"><div class="ttl">${i3d(look.length ? 'bell' : 'done', 32)}<div><h2>Needs a look</h2><p>${look.length ? 'Only what needs action. Everything else is fine.' : 'All clear.'}</p></div></div></div>
-      <div class="look">${look.length ? look.map((x) => `<button class="look-item press" data-open="${esc(x.id)}" data-acc="${esc(x.acc)}">${i3d(x.ic, 32)}<span class="t"><b>${esc(x.t)}</b><span>${esc(x.s)}</span></span><span class="badge care">${x.b}</span>${ph('caret-right', 'go')}</button>`).join('')
-        : `<div class="calm-empty">${i3d('done', 28)} Nothing needs attention right now.</div>`}</div>
-      <details class="how"><summary class="press">${ph('info')} How is this list decided?</summary><ul>
-        <li><b>Funds running low</b>: prepaid balance covers less than 5 days at the average spend over the last 7 complete days, ending yesterday (calc).</li>
-        <li><b>Couldn't update</b>: the latest scheduled or manual sync failed for that ad account.</li>
-        <li>Items clear on their own once the next sync succeeds or funds are topped up.</li></ul></details>
-    </div>
-      <div class="card sync-log"><div class="card-h"><div class="ttl">${i3d('sync', 32)}<div><h2>Sync log</h2><p>Latest runs, newest first</p></div></div></div>
-        <div class="rows">${apiOnly && state.apiSync ? apiLogRows() : state.syncRuns.slice(0, 5).map((r: SyncRun) => `<div class="r"><div class="t"><b>${fmtDT(r.started_at)} · ${r.trigger === 'manual' ? 'Manual' : 'Scheduled'}</b><span>${esc(r.requested_by_email || 'Scheduled run')}${r.note ? ' · ' + esc(r.note) : ''}</span></div><span class="badge ${r.status === 'ok' ? 'good' : r.status === 'failed' ? 'care' : 'n'}">${r.status === 'ok' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</span></div>`).join('') || '<p class="muted">No runs recorded yet.</p>'}</div>
-        ${!(apiOnly && state.apiSync) && state.syncRuns.length > 5 ? `<details class="how"><summary class="press">Show ${state.syncRuns.length - 5} older ${pl(state.syncRuns.length - 5, 'run', 'runs')}</summary><div class="rows">${state.syncRuns.slice(5).map((r: SyncRun) => `<div class="r"><div class="t"><b>${fmtDT(r.started_at)} · ${r.trigger === 'manual' ? 'Manual' : 'Scheduled'}</b><span>${esc(r.requested_by_email || 'Scheduled run')}${r.note ? ' · ' + esc(r.note) : ''}</span></div><span class="badge ${r.status === 'ok' ? 'good' : r.status === 'failed' ? 'care' : 'n'}">${r.status === 'ok' ? 'Done' : r.status === 'failed' ? 'Failed' : 'Running'}</span></div>`).join('')}</div></details>` : ''}</div>
-    </div>
-    <div class="stack">
-      <div class="card"><div class="card-h"><div class="ttl">${i3d('calendar', 32)}<div><h2>Today's syncs</h2><p>${apiOnly ? 'Scheduled runs, IST' : 'Scheduled agent runs, IST'}</p></div></div></div>
-        <div class="sync-today">
-          ${slots.map((s) => `<div class="st-row">${i3d(s.ic === 'done' ? 'done' : s.ic === 'sync' ? 'sync' : 'pending', 28)}<div class="t"><b>${s.label}</b><span>${s.label === '12:00 AM' ? amLine : pmLine}</span></div><span class="badge ${s.badge}">${s.txt}</span></div>`).join('')}
-        </div></div>
-      <div class="card"><div class="card-h"><div class="ttl">${i3d('bars', 32)}<div><h2>Top spenders</h2><p>${esc(R.label)}</p></div></div><button class="link press" data-go="meta">All clients ${ph('caret-right')}</button></div>
-        <div class="rows">${top.length ? top.map((r) => `<button class="r row-link press" data-open="${esc(r.a.client_id)}" data-acc="${esc(r.a.id)}"><span class="t"><b>${esc(r.a.name)}</b><span>${esc(headlineLine(r.t, r.H, r.a.currency))}</span></span><b class="num" style="font-weight:500">${inr(r.t.spend, r.a.currency)}</b></button>`).join('') : '<p class="muted">No spend in this range.</p>'}</div></div>
-    </div>
+    <div class="stack">${boss ? where : mine}${needs}</div>
+    <div class="stack">${syncDeepCard()}${byDay}${boss ? teamCard(clients) + panelCard('sync', 'Sync log', 'Latest runs, newest first', `<div class="rows">${logRows}</div>`, 'sync-log') : ''}</div>
   </section></div>`;
 }
 
@@ -985,7 +1034,7 @@ function viewClient() {
   const admin = isAdmin();
   const head = (statusHTML: string, iconKey: string) => `<div class="head"><div>
     ${admin ? `<div class="crumbs"><button class="press" data-go="meta">Projects</button>${ph('caret-right')}<button class="press" data-go="meta">Meta Ads</button>${ph('caret-right')}<span>${esc(c.name)}</span></div>` : ''}
-    <h1>${admin ? esc(a.is_group ? a.client_name : c.name) : `Hi ${esc(firstName(state.me?.full_name))}`}</h1>
+    <h1>${admin ? esc(a.is_group ? a.client_name : c.name) : `${greeting()}, ${esc(firstName(state.me?.full_name))}`}</h1>
     <p class="sub">${esc(a.name)} · ${esc(NOUN[a.result_type]?.P || a.result_type)} campaigns · ${esc(R.label)}</p>
     <div class="status-line">${i3d(iconKey, 28)}<span>${statusHTML}</span></div></div>
   <div class="head-actions">
@@ -1041,6 +1090,61 @@ function viewClient() {
     : `<div class="funds-val">${inr(a.balance, cur)}</div>
        <p class="funds-line">${dl == null ? 'Not enough spend in the last 7 days to estimate how long this lasts.' : `Lasts <b>${runway(dl)}</b> at your recent spend.`} ${dl == null ? '' : '<span class="calc">calc</span>'}</p>
        <p class="note" style="margin:4px 0 0">Based on ${inr2(avg, cur)} a day, the average over the 7 complete days ${esc(fmtRange(parseISO(R.W.from), parseISO(R.W.to)))}.</p>`;
+  const campSection = `<section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Campaign breakdown</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}${state.campFilter !== 'all' ? ` of ${allCamps.length}` : ''} · ${esc(R.label)}</p></div></div></div>
+    ${camps.length ? `<div class="tbl-wrap desk-only"><table><thead><tr><th>Campaign name</th><th class="l"><label class="camp-th">Status ${campSel}</label></th><th>Spend</th><th>Results</th><th>Cost per result</th><th>Clicks</th><th><abbr title="Times your ads were shown on screen">Impressions</abbr></th><th><abbr title="Click-through rate: clicks ÷ impressions">CTR</abbr></th></tr></thead>
+    <tbody>${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b>${acctTag(a, x)}</td><td>${stateBadge(a.id, x).trim() || '—'}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="mob-filter">${campSel}</div><div class="mcards">${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<div class="mcard"><div class="mh"><b>${esc(x.name)}</b>${acctTag(a, x)}${stateBadge(a.id, x)}</div><div class="mgrid">
+      <div><span>Spend</span><b>${inr(x.spend, cur)}</b></div><div><span>Results</span><b>${resultLabel(x)}</b></div>
+      <div><span>Cost per result</span><b>${x.cost != null ? inr2(x.cost, cur) : '—'}</b></div><div><span>Clicks</span><b>${num(x.clicks)}</b></div>
+      <div><span>Impressions</span><b>${num(x.impr)}</b></div><div><span>CTR</span><b>${pct(ctr)}</b></div></div></div>`; }).join('')}</div>
+    <p class="note" style="margin:16px 0 0">Cost per result and CTR are worked out by the portal from Meta's spend, results, clicks and impressions (calc). Results are counted per type, so reach and other non-outcome types are never added into a result total.</p>` : allCamps.length ? `<div class="mob-filter" style="display:block">${campSel}</div><p class="empty-note">No ${esc((CAMP_FILTERS.find(([k]) => k === state.campFilter) || ['', ''])[1].toLowerCase())} campaigns in this range. <button class="link-btn press" data-campfilter="all">Show all</button></p>` : '<p class="empty-note">No campaigns in this range yet.</p>'}
+  </section>`;
+  if (!admin) {
+    const hasRes = !!t.heads;
+    // Full periods counted back from the last day, so a half week never looks like a drop.
+    const step = R.days > 120 ? 30 : R.days > 14 ? 7 : 1;
+    const count = Math.floor(R.days / step);
+    const end = parseISO(R.toS);
+    const buckets = Array.from({ length: count }, (_, i): [string, number] => [fmtD(addDays(end, -((count - 1 - i) * step))), 0]);
+    data.forEach((x: any) => { const k = count - 1 - Math.floor(daysBetween(x.d, end) / step); if (k >= 0 && k < count) buckets[k][1] += hasRes ? x.results : x.spend; });
+    const what = hasRes ? n.p : 'spend';
+    const each = step === 30 ? '30 days' : step === 7 ? 'week' : 'day';
+    const sorted = [...allCamps].filter((x: any) => x.spend > 0).sort((x: any, y: any) => y.spend - x.spend);
+    const parts: [string, number, string][] = sorted.slice(0, 3).map((x: any) => [x.name, x.spend, inr(x.spend, cur)]);
+    const rest = sorted.slice(3).reduce((s: number, x: any) => s + x.spend, 0);
+    if (rest > 0) parts.push(['Other campaigns', rest, inr(rest, cur)]);
+    const change = hasRes ? dlt(t.cpr, pv.cpr) : null;
+    const story = empty ? '' : `<section class="card story">From ${esc(R.label)} you spent <b>${inr(t.spend, cur)}</b> on ads${hasRes ? ` and got <b>${num(t.results)} ${esc(n.p)}</b>. Each ${esc(n.s)} cost <b>${inr2(t.cpr, cur)}</b>${change == null || Math.round(Math.abs(change) * 100) === 0 ? '' : `, which is ${Math.round(Math.abs(change) * 100)}% ${change < 0 ? 'cheaper' : 'costlier'} than the period before`}` : ''}.</section>`;
+    const funnel: [string, string][] = [['Saw your ad', num(t.impr) + ' views'], ['Clicked it', num(t.clicks) + ' clicks']];
+    if (hasRes) funnel.push(['Became a ' + n.s, num(t.results) + ' ' + n.p]);
+    const topUp = dl != null && dl < 60 ? ` Top up before ${fmtD(addDays(todayDate(), Math.max(0, Math.floor(dl))))} so your ads do not stop.` : '';
+    return `<div class="view">
+    ${demoPill()}
+    ${head(status, failed ? 'sync' : low ? 'funds' : 'calm')}
+    ${state.dataError ? notice(state.dataError) : ''}
+    <div class="seg" role="group" aria-label="Section" style="align-self:flex-start"><button class="press" aria-pressed="true">Meta Ads</button>${apiOnly ? '<button class="press" data-go="social" aria-pressed="false">Organic</button>' : ''}<button disabled aria-pressed="false">Google Ads · soon</button></div>
+    ${story}
+    <section class="kpis four" aria-label="Key numbers">
+      ${kpi({ hero: 1, label: 'Amount spent', hint: R.label, icon: 'spend', value: empty ? '—' : inr(t.spend, cur) })}
+      ${kpi({ tone: 't1', label: cap(hasRes ? n.p : 'results'), hint: 'From your ads', icon: 'c2l', value: V(() => num(t.results)), delta: empty || !hasRes ? undefined : dlt(t.results, pv.results) })}
+      ${kpi({ tone: 't2', label: 'Balance left', hint: a.balance == null ? 'Shown for prepaid ad accounts' : dl == null ? 'Not enough recent spend to estimate' : `Lasts ${runway(dl)}`, icon: 'funds', value: a.balance == null ? '—' : inr(a.balance, cur) })}
+      ${kpi({ tone: 't3', label: 'Cost per ' + (hasRes ? n.s : 'result'), hint: 'Lower is better', icon: 'cpl', value: V(() => inr2(t.cpr, cur)), delta: empty || !hasRes ? undefined : dlt(t.cpr, pv.cpr), mode: 'down' })}
+    </section>
+    ${empty ? emptyRangeCard(a.id) : `
+    <section class="grid-main client-main">
+      <div class="stack">
+        ${count > 0 ? panelCard('bars', `Are your ${esc(what)} going up?`, `${cap(what)} in each ${each}. Taller is more. Last ${count} full periods.`, vbars(buckets, hasRes ? num : (v) => inr(v, cur))) : ''}
+        ${panelCard('chart', 'From seeing your ad to contacting you', 'Each step is a smaller group. Bar widths are not to scale.', `<div class="funnel">${funnel.map(([l, v], i) => `<div class="fstep"><span>${esc(l)}</span><div style="width:${[100, 72, 46][i]}%;min-width:150px">${esc(v)}</div></div>`).join('')}</div>`)}
+      </div>
+      <div class="stack">
+        ${a.balance == null ? '' : `<section class="card deep"><h2>Your ad balance</h2><div class="big">${inr(a.balance, cur)}</div><p>${dl == null ? 'No recent spend to estimate from.' : `Enough for ${runway(dl)}.${topUp}`}</p></section>`}
+        ${panelCard('funds', 'Where your money went', 'By campaign', donut(parts, 'Share of spend by campaign'))}
+      </div>
+    </section>
+    ${kindRows.length > 1 ? typeCard : ''}
+    <details class="all"><summary>See every campaign in detail</summary>${campSection}</details>`}
+    </div>`;
+  }
   return `<div class="view">
   ${demoPill()}
   ${head(status, failed ? 'sync' : low ? 'funds' : 'calm')}
@@ -1049,7 +1153,7 @@ function viewClient() {
   <section class="kpis" aria-label="Key metrics">
     ${kpi({ hero: 1, label: 'Total ' + n.p, hint: !t.heads ? 'No outcome results in this range' : n.s === 'outcome' ? 'Outcome types added together, see Results by type' : `Meta ${n.p} in this range`, icon: n.icon, value: V(() => num(t.results)), delta: empty || !t.heads ? undefined : dlt(t.results, pv.results) })}
     ${kpi({ label: 'Cost per ' + n.s, hint: `What you paid, on average, for each ${n.s}`, formula: 'Spend ÷ ' + n.P, icon: 'cpl', value: V(() => inr2(t.cpr, cur)), delta: empty || !t.heads ? undefined : dlt(t.cpr, pv.cpr), mode: 'down' })}
-    ${kpi({ label: 'Amount spent', hint: `Total ad spend, ${R.label}`, icon: 'spend', value: V(() => inr(t.spend, cur)), delta: empty ? undefined : dlt(t.spend, pv.spend), mode: 'neutral' })}
+    ${kpi({ label: 'Amount spent', hint: `Total ad spend, ${R.label}`, icon: 'spend', value: empty ? '—' : inr(t.spend, cur), delta: empty ? undefined : dlt(t.spend, pv.spend), mode: 'neutral' })}
     ${kpi({ label: 'Click-through rate', hint: per1000 != null ? `${per1000 ? 'About ' + per1000 : 'Under 1'} in every 1,000 people who saw your ad clicked it` : 'No impressions in this range', formula: 'Clicks ÷ impressions', icon: 'ctr', value: V(() => pct(t.ctr)), delta: empty ? undefined : dlt(t.ctr, pv.ctr) })}
     ${kpi({ label: 'Cost per click', hint: 'What you paid, on average, for each click', formula: 'Spend ÷ clicks', icon: 'cpc', value: V(() => inr2(t.cpc, cur)), delta: empty ? undefined : dlt(t.cpc, pv.cpc), mode: 'down' })}
     ${kpi({ label: 'Click-to-' + n.s + ' rate',hint: per100 != null ? `${per100 || 'Under 1'} in every 100 clicks became a ${n.s}` : 'No clicks in this range', formula: n.P + ' ÷ clicks', icon: 'c2l', value: V(() => pct(t.c2r)), delta: empty ? undefined : dlt(t.c2r, pv.c2r) })}
@@ -1074,15 +1178,7 @@ function viewClient() {
     </div>
   </section>
 
-  <section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Campaign breakdown</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}${state.campFilter !== 'all' ? ` of ${allCamps.length}` : ''} · ${esc(R.label)}</p></div></div></div>
-    ${camps.length ? `<div class="tbl-wrap desk-only"><table><thead><tr><th>Campaign name</th><th class="l"><label class="camp-th">Status ${campSel}</label></th><th>Spend</th><th>Results</th><th>Cost per result</th><th>Clicks</th><th><abbr title="Times your ads were shown on screen">Impressions</abbr></th><th><abbr title="Click-through rate: clicks ÷ impressions">CTR</abbr></th></tr></thead>
-    <tbody>${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b>${acctTag(a, x)}</td><td>${stateBadge(a.id, x).trim() || '—'}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
-    <div class="mob-filter">${campSel}</div><div class="mcards">${camps.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<div class="mcard"><div class="mh"><b>${esc(x.name)}</b>${acctTag(a, x)}${stateBadge(a.id, x)}</div><div class="mgrid">
-      <div><span>Spend</span><b>${inr(x.spend, cur)}</b></div><div><span>Results</span><b>${resultLabel(x)}</b></div>
-      <div><span>Cost per result</span><b>${x.cost != null ? inr2(x.cost, cur) : '—'}</b></div><div><span>Clicks</span><b>${num(x.clicks)}</b></div>
-      <div><span>Impressions</span><b>${num(x.impr)}</b></div><div><span>CTR</span><b>${pct(ctr)}</b></div></div></div>`; }).join('')}</div>
-    <p class="note" style="margin:16px 0 0">Cost per result and CTR are worked out by the portal from Meta's spend, results, clicks and impressions (calc). Results are counted per type, so reach and other non-outcome types are never added into a result total.</p>` : allCamps.length ? `<div class="mob-filter" style="display:block">${campSel}</div><p class="empty-note">No ${esc((CAMP_FILTERS.find(([k]) => k === state.campFilter) || ['', ''])[1].toLowerCase())} campaigns in this range. <button class="link-btn press" data-campfilter="all">Show all</button></p>` : '<p class="empty-note">No campaigns in this range yet.</p>'}
-  </section></div>`;
+  ${campSection}</div>`;
 }
 
 /* ---------- trend chart (ported from mockup) ---------- */
@@ -1442,39 +1538,64 @@ function viewApiMeta() {
 
 // Test site only: one Projects entry for Facebook and Instagram (organic data from the API sync).
 const ORG_NICE: Record<string, string> = { page_media_view: 'Views', page_post_engagements: 'Engagements', page_video_views: 'Video views', reach: 'Reach', views: 'Views', total_interactions: 'Interactions' };
+const socPlatforms = (): ('facebook' | 'instagram')[] => (state.socMode === 'all' ? ['facebook', 'instagram'] : [state.socMode]);
 function viewSocial() {
   const mode = state.socMode;
-  const label = mode === 'facebook' ? 'Facebook' : 'Instagram';
+  const label = mode === 'all' ? 'Your social pages' : mode === 'facebook' ? 'Facebook' : 'Instagram';
   const d = state.apiAccts;
   const R = rangeInfo();
-  const t = state.orgTotals[`${mode}|${R.fromS}|${R.toS}`];
-  const toggle = `<div class="seg" role="group" aria-label="Platform"><button class="press" data-socmode="facebook" aria-pressed="${mode === 'facebook'}">Facebook${d?.organic ? ` (${d.organic.filter((o: any) => o.platform === 'facebook').length})` : ''}</button><button class="press" data-socmode="instagram" aria-pressed="${mode === 'instagram'}">Instagram${d?.organic ? ` (${d.organic.filter((o: any) => o.platform === 'instagram').length})` : ''}</button></div>`;
-  const head = (title: string, back = '') => `<div class="head" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div>${back}<h1 class="h1">${title}</h1></div>${toggle}</div>`;
-  if (d === undefined || t === undefined) return `<div class="view">${head(label)}<p class="sub" role="status">Loading…</p></div>`;
-  if (d === null || d.organic === null || t === null) return `<div class="view">${head(label)}<p class="sub">Organic data is not available yet.</p></div>`;
-  const sq = String(state.socQ || '').trim().toLowerCase();
-  const rows = d.organic.filter((o: any) => o.platform === mode && (!sq || `${o.name || ''} ${o.object_id}`.toLowerCase().includes(sq))).sort((a: any, b: any) => String(a.name || '').localeCompare(String(b.name || '')));
+  const pfs = socPlatforms();
+  const totals = pfs.map((p) => state.orgTotals[`${p}|${R.fromS}|${R.toS}`]);
+  const toggle = `<div class="seg" role="group" aria-label="Platform">${([['all', 'All'], ['instagram', 'Instagram'], ['facebook', 'Facebook']] as const).map(([k, l]) => `<button class="press" data-socmode="${k}" aria-pressed="${mode === k}">${l}</button>`).join('')}</div>`;
+  const head = (title: string, back = '') => `<div class="head"><div>${back}<h1 class="h1">${title}</h1><p class="sub">What happens without paid ads · ${esc(R.label)}</p></div><div class="head-actions">${toggle}</div></div>`;
+  if (d === undefined || totals.some((t) => t === undefined)) return `<div class="view">${head(label)}<p class="sub" role="status">Loading…</p></div>`;
+  if (d === null || d.organic === null || totals.some((t) => t === null)) return `<div class="view">${head(label)}<p class="sub">Organic data is not available yet.</p></div>`;
+  const rows = d.organic.filter((o: any) => pfs.includes(o.platform));
+  if (!rows.length) return `<div class="view">${head(label)}<section class="card"><p class="empty-note">No ${mode === 'all' ? 'Facebook or Instagram' : label} account is linked yet.${isAdmin() ? '' : ' Your TSM account manager can link it.'}</p></section></div>`;
+  const T = (o: any) => totals[pfs.indexOf(o.platform)];
+  const m = (o: any, k: string) => T(o)?.byObject[o.object_id]?.[k] ?? 0;
+  const views = (o: any) => m(o, o.platform === 'facebook' ? 'page_media_view' : 'views');
+  const acts = (o: any) => m(o, o.platform === 'facebook' ? 'page_post_engagements' : 'total_interactions');
+  const sum = (f: (o: any) => number, list = rows) => list.reduce((s: number, o: any) => s + (f(o) || 0), 0);
   const n = (v: number | undefined | null) => (v == null ? '—' : v.toLocaleString('en-IN'));
   const access = (o: any) => (o.last_error ? `<span class="badge care" title="${esc(o.last_error)}">No access</span>` : '<span class="badge good">OK</span>');
   const sel = state.socSel ? rows.find((o: any) => o.object_id === state.socSel) : null;
   if (sel) {
-    const stat = (l: string, v: string) => `<article class="kpi"><div class="kpi-top"><div class="kpi-label"><span>${l}</span></div></div><div class="kpi-val">${v}</div></article>`;
-    return `<div class="view">${head(esc(sel.name || 'Unnamed'), `<button class="link press" data-socback>← ${label} accounts</button>`)}
-    <section class="kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px">
-      ${stat('Followers', n(sel.followers))}${t.metrics.map((m: string) => stat(ORG_NICE[m] || m, n(t.byObject[sel.object_id]?.[m]))).join('')}${stat('Posts', n(t.posts[sel.object_id] ?? 0))}${stat('Access', access(sel))}
-    </section>
-</div>`;
+    const t = T(sel);
+    const stats: [string, string][] = [['Followers', n(sel.followers)], ...t.metrics.map((k: string): [string, string] => [ORG_NICE[k] || k, n(t.byObject[sel.object_id]?.[k])]), ['Posts on record', n(t.posts[sel.object_id] ?? 0)]];
+    if (isAdmin()) stats.push(['Access', access(sel)]);
+    return `<div class="view">${head(esc(sel.name || 'Unnamed'), `<button class="link press" data-socback>← Back</button>`)}<section class="kpis four">${stats.map(([l, v], i) => `<article class="kpi t${(i % 3) + 1}"><div class="kpi-top"><div class="kpi-label"><span>${l}</span></div></div><div class="kpi-val">${v}</div></article>`).join('')}</section></div>`;
   }
-  return `<div class="view">${head(label)}
-  <section class="card"><label class="field" style="max-width:420px;margin:0 auto 16px"><span class="sr">Search accounts</span><input type="search" data-socq placeholder="Search by account name or ID" value="${esc(state.socQ)}"></label><p class="sub" style="margin:0 0 12px"><b>${rows.length}</b> accounts</p>
-  ${rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Account</th><th>Access</th></tr></thead><tbody>${rows.map((o: any) => `<tr class="row-link" data-socopen="${esc(o.object_id)}"><td>${esc(o.name || 'Unnamed')}</td><td>${access(o)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">No accounts yet.</p>'}</section></div>`;
+  const of = (p: string) => rows.filter((o: any) => o.platform === p);
+  const followers = sum((o) => o.followers);
+  const posts = sum((o) => T(o)?.posts[o.object_id] ?? 0);
+  const card = (tone: string, l: string, icon: string, v: number, hint: string) => kpi({ tone, hero: tone === 'hero', label: l, icon, hint, value: num(v) });
+  const kpis = `<section class="kpis four">${card('hero', 'Followers', 'people', followers, `${rows.length} ${pl(rows.length, 'account', 'accounts')}`)}${card('t1', 'Views', 'eye', sum(views), 'Times your content was seen')}${
+    mode === 'instagram' ? card('t2', 'Accounts reached', 'c2l', sum((o) => m(o, 'reach')), 'Daily reach, added up') + card('t3', 'Likes, comments, shares', 'heart', sum(acts), 'Total interactions')
+      : mode === 'facebook' ? card('t2', 'Post engagements', 'heart', sum(acts), 'Reactions, comments, shares and clicks') + card('t3', 'Video views', 'chart', sum((o) => m(o, 'page_video_views')), 'Videos watched')
+        : card('t2', 'Interactions', 'heart', sum(acts), 'Likes, comments, shares and more') + card('t3', 'Posts on record', 'post', posts, 'All posts the sync has saved')}</section>`;
+  const split = (f: (o: any) => number): [string, number, string][] => [['Instagram', sum(f, of('instagram')), num(sum(f, of('instagram')))], ['Facebook', sum(f, of('facebook')), num(sum(f, of('facebook')))]];
+  const ranked = [...rows].sort((a: any, b: any) => views(b) - views(a));
+  const max = Math.max(1, ...ranked.map(views));
+  const sq = String(state.socQ || '').trim().toLowerCase();
+  const listed = ranked.filter((o: any) => !sq || `${o.name || ''} ${o.object_id}`.toLowerCase().includes(sq));
+  const list = panelCard('people', 'Accounts', 'Most viewed first. Open one for its numbers.', `${rows.length > 6 ? `<label class="field"><span class="sr">Search accounts</span><input type="search" data-socq placeholder="Search by account name or ID" value="${esc(state.socQ)}"></label>` : ''}<div class="plist">${listed.slice(0, 50).map((o: any) => prow({ title: esc(o.name || 'Unnamed'), sub: `${o.platform === 'facebook' ? 'Facebook' : 'Instagram'} · ${num(views(o))} views · ${o.followers == null ? '—' : num(o.followers)} followers`, bar: (views(o) / max) * 100, lead: monoAv(o.name || '?'), right: isAdmin() && o.last_error ? access(o) : ph('caret-right'), attrs: `data-socopen="${esc(o.object_id)}"` })).join('') || '<p class="muted">No account matches.</p>'}</div>${listed.length > 50 ? `<p class="note">Showing 50 of ${listed.length}. Search to find the rest.</p>` : ''}`);
+  const top = state.orgPosts[`${mode}|${R.fromS}|${R.toS}`];
+  const best = panelCard('sparkles', 'Best posts', 'Published in this range, most liked and shared', top === undefined ? '<p class="muted">Loading…</p>' : top && top.length
+    ? `<div class="posts">${top.map((p: any) => { const link = /^https:/.test(p.permalink || ''); return `<${link ? `a class="post press" target="_blank" rel="noopener noreferrer" href="${esc(p.permalink)}"` : 'div class="post"'}><p>${esc(p.caption || 'Post without a caption')}</p><span>${p.platform === 'facebook' ? 'Facebook' : 'Instagram'} · ${fmtD(new Date(p.created_at))}</span><span>${num(p.score)} likes, comments and shares</span></${link ? 'a' : 'div'}>`; }).join('')}</div>`
+    : '<p class="muted">No posts in this range.</p>');
+  const charts = mode === 'all' ? `<section class="grid-2">${panelCard('eye', 'Where people see you', 'Views by platform', donut(split(views), 'Views by platform'))}${panelCard('people', 'Where your followers are', 'Followers by platform', donut(split((o) => o.followers), 'Followers by platform'))}</section>` : '';
+  return `<div class="view">${head(label)}${kpis}${charts}${best}${list}</div>`;
 }
 function loadSocial() {
   const R = rangeInfo();
-  const pf = state.socMode;
-  const key = `${pf}|${R.fromS}|${R.toS}`;
   if (state.apiAccts === undefined) listApiAccounts().then((r) => { state.apiAccts = r; render(); }).catch(() => { state.apiAccts = null; render(); });
-  if (state.orgTotals[key] === undefined) listOrganicTotals(pf, R.fromS, R.toS).then((r) => { state.orgTotals[key] = r; render(); }).catch(() => { state.orgTotals[key] = null; render(); });
+  for (const pf of socPlatforms()) {
+    const key = `${pf}|${R.fromS}|${R.toS}`;
+    if (state.orgTotals[key] === undefined) listOrganicTotals(pf, R.fromS, R.toS).then((r) => { state.orgTotals[key] = r; render(); }).catch(() => { state.orgTotals[key] = null; render(); });
+  }
+  const pkey = `${state.socMode}|${R.fromS}|${R.toS}`;
+  if (state.orgPosts[pkey] === undefined) listTopPosts(socPlatforms(), R.fromS, R.toS).then((r) => { state.orgPosts[pkey] = r; render(); }).catch(() => { state.orgPosts[pkey] = null; render(); });
 }
 function activityTab() {
   const a = state.actions;
@@ -1511,6 +1632,9 @@ function viewSettings() {
       </div>
       <div class="setting" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line)"><div class="t"><b>Sign out</b><span>Signs you out on this device</span></div><button class="btn btn-ghost btn-sm press" data-signout>Sign out</button></div></section>
 
+    ${isSuper() ? `<section class="card" style="grid-column:1/-1"><div class="card-h"><div class="ttl">${i3d('sparkles', 32)}<div><h2>Appearance</h2><p>Only a super admin sees this. Saved on this device.</p></div></div></div>
+      <div class="seg" role="group" aria-label="Theme">${[['light', 'sun', 'Light'], ['dark', 'moon', 'Dark']].map(([k, i, l]) => `<button class="press" data-theme-set="${k}" aria-pressed="${document.documentElement.dataset.theme === k}">${ph(i)} ${l}</button>`).join('')}</div></section>` : ''}
+
     ${admin ? `<section class="card"><div class="card-h"><div class="ttl">${i3d('sync', 32)}<div><h2>Data sync</h2><p>Claude agent that pulls Meta data into the portal</p></div></div><span class="badge good">Scheduled</span></div>
       <div class="kv"><span>Schedule</span><b>Daily, 12:00 AM &amp; 12:00 PM IST</b><span>Last run</span><b>${last ? `${fmtDT(last.started_at)} · ${last.status === 'ok' ? 'Done' : last.status === 'failed' ? 'Failed' : 'Running'}` : 'No runs recorded'}</b><span>Today</span><b>${slots.map((s) => `${s.label}: ${s.txt}`).join(' · ')}</b><span>Next run</span><b>${nextRun}</b></div>
       <div class="setting" style="margin-top:16px"><div class="t"><b>Manual refresh cooldown</b><span>Stops repeated runs. Each run costs agent time.</span></div><span class="badge n">${Math.round(COOLDOWN_MS / 60000)} minutes</span></div>
@@ -1522,9 +1646,9 @@ function viewSettings() {
       ${sw('weekly', 'Weekly summary', "Monday morning, last week's key numbers")}</section>
 
     <section class="card"><div class="card-h"><div class="ttl">${i3d('sparkles', 32)}<div><h2>Display</h2><p>Defaults for your dashboard, saved on this device</p></div></div></div>
-      <div class="two"><div class="field"><label for="dr">Default date range</label><select id="dr" data-defrange>${Object.entries(presetOptions()).map(([k, p]) => `<option value="${k}" ${state.preset === k ? 'selected' : ''}>${p.label}</option>`).join('')}</select></div>
-      <div class="field"><label for="tz">Time zone</label><select id="tz" disabled><option>India (IST, UTC+5:30)</option></select><span class="hint"><span class="soon">Coming soon</span> Fixed to India time (IST) for now.</span></div></div>
-      <div class="field" style="margin-top:12px"><label for="cur">Currency</label><select id="cur" disabled><option>Follows each Meta ad account</option></select><span class="hint"><span class="soon">Coming soon</span> Currency follows each Meta ad account.</span></div></section>
+      <div class="${admin ? 'two' : ''}"><div class="field"><label for="dr">Default date range</label><select id="dr" data-defrange>${Object.entries(presetOptions()).map(([k, p]) => `<option value="${k}" ${state.preset === k ? 'selected' : ''}>${p.label}</option>`).join('')}</select></div>
+      ${admin ? `<div class="field"><label for="tz">Time zone</label><select id="tz" disabled><option>India (IST, UTC+5:30)</option></select><span class="hint">Fixed to India time (IST).</span></div>` : ''}</div>
+      ${admin ? '<div class="field" style="margin-top:12px"><label for="cur">Currency</label><select id="cur" disabled><option>Follows each Meta ad account</option></select></div>' : ''}</section>
   </div></div>`;
 }
 
@@ -1647,7 +1771,7 @@ function viewLogin() {
     <button type="button" class="btn btn-google btn-full press" data-google ${busy ? 'disabled' : ''}><img src="${ASSET.googleG}" alt="" width="18" height="18"> Continue with Google</button>
     <div class="or">or with email</div>
     <div class="field"><label for="em">Email</label><input id="em" name="email" type="email" placeholder="you@company.com" autocomplete="email" value="${esc(state.loginEmail)}" data-loginemail required></div>
-    <div class="field"><label for="pw">Password</label><input id="pw" name="password" type="password" placeholder="••••••••" autocomplete="current-password" required></div>
+    <div class="field"><label for="pw">Password</label><span class="pw-wrap"><input id="pw" name="password" type="password" placeholder="••••••••" autocomplete="current-password" required><button type="button" data-showpwd="pw" aria-pressed="false">Show</button></span></div>
     <div class="row-between"><span></span><button type="button" class="link-btn press" data-forgot ${busy ? 'disabled' : ''}>Forgot password?</button></div>
     <button class="btn btn-dark btn-full press" type="submit" ${busy ? 'disabled' : ''}>${busy ? 'Signing in…' : 'Sign in'}</button>
     <p class="fine">Access is invite-only. No invite? Ask your TSM account manager.</p>
@@ -1658,8 +1782,8 @@ function viewSetPw() {
   return `<div class="login"><div class="login-form" style="margin:auto"><form class="lf" data-form="setpw" novalidate>
     <div><h1>Set your new password</h1><p class="sub">Your login was created by TSM. Choose your own password to continue.</p></div>
     ${state.authError ? `<p class="login-error" role="alert">${esc(state.authError)}</p>` : ''}
-    <div class="field"><label for="np1">New password</label><input id="np1" name="p1" type="password" autocomplete="new-password" minlength="8" required></div>
-    <div class="field"><label for="np2">Repeat it</label><input id="np2" name="p2" type="password" autocomplete="new-password" minlength="8" required></div>
+    <div class="field"><label for="np1">New password</label><span class="pw-wrap"><input id="np1" name="p1" type="password" autocomplete="new-password" minlength="8" required><button type="button" data-showpwd="np1" aria-pressed="false">Show</button></span><span class="hint">At least 8 characters.</span></div>
+    <div class="field"><label for="np2">Repeat it</label><span class="pw-wrap"><input id="np2" name="p2" type="password" autocomplete="new-password" minlength="8" required><button type="button" data-showpwd="np2" aria-pressed="false">Show</button></span></div>
     <button class="btn btn-dark btn-full press" type="submit" ${busy ? 'disabled' : ''}>${busy ? 'Saving…' : 'Save and continue'}</button>
   </form></div></div>`;
 }
@@ -1741,7 +1865,7 @@ function render(keepFocus?: string) {
   if (state.screen === 'boot') { root.innerHTML = splash(); return; }
   if (state.screen === 'setpw') { root.innerHTML = viewSetPw(); restoreFocus(keepFocus); return; }
   if (state.screen === 'login') { root.innerHTML = viewLogin(); bindParallax(); restoreFocus(keepFocus); return; }
-  if (!isAdmin() && !['client', 'settings'].includes(state.view)) state.view = 'client';
+  if (!isAdmin() && !['client', 'settings', ...(apiOnly ? ['social'] : [])].includes(state.view)) state.view = 'client';
   trackHistory();
   if (syncRangeScope()) queueMicrotask(() => { void ensureData(); });
   const views: Record<string, () => string> = { apimeta: viewApiMeta, social: viewSocial, home: viewHome, meta: viewMeta, access: viewAccess, settings: viewSettings, client: viewClient };
@@ -1869,7 +1993,7 @@ function afterNavigate() {
   if (state.view === 'access' && isAdmin()) ensurePeople();
   if (state.view === 'settings' && isAdmin()) ensureSync();
   if (state.view === 'apimeta' && isAdmin() && state.apiAccts === undefined) listApiAccounts().then((r) => { state.apiAccts = r; render(); }).catch(() => { state.apiAccts = null; render(); });
-  if (state.view === 'social' && isAdmin()) loadSocial();
+  if (state.view === 'social') loadSocial();
   ensureData();
 }
 async function ensurePeople(force = false) {
@@ -1984,6 +2108,7 @@ function startSession(me: Me): Promise<void> {
 async function doStartSession(me: Me) {
   state.me = me;
   state.role = me.role === 'client' ? 'client' : 'admin';
+  applyTheme(me.role === 'super_admin' ? store.get('tsm.theme') : 'light'); // only a super admin can switch it back
   setMineMode(me.role === 'client');
   if (me.role === 'super_admin') await loadLost(); // lost-client marking: super admin only
   state.authError = '';
@@ -2099,8 +2224,15 @@ document.addEventListener('click', (e) => {
   if (target === scrim) { closeModal(); return; }
   const b = target.closest('button,[data-open],[data-openapi],[data-socopen],[data-side]') as HTMLElement | null;
   if (state.dateOpen && !target.closest('.pop-anchor .pop,[data-date]')) closeDate(false);
+  if (state.menu && !target.closest('.menu-pop,[data-menu]')) { state.menu = null; document.querySelector('.menu-pop')?.remove(); document.querySelector('[data-menu][aria-expanded="true"]')?.setAttribute('aria-expanded', 'false'); }
   if (!b) return;
   const d = b.dataset;
+  if (d.menu) { state.menu = state.menu === d.menu ? null : d.menu; render(`[data-menu="${d.menu}"]`); return; }
+  if (d.themeSet) { applyTheme(d.themeSet); store.set('tsm.theme', d.themeSet); render(`[data-theme-set="${d.themeSet}"]`); return; }
+  if (d.showpwd) { // no re-render: it would clear what was typed
+    const i = document.getElementById(d.showpwd) as HTMLInputElement, on = i.type === 'password';
+    i.type = on ? 'text' : 'password'; b.textContent = on ? 'Hide' : 'Show'; b.setAttribute('aria-pressed', String(on)); return;
+  }
   // Stay signed in on screen if sign-out fails; the session may still be live.
   if (d.signout !== undefined) { signOut().then(() => endSession()).catch((err) => toast(errMsg(err) || 'Could not sign out. Try again.', 'error')); return; }
   if (d.retryBoot !== undefined) { if (state.me && !state.bootRetrying) { sessionFor = null; sessionP = null; state.bootRetrying = true; render(); startSession(state.me).finally(() => { state.bootRetrying = false; render(); }); } return; }
@@ -2246,6 +2378,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.open) {
+    state.menu = null;
     const acc = d.acc || clientAccounts(d.open)[0]?.id || null;
     state.clientId = d.open;
     state.accountId = acc;
@@ -2534,6 +2667,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (state.modal) { closeModal(); return; }
     if (state.dateOpen) { closeDate(); return; }
+    if (state.menu) { const k = state.menu; state.menu = null; render(`[data-menu="${k}"]`); return; }
     if (state.sideOpen) setSide(false);
   }
   if (state.dateOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && t.matches('.opt')) {
