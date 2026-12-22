@@ -134,8 +134,11 @@ How the dashboard picks numbers (`src/data.ts`):
 - 22 Dec 2026: new green UI deployed to the LIVE site from `dev` (version a21e5bfb). The live build must have `VITE_API_ONLY=true` plus the two public Supabase values; without `.env.production` pass them as environment variables, or `npm run deploy` puts out a site with no data.
 - 22 Dec 2026 (branch `feat/organic-details-and-filters`): dropdown filters (Status, Payment, Clients) on the Meta Ads list; Organic shows account counts, Show more, and each account's posts with views, reach, interactions and new followers.
   New followers per post is Instagram photos and carousels only (metric `follows`, read by `sync/organic.mjs` once this is on `main`). Instagram daily new followers are stored from 8 Dec 2026.
+- 22 Dec 2026: home cards are short, results sit in one row under them, currencies without spend are hidden. Organic account page has an interactive graph (`src/org-buckets.ts`); new followers are not shown anywhere in Organic (the sync still saves them).
+  Instagram views and interactions are saved only from 10 Dec 2026: Meta gives them one day at a time and the sync asks for them only on ranges up to 31 days. Staff fill 30 days with "Fetch the last 30 days" on the Organic page. Older days need a sync change.
+  Refresh works for admin and super admin (`trigger-api-sync` version 8); clients never see it.
 - 22 Dec 2026: cost per result now counts the spend of zero-result days (`src/fill-kinds.ts`); before, it was too low everywhere (about 16% of the last 30 days' spend was left out). Clients whose account the API sync has never seen (8) are listed apart, so the count is 103.
-  Admins tab: Meta Ads / Facebook / Instagram tiles. Migration `0027_admin_organic.sql` (which Pages an admin sees) is NOT APPLIED; until then every admin sees all Organic accounts.
+  Admins tab: Meta Ads / Facebook / Instagram tiles. Migration `0027_admin_organic.sql` (which Pages an admin sees) APPLIED 22 Dec 2026 (Sam approved).
   `src/app.ts` is not type-checked (`@ts-nocheck`): after removing a function, scan it for undefined names.
 - 22 Dec 2026: LIVE now runs branch `feat/remove-mcp-data` (version 028e0bce): API data only, dropdown filters, Organic post pages. `VITE_API_ONLY` is no longer needed; the two public Supabase values still are.
 - 22 Dec 2026: migration `0026_empty_mcp_tables.sql` APPLIED (Sam approved): all rows the old MCP agent wrote are deleted; the seven tables, views and functions stay, empty. The portal reads only `api_*` tables (branch `feat/remove-mcp-data`),

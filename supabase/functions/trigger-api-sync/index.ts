@@ -1,4 +1,4 @@
-// trigger-api-sync: admin-only "force fetch" for the Meta API sync (test track).
+// trigger-api-sync: staff-only "force fetch" for the Meta API sync (test track).
 // Starts the GitHub Actions workflow meta-sync.yml on the dev branch. This is the only sync:
 // the old MCP agent and its trigger-sync function were removed in Dec 2026.
 // Secrets: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY (auto-injected),
@@ -33,7 +33,7 @@ async function handle(req: Request): Promise<Response> {
   const { data: profile, error: profileErr } = await admin.from('profiles').select('role').eq('id', userData.user.id).maybeSingle();
   if (profileErr) return json({ ok: false, message: 'Could not verify role' }, 500);
   // 'tsm_admin' is the old name for super admin; migration 0011 adds 'super_admin'.
-  if (!['tsm_admin', 'super_admin'].includes(profile?.role)) return json({ ok: false, message: 'Admins only' }, 403);
+  if (!['tsm_admin', 'super_admin', 'admin'].includes(profile?.role)) return json({ ok: false, message: 'Admins only' }, 403);
 
   if (!GH_TOKEN || !GH_REPO) return json({ ok: false, message: 'GitHub secrets are not set (GITHUB_TOKEN, GITHUB_REPO)' }, 500);
 
