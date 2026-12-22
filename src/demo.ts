@@ -80,7 +80,7 @@ const PEOPLE: Person[] = [
   },
   {
     user_id: 'demo-admin-2', email: 'demo.admin2@example.com', full_name: 'Demo Admin Two',
-    role: 'admin', client_id: null, account_ids: [], assigned_client_ids: ['demo-client-a', 'demo-client-b'], max_clients: null,
+    role: 'admin', client_id: null, account_ids: [], assigned_client_ids: ['demo-client-a', 'demo-client-b'], max_clients: null, organic_keys: ['instagram:demo-ig'],
   },
   {
     user_id: CLIENT_A_ID, email: 'demo.client.a@example.com', full_name: 'Demo Contact A',

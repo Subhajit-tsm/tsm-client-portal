@@ -3,7 +3,7 @@
    Every number comes from ./data. Nothing here is hardcoded sample data. */
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange, takeSignOutReason,
-  listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, isLost, lostEnabled, loadLost, setClientsLost, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient,
+  listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, viewPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient, assignOrganic, goneClients,
   apiOnly, listOrganicTotals, listOrganicPostCounts, getDailyAll, listTopPosts, listAccountPosts, IG_NEW_FOLLOWERS_FROM, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, triggerApiSync,
   hasDailyData, getDataBounds, getRecentCampaignStatus, resultKind,
 } from './data';
@@ -154,6 +154,7 @@ const state: any = {
   accessTab: 'people',
   canGroups: false, // an admin allowed to manage groups (a super admin always can)
   roleSettings: undefined as RoleSettings | null | undefined, // undefined = not loaded, null = migration 0011 not applied
+  admKind: 'meta', admQ: '', admOnly: false, admOpen: '', // Admins tab: account type, search, only chosen, open admin
   apiQ: '', socQ: '', fetchRange: 'last_7',
   orgTotals: {} as Record<string, any>,
   cliKind: 'meta' as 'meta' | 'facebook' | 'instagram', orgLinks: undefined as Map<string, string> | undefined | null, orgLost: undefined as Set<string> | undefined | null,
@@ -219,7 +220,7 @@ const clientInfo = (id: string | null): Client => {
   return { id: id || '', name: a?.client_name || 'Client', industry: a?.industry ?? null, status: 'active' };
 };
 const clientList = (): Client[] => {
-  if (state.clients.length) return state.clients;
+  if (state.clients.length) return goneClients.length ? state.clients.filter((c: Client) => !goneClients.some((g) => g.id === c.id)) : state.clients;
   const seen = new Map<string, Client>();
   state.accounts.forEach((a: AdAccount) => { if (!seen.has(a.client_id)) seen.set(a.client_id, clientInfo(a.client_id)); });
   return [...seen.values()];
@@ -528,7 +529,7 @@ function campaignsOf(rows: DailyRow[] = []) {
     .map((x) => {
       const kinds = [...x.kinds.values()].sort((a: any, b: any) => b.results - a.results);
       const main: any = kinds.find((k: any) => k.isOutcome) || kinds[0];
-      return { id: x.id, name: x.name, account: x.account, status: x.status, spend: x.spend, clicks: x.clicks, impr: x.impr, main, results: main.results, cost: main.results > 0 ? main.spend / main.results : null };
+      return { id: x.id, name: x.name, account: x.account, status: x.status, spend: x.spend, clicks: x.clicks, impr: x.impr, main, results: main.results, cost: main.results > 0 ? x.spend / main.results : null };
     })
     .sort((a, b) => b.spend - a.spend);
 }
@@ -1030,7 +1031,8 @@ function viewClient() {
   const allCamps = campaignsOf(d.cur);
   const bucketCount: Record<string, number> = { all: allCamps.length, active: 0, paused: 0, archived: 0, deleted: 0, notactive: 0 };
   for (const x of allCamps) { const b = campaignBucket(a.id, x); bucketCount[b === 'other' ? 'notactive' : b]++; if (b !== 'active' && b !== 'other') bucketCount.notactive++; }
-  const campSel = `<select class="camp-sel" data-campfilter-sel aria-label="Filter campaigns by status">${CAMP_FILTERS.map(([k, l]) => `<option value="${k}"${state.campFilter === k ? ' selected' : ''}>${l} (${bucketCount[k]})</option>`).join('')}</select>`;
+  const CAMP_TONE: Record<string, string> = { active: 'good', paused: 'care', archived: 'bad', deleted: 'bad' };
+  const campSel = allCamps.length ? `<div class="st-chips" role="group" aria-label="Filter campaigns by status">${CAMP_FILTERS.filter(([k]) => k === 'all' || k === state.campFilter || (bucketCount[k] && bucketCount[k] < allCamps.length) || (k !== 'notactive' && bucketCount[k])).map(([k, l]) => `<button class="press ${CAMP_TONE[k] || ''}" data-campfilter="${k}" aria-pressed="${state.campFilter === k}">${k === 'all' ? '' : '<i aria-hidden="true"></i>'}${l}<b>${bucketCount[k]}</b></button>`).join('')}</div>` : '';
   const camps = allCamps.filter((x: any) => campMatches(state.campFilter, campaignBucket(a.id, x)));
   const campRows = state.more ? camps : camps.slice(0, 5); // short page first, the rest on request
   const kindRows = kindsOf(d.cur);
@@ -1048,14 +1050,14 @@ function viewClient() {
     : a.last_sync_ok === true && a.last_sync_at ? `<b>Synced normally.</b> Last sync ${fmtDT(a.last_sync_at)}.${dataThrough}`
     : a.last_sync_at ? `<b>Last sync ${fmtDT(a.last_sync_at)}.</b> Its result isn't confirmed.${dataThrough}`
     : `<b>No sync recorded yet</b> for this account.`;
-  const campSection = `<section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Campaign breakdown</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}${state.campFilter !== 'all' ? ` of ${allCamps.length}` : ''} · ${esc(R.label)}</p></div></div></div>
-    ${camps.length ? `<div class="tbl-wrap desk-only"><table><thead><tr><th>Campaign name</th><th class="l"><label class="camp-th">Status ${campSel}</label></th><th>Spend</th><th>Results</th><th>Cost per result</th><th>Clicks</th><th><abbr title="Times your ads were shown on screen">Impressions</abbr></th><th><abbr title="Click-through rate: clicks ÷ impressions">CTR</abbr></th></tr></thead>
-    <tbody>${campRows.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b>${acctTag(a, x)}</td><td>${stateBadge(a.id, x).trim() || '—'}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
-    <div class="mob-filter">${campSel}</div><div class="mcards">${campRows.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<div class="mcard"><div class="mh"><b>${esc(x.name)}</b>${acctTag(a, x)}${stateBadge(a.id, x)}</div><div class="mgrid">
+  const campSection = `<section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Campaign breakdown</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}${state.campFilter !== 'all' ? ` of ${allCamps.length}` : ''} · ${esc(R.label)}</p></div></div>${campSel}</div>
+    ${camps.length ? `<div class="tbl-wrap desk-only camp-tbl"><table><thead><tr><th>Campaign name</th><th class="l">Status</th><th>Spend</th><th>Results</th><th>Cost per result</th><th>Clicks</th><th><abbr title="Times your ads were shown on screen">Impressions</abbr></th><th><abbr title="Click-through rate: clicks ÷ impressions">CTR</abbr></th></tr></thead>
+    <tbody>${campRows.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<tr><td><b style="font-weight:500">${esc(x.name)}</b>${acctTag(a, x)}</td><td class="l">${stateBadge(a.id, x).trim() || '—'}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${x.cost != null ? inr2(x.cost, cur) : '—'}</td><td>${num(x.clicks)}</td><td>${num(x.impr)}</td><td>${pct(ctr)}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="mcards">${campRows.map((x: any) => { const ctr = x.impr > 0 ? x.clicks / x.impr : null; return `<div class="mcard"><div class="mh"><b>${esc(x.name)}</b>${acctTag(a, x)}${stateBadge(a.id, x)}</div><div class="mgrid">
       <div><span>Spend</span><b>${inr(x.spend, cur)}</b></div><div><span>Results</span><b>${resultLabel(x)}</b></div>
       <div><span>Cost per result</span><b>${x.cost != null ? inr2(x.cost, cur) : '—'}</b></div><div><span>Clicks</span><b>${num(x.clicks)}</b></div>
       <div><span>Impressions</span><b>${num(x.impr)}</b></div><div><span>CTR</span><b>${pct(ctr)}</b></div></div></div>`; }).join('')}</div>
-    ${camps.length > 5 ? `<button class="btn btn-ghost btn-sm press more-btn" data-more aria-expanded="${state.more}">${state.more ? 'Show top 5' : `Show all ${camps.length} campaigns`}</button>` : ''}` : allCamps.length ? `<div class="mob-filter" style="display:block">${campSel}</div><p class="empty-note">No ${esc((CAMP_FILTERS.find(([k]) => k === state.campFilter) || ['', ''])[1].toLowerCase())} campaigns in this range. <button class="link-btn press" data-campfilter="all">Show all</button></p>` : '<p class="empty-note">No campaigns in this range yet.</p>'}
+    ${camps.length > 5 ? `<button class="btn btn-ghost btn-sm press more-btn" data-more aria-expanded="${state.more}">${state.more ? 'Show top 5' : `Show all ${camps.length} campaigns`}</button>` : ''}` : allCamps.length ? `<p class="empty-note">No ${esc((CAMP_FILTERS.find(([k]) => k === state.campFilter) || ['', ''])[1].toLowerCase())} campaigns in this range. <button class="link-btn press" data-campfilter="all">Show all</button></p>` : '<p class="empty-note">No campaigns in this range yet.</p>'}
   </section>`;
   const hasRes = !!t.heads;
   const sorted = [...allCamps].filter((x: any) => x.spend > 0).sort((x: any, y: any) => y.spend - x.spend);
@@ -1242,7 +1244,7 @@ function viewAccess() {
     ${sup && lostEnabled ? `${isLost(c.id) ? '<span class="badge bad">Lost client</span>' : ''}<button class="btn btn-ghost btn-sm press" data-lostone="${esc(c.id)}|${isLost(c.id) ? '0' : '1'}">${isLost(c.id) ? 'Mark active' : 'Mark lost'}</button>` : ''}
     ${canGroups() ? `<label class="acct-select"><span class="sr">Group for ${esc(c.name)}</span><select data-clientgroup="${esc(c.id)}"><option value="">No group</option>${listKnownGroups().map((g) => `<option value="${esc(g.id)}" ${accs[0]?.group_id === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}<option value="__new">New group…</option></select>${ph('caret-down')}</label>` : ''}
     <span class="badge n">${ppl.length} ${ppl.length === 1 ? 'person' : 'people'}</span><button class="btn btn-ghost btn-sm press" data-modal="invite:${esc(c.id)}">${ph('plus')} Invite</button></div>`;
-  }).join('') || '<p class="empty-note">No clients yet.</p>'}${apiOnly ? apiOnlyRows() : ''}</div></section>`;
+  }).join('') || '<p class="empty-note">No clients yet.</p>'}${apiOnly ? apiOnlyRows() : ''}</div>${goneClients.length ? `<details class="how"><summary>${goneClients.length} old ${goneClients.length === 1 ? 'client is' : 'clients are'} not in your Business Manager and not counted ${ph('caret-down')}</summary><ul>${goneClients.map((g) => `<li>${esc(g.name)} · ${esc(g.account)}</li>`).join('')}</ul></details>` : ''}</section>`;
   return `<div class="view">
   ${demoPill()}
   <div class="head"><div><h1>Clients &amp; access</h1><p class="sub">Who can sign in, and which ad accounts each person can see. Clients only ever see the accounts you tick for them.</p></div>
@@ -1255,14 +1257,14 @@ function viewAccess() {
 // Test site: Clients tab sub-views. Meta Ads = the clients list; Facebook / Instagram = Pages linked to clients.
 // Meta ad accounts the API sync fetches that are not portal clients yet: listed here so the tab shows all of them.
 function apiOnlyRows() {
-  const rest = (state.apiAccts?.accounts || []).filter((a: ApiAcct) => !(a.client_id && a.portal));
+  const rest = (state.apiAccts?.accounts || []).filter((a: ApiAcct) => a.bm_status !== null && !(a.client_id && a.portal));
   return rest.map((a: ApiAcct) => `<div class="r" style="flex-wrap:wrap"><div class="client-cell" style="flex:1;min-width:220px"><span class="mono-av" aria-hidden="true">${esc(initials(a.name))}</span><div><b>${esc(a.name)}</b><span>1 Meta ad account · ${esc(a.id)}</span></div></div><span class="badge n">Not a client yet</span><button class="btn btn-ghost btn-sm press" data-addapi="${esc(a.id)}">${ph('plus')} Add as client</button></div>`).join('');
 }
 function cliKindSeg() {
   loadOrgAdmin();
   const n = (p: string) => state.apiAccts?.organic?.filter((o: any) => o.platform === p).length;
   const b = (k: string, label: string, c?: number) => `<button class="press" data-clikind="${k}" aria-pressed="${state.cliKind === k}">${label}${c != null ? ` (${c})` : ''}</button>`;
-  return `<div class="seg" role="group" aria-label="Account type" style="margin-bottom:12px">${b('meta', 'Meta Ads', state.apiAccts?.accounts.length)}${b('facebook', 'Facebook', n('facebook'))}${b('instagram', 'Instagram', n('instagram'))}</div>`;
+  return `<div class="seg" role="group" aria-label="Account type" style="margin-bottom:12px">${b('meta', 'Meta Ads', state.apiAccts?.accounts.filter((a: ApiAcct) => a.bm_status !== null).length)}${b('facebook', 'Facebook', n('facebook'))}${b('instagram', 'Instagram', n('instagram'))}</div>`;
 }
 const normName = (s: string) => String(s || '').toLowerCase().replace(/^@/, '').replace(/\b(ads?|ad account|account|pvt|ltd|llp|private|limited)\b/g, '').replace(/[^a-z0-9]/g, '');
 // Best guess for which client owns a Page: the client whose name equals or sits inside the Page name (or the other way round).
@@ -1304,35 +1306,61 @@ function orgAdminTab(clients: { id: string; name: string }[]) {
     const sg = !cur ? sugg.get(o.object_id) : '';
     return `<div class="r" style="flex-wrap:wrap"><div class="client-cell" style="flex:1;min-width:220px"><span class="mono-av" aria-hidden="true">${esc(initials(o.name || '?'))}</span><div><b>${esc(o.name || 'Unnamed')}</b><span>${o.followers != null ? o.followers.toLocaleString('en-IN') + ' followers' : ''}${sg ? ` · suggested: ${esc(nameOf(sg))}` : ''}</span></div></div>
     ${isL ? '<span class="badge bad">Lost</span>' : ''}${sup ? `<button class="btn btn-ghost btn-sm press" data-orglost="${kind}|${esc(o.object_id)}|${isL ? '0' : '1'}">${isL ? 'Mark active' : 'Mark lost'}</button>` : ''}
-    <label class="acct-select"><span class="sr">Client for ${esc(o.name || '')}</span><select data-orglink="${kind}|${esc(o.object_id)}"><option value="">Not linked</option>${clients.map((c) => `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></div>`;
+    <label class="acct-select"><span class="sr">Client for ${esc(o.name || '')}</span><select data-orglink="${kind}|${esc(o.object_id)}"><option value="">Not linked</option>${cur && !nameOf(cur) ? `<option value="${esc(cur)}" selected>${esc(clientInfo(cur).name)} (old client)</option>` : ''}${clients.map((c) => `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></div>`;
   }).join('') || '<p class="empty-note">No accounts yet.</p>'}</div></section>`;
 }
 
 // An admin's client limit: automatic (every Meta account, so it moves with the count) unless a smaller number was typed.
 const ownCap = (p: Person, rs: RoleSettings) => (p.max_clients != null && p.max_clients < rs.meta_accounts ? p.max_clients : null);
 function adminsTab() {
+  const num0 = (v: number) => v.toLocaleString('en-IN');
   const rs = state.roleSettings;
   if (rs === undefined || state.people === null) return loadingCard('Loading admins…');
   if (rs === null) return '<p class="sub">Roles are not set up in the database yet (migration 0011).</p>';
   const admins = (state.people || []).filter((p: Person) => p.role === 'admin');
   const clients = clientList();
   const num = (k: string, v: number | '', extra = '') => `<input class="num-in" type="number" min="0" step="1" inputmode="numeric" value="${v}" data-${k} ${extra}>`;
+  loadOrgAdmin();
+  const org: any[] | null = state.apiAccts?.organic && state.orgLinks && state.orgLost ? state.apiAccts.organic.filter((o: any) => !state.orgLost.has(`${o.platform}:${o.object_id}`)) : null;
+  const open = admins.some((p: Person) => p.user_id === state.admOpen) ? state.admOpen : admins[0]?.user_id;
   const cards = admins.map((p: Person) => {
+    const uid = esc(p.user_id), isOpen = p.user_id === open;
     const own = ownCap(p, rs), cap = own ?? rs.meta_accounts;
     const ids: string[] = p.assigned_client_ids || [];
     // Automatic counts Meta accounts only; clients whose account left the Business Manager are named apart.
     const old = own == null ? ids.filter((c) => !rs.meta_clients.includes(c)).length : 0;
     const used = ids.length - old;
-    return `<section class="card" style="margin-top:12px"><div class="card-h"><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(p.full_name || p.email))}</span><div><b>${esc(p.full_name || '—')}</b><span>${esc(p.email)}</span></div></div>
-      <span class="badge ${used > cap ? 'bad' : 'n'}">${used} of ${cap} clients${old ? ` · ${old} old` : ''}</span></div>
-      <label class="field-inline">Client limit for this admin ${num('adminlimit', own ?? '', `placeholder="${cap}" data-admin="${esc(p.user_id)}" aria-label="Client limit for ${esc(p.full_name || p.email)}"`)}<span class="hint">${own == null ? `Automatic: always the number of Meta accounts, ${cap} now. Type a smaller number to give fewer.${old ? ` ${old} ticked ${old === 1 ? 'client is' : 'clients are'} no longer in the Business Manager and not counted.` : ''}` : `<button class="link-btn press" data-resetlimit="${esc(p.user_id)}">Make automatic (${rs.meta_accounts})</button>`}</span></label>
-      <div class="chips" style="margin:12px 0 4px"><button class="btn btn-ghost btn-sm press" data-assignall="${esc(p.user_id)}|1">Select all</button><button class="btn btn-ghost btn-sm press" data-assignall="${esc(p.user_id)}|0">Clear all</button></div>
-      <div class="checks">${clients.map((c) => `<label class="check"><input type="checkbox" data-assign="${esc(p.user_id)}|${esc(c.id)}" ${(p.assigned_client_ids || []).includes(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('') || '<p class="empty-note">No clients yet.</p>'}</div></section>`;
+    // via = the page belongs to a client this admin has, so it comes with the client and cannot be unticked here.
+    const orgItems = (pf: string) => (org || []).filter((o) => o.platform === pf).map((o) => {
+      const k = `${pf}:${o.object_id}`, via = ids.includes(state.orgLinks.get(k) || ''), all = p.organic_keys === null;
+      return { name: o.name || 'Unnamed', sub: via ? 'Comes with the client' : o.followers != null ? `${num0(o.followers)} followers` : '', on: all || via || !!p.organic_keys?.includes(k), lock: all || via, attr: `data-assignorg="${uid}|${pf}|${esc(o.object_id)}"` };
+    }).sort((a, b) => a.name.localeCompare(b.name));
+    const sets: Record<string, any[]> = {
+      meta: clients.map((c) => ({ name: c.name, sub: '', on: ids.includes(c.id), lock: false, attr: `data-assign="${uid}|${esc(c.id)}"` })),
+      facebook: orgItems('facebook'), instagram: orgItems('instagram'),
+    };
+    const KINDS: [string, string, string][] = [['meta', 'Meta Ads', 'meta-logo'], ['facebook', 'Facebook', 'facebook-logo'], ['instagram', 'Instagram', 'instagram-logo']];
+    const meters = KINDS.map(([k, l, ic]) => {
+      const n = sets[k].filter((x) => x.on).length, tot = sets[k].length, wait = k !== 'meta' && !org;
+      return `<button class="kcard press" data-admkind="${uid}|${k}" aria-pressed="${isOpen && state.admKind === k}"><span class="m-top">${ph(ic)}<span>${l}</span></span><b>${wait ? '…' : n}<small> of ${wait ? '…' : tot}</small></b><span class="m-bar" aria-hidden="true"><i style="width:${tot ? Math.round((n / tot) * 100) : 0}%"></i></span></button>`;
+    }).join('');
+    const kind = state.admKind, items = sets[kind], q = state.admQ.trim().toLowerCase();
+    const shown = items.filter((x) => (!state.admOnly || x.on) && (!q || x.name.toLowerCase().includes(q)));
+    const free = items.some((x) => !x.lock);
+    const tile = (x: any) => `<label class="tile ${x.lock ? 'lock' : ''}"><input type="checkbox" ${x.attr} ${x.on ? 'checked' : ''} ${x.lock ? 'disabled' : ''}><span class="t-av" aria-hidden="true">${esc(initials(x.name))}</span><span class="t-nm"><b>${esc(x.name)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</span><span class="t-ck" aria-hidden="true">${ph('check')}</span></label>`;
+    const picker = !isOpen ? '' : `${kind !== 'meta' && p.organic_keys === null ? '<p class="note" style="margin:14px 0 0">Every admin sees all Organic accounts today. Choosing them per admin starts after the database update (migration 0027).</p>' : ''}
+      <div class="pick-bar"><label class="pick-q">${ph('magnifying-glass')}<span class="sr">Search ${esc(kind)} accounts</span><input type="search" data-admq placeholder="Search accounts" value="${esc(state.admQ)}"></label>
+        <button class="btn btn-ghost btn-sm press" data-admonly aria-pressed="${state.admOnly}">${state.admOnly ? 'Show all' : 'Only chosen'}</button>
+        ${free && !q ? `<button class="btn btn-ghost btn-sm press" ${kind === 'meta' ? `data-assignall="${uid}|1"` : `data-orgall="${uid}|${kind}|1"`}>Select all</button><button class="btn btn-ghost btn-sm press" ${kind === 'meta' ? `data-assignall="${uid}|0"` : `data-orgall="${uid}|${kind}|0"`}>Clear all</button>` : ''}</div>
+      <div class="tiles" data-keepscroll="${uid}|${kind}">${kind !== 'meta' && !org ? '<p class="empty-note">Loading…</p>' : shown.map(tile).join('') || '<p class="empty-note">No accounts match.</p>'}</div>
+      ${kind === 'meta' ? `<label class="field-inline">Client limit for this admin ${num('adminlimit', own ?? '', `placeholder="${cap}" data-admin="${uid}" aria-label="Client limit for ${esc(p.full_name || p.email)}"`)}<span class="hint">${own == null ? `Automatic: always the number of Meta accounts, ${cap} now. Type a smaller number to give fewer.${old ? ` ${old} ticked ${old === 1 ? 'client is' : 'clients are'} no longer in the Business Manager and not counted.` : ''}` : `<button class="link-btn press" data-resetlimit="${uid}">Make automatic (${rs.meta_accounts})</button>`}</span></label>` : ''}`;
+    return `<section class="card adm"><div class="card-h"><div class="client-cell"><span class="mono-av" aria-hidden="true">${esc(initials(p.full_name || p.email))}</span><div><b>${esc(p.full_name || '—')}</b><span>${esc(p.email)}</span></div></div>
+      <span class="badge ${used > cap ? 'bad' : 'n'}">${used} of ${cap} clients${old ? ` · ${old} old` : ''}</span></div><div class="kcards" role="group" aria-label="Account type">${meters}</div>${picker}</section>`;
   }).join('');
   return `<section class="card"><div class="card-h"><div class="ttl"><div><h2>Limits</h2><p>${admins.length} of ${rs.max_admins} admins</p></div></div></div>
     <label class="field-inline">Most admins allowed ${num('maxadmins', rs.max_admins, 'aria-label="Most admins allowed"')}</label>
     <p class="field-inline">Clients per admin <b>Automatic, ${rs.meta_accounts} now</b></p>
-    <p class="hint">An admin sees only the clients ticked for them, and cannot add clients, press Refresh or change roles. Make an admin from People, then tick their clients here.</p></section>
+    <p class="hint">An admin sees only the clients and pages chosen for them, and cannot add clients, press Refresh or change roles. Make an admin from People, then choose their accounts here.</p></section>
     ${cards || '<p class="empty-note" style="margin-top:12px">No admins yet. Open a person in People and change their role to Admin.</p>'}`;
 }
 
@@ -1394,9 +1422,7 @@ function viewApiMeta() {
 
 // Test site only: one Projects entry for Facebook and Instagram (organic data from the API sync).
 const PF_NAME: Record<string, string> = { facebook: 'Facebook', instagram: 'Instagram' };
-const orgHelp = () => `<details class="how"><summary>What do these numbers mean? ${ph('caret-down')}</summary><ul>
-  <li><b>Followers</b>: people who chose to see your posts.</li><li><b>Views</b>: how many times your content was seen. One person can add many views.</li>
-  <li><b>Reach</b>: how many different people saw it.</li><li><b>Interactions</b>: likes, comments, shares and saves. This is people doing something, not only looking.</li></ul></details>`;
+const orgHelp = () => `<details class="how"><summary>What do these numbers mean? ${ph('caret-down')}</summary><div class="gloss">${[['people', 'Followers', 'People who chose to see your posts.'], ['eye', 'Views', 'Times your content was seen. One person can add many.'], ['c2l', 'Reach', 'How many different people saw it.'], ['heart', 'Interactions', 'Likes, comments, shares and saves.']].map(([ic, l, x]) => `<div>${i3d(ic, 32)}<span><b>${l}</b>${x}</span></div>`).join('')}</div></details>`;
 const postsKey = (o: any, R: any) => `${o.platform}:${o.object_id}|${R.fromS}|${R.toS}`;
 function loadAcctPosts(o: any, more = false) {
   const R = rangeInfo(), k = postsKey(o, R), had = state.acctPosts[k];
@@ -1437,7 +1463,7 @@ function viewSocial() {
   const pfs = socPlatforms();
   const totals = pfs.map((p) => { const t = state.orgTotals[`${p}|${R.fromS}|${R.toS}`]; return t && !t.posts ? { ...t, posts: state.orgCounts[p] ?? null } : t; });
   const toggle = `<div class="seg" role="group" aria-label="Platform">${([['all', 'All'], ['instagram', 'Instagram'], ['facebook', 'Facebook']] as const).map(([k, l]) => `<button class="press" data-socmode="${k}" aria-pressed="${mode === k}">${l}${d?.organic ? ` (${k === 'all' ? d.organic.length : d.organic.filter((o: any) => o.platform === k).length})` : ''}</button>`).join('')}</div>`;
-  const head = (title: string, back = '') => `<div class="head"><div>${back}<h1 class="h1">${title}</h1><p class="sub">What happens without paid ads · ${esc(R.label)}</p></div><div class="head-actions">${toggle}</div></div>`;
+  const head = (title: string, back = '') => `<div class="head"><div>${back}<h1 class="h1">${title}</h1><p class="sub">Facebook and Instagram activity · ${esc(R.label)}</p></div><div class="head-actions">${toggle}</div></div>`;
   if (d === undefined || totals.some((t) => t === undefined)) return `<div class="view">${head(label)}<p class="sub" role="status">Loading…</p></div>`;
   if (d === null || d.organic === null || totals.some((t) => t === null)) return `<div class="view">${head(label)}<p class="sub">Organic data is not available yet.</p></div>`;
   const rows = d.organic.filter((o: any) => pfs.includes(o.platform));
@@ -1457,10 +1483,14 @@ function viewSocial() {
   if (sel) {
     const fb = sel.platform === 'facebook', nf = newF(sel);
     const V = views(sel), A = acts(sel);
-    const plain = V > 0 ? `<b>${esc(sel.name || 'This account')}</b> was seen <b>${num(V)}</b> times in these dates${A > 0 ? `, and people interacted <b>${num(A)}</b> times. That is about ${(A / V * 100).toFixed(1)} interactions for every 100 views` : ''}.` : 'No views were recorded in these dates.';
+    // "1 in every N views" and a 100-dot picture: small rates stay readable instead of rounding to 0.0.
+    const per = A > 0 ? V / A : 0, lit = V > 0 ? Math.min(100, Math.round((A / V) * 100)) : 0;
+    const say = V <= 0 ? 'No views were recorded in these dates.' : A <= 0 ? 'No one interacted in these dates yet.' : per < 1.5 ? `About <em>${(A / V).toFixed(1)}</em> interactions for every view` : `<em>1 in every ${num(Math.round(per))}</em> views became an interaction`;
+    const story = `<section class="card story">${V > 0 ? `<div class="dots" role="img" aria-label="${lit} of every 100 views became an interaction">${Array.from({ length: 100 }, (_, i) => `<i${i < lit ? ' class="on"' : ''}></i>`).join('')}</div>` : ''}
+      <div class="s-txt"><h2>${say}</h2>${V > 0 ? `<div class="flow"><span><small>Seen</small><b>${num(V)}</b></span>${ph('caret-right')}<span><small>Interacted</small><b>${num(A)}</b></span>${nf == null ? '' : `${ph('caret-right')}<span><small>New followers</small><b>${num(nf)}</b></span>`}</div><p class="muted">Each dot is 1 of every 100 views. ${lit ? 'The dark dots interacted.' : A > 0 ? 'Fewer than 1 in 100 interacted, so no dot is dark.' : ''}${fb ? ' Views can include people who saw it as an ad.' : ''}</p>` : ''}${orgHelp()}</div></section>`;
     return `<div class="view">${head(esc(sel.name || 'Unnamed'), `<button class="link press" data-socback>← All accounts</button>`)}
     ${isAdmin() && sel.last_error ? `<p class="note">Meta did not give full access to this account, so some numbers can be missing. ${esc(sel.last_error)}</p>` : ''}
-    <section class="card"><p class="plain">${plain}</p>${orgHelp()}</section>
+    ${story}
     <section class="kpis four">${card('hero', 'Followers', 'people', sel.followers, nf == null ? PF_NAME[sel.platform] : `+${num(nf)} new${sinceNote([sel])}`)}${card('t1', 'Views', 'eye', V, 'Times the content was seen')}${
       fb ? card('t2', 'Video views', 'chart', m(sel, 'page_video_views'), 'Videos watched') : card('t2', 'Reach', 'c2l', m(sel, 'reach'), 'Daily reach, added up')}${card('t3', 'Interactions', 'heart', A, fb ? 'Reactions, comments, shares and clicks' : 'Likes, comments, shares and saves')}</section>${acctPostsCard(sel, R)}</div>`;
   }
@@ -1787,7 +1817,9 @@ function render(keepFocus?: string) {
   if (syncRangeScope()) queueMicrotask(() => { void ensureData(); });
   const views: Record<string, () => string> = { apimeta: viewApiMeta, social: viewSocial, home: viewHome, meta: viewMeta, access: viewAccess, settings: viewSettings, client: viewClient };
   const v = state.bootError && state.view !== 'settings' ? bootErrorView : (views[state.view] || viewClient);
+  const box = root.querySelector<HTMLElement>('[data-keepscroll]'), at = box?.scrollTop, boxId = box?.dataset.keepscroll;
   root.innerHTML = `<div class="app ${rail() ? 'collapsed' : ''}">${sidebar()}<div class="scrim-side ${state.sideOpen ? 'open' : ''}" data-side="close"></div><div class="main">${topbar()}<main class="panel" id="panel">${v()}</main></div></div>`;
+  if (at) { const nb = root.querySelector<HTMLElement>('[data-keepscroll]'); if (nb?.dataset.keepscroll === boxId) nb.scrollTop = at; }
   if (state.view === 'client') bindTrend();
   restoreFocus(keepFocus);
 }
@@ -2319,6 +2351,19 @@ document.addEventListener('click', (e) => {
     afterNavigate();
     return;
   }
+  if (d.admkind) { [state.admOpen, state.admKind] = d.admkind.split('|'); state.admQ = ''; render(); return; }
+  if ('admonly' in d) { state.admOnly = !state.admOnly; render(); return; }
+  if (d.orgall) {
+    const [adminId, pf, flag] = d.orgall.split('|');
+    const p = (state.people || []).find((x: Person) => x.user_id === adminId);
+    const ids: string[] = (state.apiAccts?.organic || []).filter((o: any) => o.platform === pf && !state.orgLost?.has(`${pf}:${o.object_id}`) && !!p?.organic_keys?.includes(`${pf}:${o.object_id}`) !== (flag === '1')).map((o: any) => o.object_id);
+    if (!ids.length) { toast(flag === '1' ? 'All are already chosen' : 'Nothing to clear'); return; }
+    (b as HTMLButtonElement).disabled = true;
+    assignOrganic(adminId, pf, ids, flag === '1')
+      .then(() => { toast(flag === '1' ? `${ids.length} accounts chosen` : 'All cleared'); return ensurePeople(true); })
+      .catch((e) => { toast(errMsg(e), 'error'); return ensurePeople(true); });
+    return;
+  }
   if (d.assignall) {
     const [adminId, flag] = d.assignall.split('|');
     const p = (state.people || []).find((x: Person) => x.user_id === adminId);
@@ -2458,7 +2503,6 @@ document.addEventListener('submit', (e) => {
 
 document.addEventListener('change', (e) => {
   const t = e.target as HTMLElement;
-  if (t.matches('[data-campfilter-sel]')) { state.campFilter = (t as HTMLSelectElement).value; render(); return; }
   if (t.matches('[data-clientgroup]')) {
     const sel = t as HTMLSelectElement;
     const cid = sel.dataset.clientgroup || '';
@@ -2519,6 +2563,14 @@ document.addEventListener('change', (e) => {
     job.then(() => ensurePeople(true)).then(() => toast('Limit saved')).catch((e) => { toast(errMsg(e), 'error'); render(); });
     return;
   }
+  if (t.matches('[data-assignorg]')) {
+    const box = t as HTMLInputElement;
+    const [adminId, pf, id] = (box.dataset.assignorg || '').split('|');
+    assignOrganic(adminId, pf, [id], box.checked)
+      .then(() => ensurePeople(true))
+      .catch((e) => { toast(errMsg(e), 'error'); ensurePeople(true); });
+    return;
+  }
   if (t.matches('[data-assign]')) {
     const box = t as HTMLInputElement;
     const [adminId, clientId] = (box.dataset.assign || '').split('|');
@@ -2562,6 +2614,7 @@ document.addEventListener('input', (e) => {
     if (g) g.value = state.q;
     return;
   }
+  if (t.matches('[data-admq]')) { state.admQ = (t as HTMLInputElement).value; render('[data-admq]'); return; }
   if (t.matches('[data-gsearch]')) {
     state.q = t.value;
     if (state.view !== (apiOnly ? 'apimeta' : 'meta')) { navigate('meta'); restoreFocus('[data-gsearch]'); }

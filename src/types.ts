@@ -69,6 +69,7 @@ export interface Person {
   client_ids?: string[] // every client this person is linked to (clients; first one is client_id)
   can_manage_groups?: boolean // admins only: allowed to create groups for their clients
   assigned_client_ids?: string[] // admins only: clients a super admin gave them
+  organic_keys?: string[] | null // admins only: 'platform:id' of their Pages and Instagram accounts; null = migration 0027 not applied, every admin sees all
   max_clients?: number | null // admins only: their own client limit (null = the default)
 }
 

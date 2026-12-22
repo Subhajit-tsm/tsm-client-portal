@@ -1,6 +1,7 @@
 import type { AdAccount, Client, DailyRow, Me, Person, ResultType, Role, RoleSettings, SyncRun } from './types'
 import { supabase, supabaseConfigured } from './supabase'
 import * as demo from './demo'
+import { fillKinds } from './fill-kinds'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const ACCOUNT_ID = /^act_\d+$/
@@ -335,6 +336,7 @@ async function fetchDailyRows(cid: string, from: string, to: string): Promise<Da
 }
 
 // Staff home on the test site: every account's rows for a range in one set of pages, not one request per account.
+const withKinds = (rows: DailyRow[]) => fillKinds(rows, (a) => resultKind(a).isOutcome)
 export async function getDailyAll(from: string, to: string): Promise<Map<string, DailyRow[]>> {
   const page = async (off: number, count: boolean) => {
     const res = await db().from(DAILY_TABLE)
@@ -359,6 +361,7 @@ export async function getDailyAll(from: string, to: string): Promise<Map<string,
       result_action: r.result_action ?? null, clicks: num(r.clicks), impressions: num(r.impressions), campaign_status: r.campaign_status ?? null,
     })
   }
+  for (const [id, list] of out) out.set(id, withKinds(list))
   return out
 }
 
@@ -635,6 +638,8 @@ export function parseFunds(text: string | null | undefined): number | null {
   return m ? Number(m[1].replace(/,/g, '')) : null
 }
 
+// Clients whose ad account is not in the Business Manager (set by listAccounts).
+export let goneClients: { id: string; name: string; account: string }[] = []
 export async function listAccounts(): Promise<AdAccount[]> {
   if (isDemo()) return demo.listAccounts()
   const sb = db()
@@ -653,7 +658,7 @@ export async function listAccounts(): Promise<AdAccount[]> {
   const gnames = new Map<string, string>(dbg.names)
   knownGroups = gnames
 
-  const list = idx.clients
+  const all = idx.clients
     .map((c): AdAccount => {
       const sync = syncOf.get(accountIdFor(c))
       return {
@@ -672,6 +677,11 @@ export async function listAccounts(): Promise<AdAccount[]> {
       }
     })
     .sort((a, b) => a.name.localeCompare(b.name))
+  // An account the API sync has never seen is not in the Business Manager: it has no data, so it is listed apart.
+  // Nothing is hidden when no account has a sync time (the sync status did not load).
+  const seen = (a: AdAccount) => a.last_sync_at !== null || a.last_sync_ok !== null || isLost(a.client_id)
+  const list = all.some((a) => a.last_sync_at) ? all.filter(seen) : all
+  goneClients = all.filter((a) => !list.includes(a)).map((a) => ({ id: a.client_id, name: a.client_name, account: a.id }))
 
   // Prepaid balance as Meta words it (migration 0023). Card and postpaid accounts have none.
   if (fundsRes?.data) {
@@ -750,7 +760,7 @@ export async function getDaily(accountId: string, from: string, to: string): Pro
   const daily = await hasDailyData(accountId)
   // A failed check must not look like an account without data: surface it so the UI keeps the chosen range.
   if (daily === 'error') throw new Error('Could not check which data this account has. Try again.')
-  if (daily === 'has') return fetchDailyRows(cid, from, to)
+  if (daily === 'has') return withKinds(await fetchDailyRows(cid, from, to))
 
   return []
 }
@@ -807,11 +817,12 @@ export async function listPeople(): Promise<Person[]> {
   if (isDemo()) return demo.listPeople()
   const sb = db()
   const idx = await clientIndex(true)
-  const [profilesRes, accessRes, assignRes, limitRes] = await Promise.all([
+  const [profilesRes, accessRes, assignRes, limitRes, orgRes] = await Promise.all([
     sb.from('profiles').select('id,email,full_name,role').order('full_name', { ascending: true }),
     sb.from('client_users').select('user_id,client_id'),
     sb.from('admin_clients').select('admin_id,client_id'), // migration 0011; missing before it, so errors are ignored
     sb.from('admin_limits').select('admin_id,max_clients'),
+    sb.from('admin_organic').select('admin_id,platform,object_id').limit(20000), // migration 0027; missing before it
   ])
   const groupMgr = new Set<string>() // group managers were removed (migration 0013); the table no longer exists
   const assigned = new Map<string, string[]>()
@@ -820,6 +831,8 @@ export async function listPeople(): Promise<Person[]> {
   }
   const limits = new Map<string, number>()
   for (const l of (limitRes.error ? [] : (limitRes.data ?? [])) as { admin_id: string; max_clients: number }[]) limits.set(l.admin_id, l.max_clients)
+  const organic = new Map<string, string[]>()
+  for (const o of (orgRes.data ?? []) as { admin_id: string; platform: string; object_id: string }[]) organic.set(o.admin_id, [...(organic.get(o.admin_id) ?? []), `${o.platform}:${o.object_id}`])
   if (profilesRes.error) fail('Could not load people', profilesRes.error)
   if (accessRes.error) fail('Could not load account access', accessRes.error)
 
@@ -847,6 +860,7 @@ export async function listPeople(): Promise<Person[]> {
       account_ids: accountIds,
       assigned_client_ids: assigned.get(p.id) ?? [],
       max_clients: limits.get(p.id) ?? null,
+      organic_keys: orgRes.error ? null : organic.get(p.id) ?? [],
     }
   })
 }
@@ -1087,6 +1101,17 @@ export async function assignClients(adminId: string, clientIds: string[], on: bo
   if (error) throw new Error(error.message)
 }
 
+// Super admin: which Facebook Pages and Instagram accounts an admin sees (migration 0027).
+export async function assignOrganic(adminId: string, platform: string, objectIds: string[], on: boolean): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Assigning organic accounts')
+  if (!objectIds.length) return
+  const q = on
+    ? db().from('admin_organic').upsert(objectIds.map((object_id) => ({ admin_id: adminId, platform, object_id })), { onConflict: 'admin_id,platform,object_id', ignoreDuplicates: true })
+    : db().from('admin_organic').delete().eq('admin_id', adminId).eq('platform', platform).in('object_id', objectIds)
+  const { error } = await q
+  if (error) fail('Could not save the organic accounts', error)
+}
+
 // Admin: delete a person's login so the email can be invited again (delete-user Edge Function).
 // Removes their client links, profile and sign-in only; never touches ad data.
 export async function deleteLogin(userId: string): Promise<void> {
@@ -1157,6 +1182,20 @@ export async function setClientsLost(clientIds: string[], lost: boolean): Promis
 
 // ---------- Meta access (which ad accounts the Meta login can read) ----------
 export type MetaAccessState = 'accessible' | 'mcp_blocked' | 'unsettled' | 'disabled' | 'unqueryable' | 'unknown'
+// Admin: make an accessible Meta account a portal client. The database guard may refuse; its message is shown.
+export async function addToPortal(row: { meta_ad_account_id: string; name: string | null; currency: string | null }): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Adding an account')
+  const sb = db()
+  const acct = String(row.meta_ad_account_id)
+  const { data: existing, error: e1 } = await sb.from('clients').select('id').eq('meta_ad_account_id', acct).maybeSingle()
+  if (e1) fail('Could not check clients', e1)
+  const res = existing
+    ? await sb.from('clients').update({ portal_enabled: true }).eq('id', (existing as { id: string }).id)
+    : await sb.from('clients').insert({ name: row.name || acct, meta_ad_account_id: acct, currency: row.currency, portal_enabled: true })
+  if (res.error) throw new Error(`Could not add the account: ${res.error.message}. The database may only allow this from the owner's SQL editor.`)
+  indexCache = null
+}
+
 // Per Page / Instagram account sums of the headline metrics over [from, to], paged 1000 rows at a time.
 const ORG_METRICS: Record<'facebook' | 'instagram', string[]> = {
   facebook: ['page_media_view', 'page_post_engagements', 'page_video_views', 'page_daily_follows_unique'],
