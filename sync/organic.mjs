@@ -132,7 +132,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
 
   // 3. Fetch each account.
   const postsDenied = [];
-  const igMarks = new Map(); // dry run only: which dates Meta puts on Instagram days
+  const igMarks = new Map(); // dry run only: what the date on an Instagram value means
   const results = await pool(todo, CONCURRENCY, async (o) => {
     const t0 = Date.now();
     const daily = [];
@@ -174,7 +174,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     console.error(`${o.platform} ${logId(o.object_id)}: ${perm ? 'no access: ' : ''}${r.error.message}`);
     if (db) await db.from('api_organic_accounts').update({ last_error: r.error.message }).eq('platform', o.platform).eq('object_id', o.object_id);
   }
-  for (const [k, n] of igMarks) console.log(`  instagram ${k} (${n} accounts)`);
+  for (const [k, n] of igMarks) console.log(`  instagram date check: ${k}: ${n} account(s)`);
   if (noAccess) console.log(`organic: ${noAccess} account(s) without permission (shown as No access in the portal)`);
   if (postsDenied.length) console.log(`organic: posts skipped for ${postsDenied.length} account(s), token lacks pages_read_user_content: ${postsDenied.join(', ')}`);
   if (bad.size) console.log(`organic metrics Meta rejected (retired or not valid here): ${[...bad].join(', ')}`);
@@ -217,9 +217,12 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
       // follower_count is only served for the last 30 days, so older windows ask for reach alone.
       const series = e >= addDays(yesterday, -29) ? IG_SERIES : IG_SERIES.filter((m) => m !== 'follower_count');
       const data = await insights('ig', o.object_id, series, { period: 'day', since: s, until: addDays(e, 1) }, o.token, false);
-      if (DRY_RUN) for (const m of data) {
-        const t = (m.values ?? []).map((v) => v.end_time?.slice(0, 10)).filter(Boolean);
-        const k = `${m.name}: asked ${s}..${e}, Meta's marks ${t[0]}..${t.at(-1)}, ${t.length} days`;
+      // Dry run: which day does a mark mean? Ask Meta for the reach of one single day, and see which mark carries that number.
+      if (DRY_RUN) {
+        const D = addDays(e, -3), marks = new Map((data.find((m) => m.name === 'reach')?.values ?? []).map((v) => [v.end_time?.slice(0, 10), v.value]));
+        const one = totalValues(await insights('ig', o.object_id, ['reach'], { period: 'day', metric_type: 'total_value', since: D, until: addDays(D, 1) }, o.token, false)).reach;
+        const same = marks.get(D), next = marks.get(addDays(D, 1));
+        const k = !one || same === next ? 'cannot tell' : one === same ? 'the mark is the day itself' : one === next ? 'the mark is the day after' : 'neither';
         igMarks.set(k, (igMarks.get(k) ?? 0) + 1);
       }
       // Instagram marks a value with its own day (dry run 22 Dec 2026: asked 22 Nov..21 Dec, got exactly those 30 marks on all 95
