@@ -4,6 +4,7 @@
 // Never logs or returns the secrets or the message body.
 
 import nodemailer from 'npm:nodemailer@6.9.16';
+import { credentialsHtml, resetHtml } from './mail-template.ts';
 
 // Pasted secrets often carry quotes or the spaces Google shows in app passwords ("abcd efgh ijkl mnop"): clean them.
 const unquote = (v: string) => v.trim().replace(/^["']+|["']+$/g, '').trim();
@@ -53,19 +54,8 @@ export async function sendMail(to: string, subject: string, html: string): Promi
   return 'email sending is not set up (SMTP_USER and SMTP_PASS are missing)';
 }
 
-const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// The login email. isNew false = the password of an existing login was changed. Returns null on success or a readable reason.
+export const sendCredentials = (to: string, name: string, access: string, link: string, password: string, isNew = true): Promise<string | null> =>
+  sendMail(to, isNew ? 'Your TSM client portal login' : 'Your new TSM client portal password', credentialsHtml(to, name, access, link, password, isNew));
 
-// The login email: sign-in link, email, password, access. Returns null on success or a readable reason.
-export function sendCredentials(to: string, name: string, access: string, link: string, password: string): Promise<string | null> {
-  const html = `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#1a1a1a">
-<h2 style="margin:0 0 12px">Your tsm. client portal login</h2>
-<p>Hi ${esc(name)}, your login is ready.</p>
-<table style="border-collapse:collapse;margin:12px 0">
-<tr><td style="padding:4px 12px 4px 0;color:#666">Sign in</td><td><a href="${esc(link)}">${esc(link)}</a></td></tr>
-<tr><td style="padding:4px 12px 4px 0;color:#666">Email</td><td>${esc(to)}</td></tr>
-<tr><td style="padding:4px 12px 4px 0;color:#666">Password</td><td><code style="font-size:15px">${esc(password)}</code></td></tr>
-<tr><td style="padding:4px 12px 4px 0;color:#666">Access</td><td>${esc(access)}</td></tr>
-</table>
-<p style="color:#888;font-size:12px">Thinksurf Media</p></div>`;
-  return sendMail(to, 'Your tsm. client portal login', html);
-}
+export const sendResetLink = (to: string, link: string): Promise<string | null> => sendMail(to, 'Set a new TSM client portal password', resetHtml(link));
