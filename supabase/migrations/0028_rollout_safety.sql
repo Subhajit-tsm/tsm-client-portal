@@ -2,7 +2,6 @@
 -- 1. An admin reads ad data only for the clients assigned to them (super admins: everything, as before).
 -- 2. A client login gets "pays by card" without the card's digits, and whether Meta has stopped the account.
 -- 3. The last sync counts as failed when it was only partly saved, or when nothing was saved for 26 hours.
--- 4. How many days of a social metric are saved in a range, so a partial total is never shown as a full one.
 -- Changes no rows.
 
 drop policy if exists api_daily_insights_admin_read on public.api_daily_insights;
@@ -51,14 +50,3 @@ language sql stable security definer set search_path = public as $$
   where r.finished_at is not null and r.status <> 'running' and public.can_see_client(c.id)
   group by r.meta_ad_account_id, c.id
 $$;
-
-create or replace function public.api_organic_saved_days(p_platform text, p_from date, p_to date, p_metric text)
-returns integer
-language sql stable security definer set search_path = public as $$
-  select count(distinct d.date)::integer
-  from public.api_organic_daily d
-  where d.platform = p_platform and d.metric = p_metric and d.date between p_from and p_to
-    and d.object_id in (select v.object_id from public.visible_organic(p_platform) v)
-$$;
-revoke all on function public.api_organic_saved_days(text, date, date, text) from public, anon;
-grant execute on function public.api_organic_saved_days(text, date, date, text) to authenticated;

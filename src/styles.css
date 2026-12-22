@@ -68,7 +68,7 @@ img.i3d{display:block;flex:none;object-fit:contain}
 /* icon rail (instant: used many times a day → no animation) */
 .app.collapsed .side{padding:20px 12px;align-items:center}
 .app.collapsed .side-top{flex-direction:column;padding:0}
-.app.collapsed :is(.logo-full,.lbl,.count,.soon,.caret,.nav-label,.sync-card h4,.sync-card p,.sync-row b,.sync-row .st){display:none}
+.app.collapsed .side :is(.logo-full,.count,.soon,.caret,.nav-label,.sync-card h4,.sync-card p,.sync-row b,.sync-row .st){display:none}
 .app.collapsed .logo-mark{display:block}
 .app.collapsed .nav-item{justify-content:center;width:52px;padding:8px}
 .app.collapsed .nav-item.active::before{left:-12px}
@@ -419,6 +419,8 @@ details.how ul{margin:4px 0 0;padding-left:20px;line-height:1.7}
   .panel{padding:32px}
   .collapse-btn{display:none}
 }
+/* the phone drawer only: on wider screens the menu is always there and must stay visible */
+@media (prefers-reduced-motion:reduce) and (max-width:720px),(prefers-reduced-motion:reduce) and (max-height:480px){.side:not(.open){visibility:hidden}}
 @media (max-width:1439px){
   .clients-tbl .col-acc{display:none}
   .clients-tbl td{white-space:normal}
@@ -432,14 +434,14 @@ details.how ul{margin:4px 0 0;padding-left:20px;line-height:1.7}
   /* an odd last card would sit alone on its row: give it the full width */
   .kpis > .kpi:last-child:nth-child(odd){grid-column:1 / -1}
   .grid-2{grid-template-columns:1fr}
-  .user > div,.tb-btn .lbl{display:none}
+  .user > div{display:none}
 }
 @media (max-width:600px){
   .kpis{grid-template-columns:minmax(0,1fr)}
   .kpis > .kpi:last-child:nth-child(odd){grid-column:auto}
 }
 /* phone */
-@media (max-width:720px){
+@media (max-width:720px),(max-height:480px){
   body{font-size:16px}
   .app,.app.collapsed{grid-template-columns:1fr}
   .side{position:fixed;inset:0 auto 0 0;width:min(300px,86vw);height:100%;z-index:55;background:var(--shell);transform:translateX(-100%);transition:transform 280ms var(--ease-drawer);padding:24px 16px calc(24px + var(--safe-b))}
@@ -485,7 +487,6 @@ details.how ul{margin:4px 0 0;padding-left:20px;line-height:1.7}
 @media (prefers-reduced-motion:reduce){
   .pop,.toast,.side,.modal,.scrim,.scrim-side{transition-property:opacity,visibility}
   .pop,.modal{transform:none!important}
-  .side:not(.open){visibility:hidden}
   .press:active{transform:none}
   .switch::after,.nav-item .caret{transition:none}
   /* no rotation: the refresh spinner pulses its opacity instead */

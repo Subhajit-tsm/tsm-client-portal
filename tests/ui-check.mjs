@@ -1,0 +1,118 @@
+// Real taps on phone, iPad and desktop sizes, on the demo data. Needs Google Chrome; starts its own server.
+//   npm run test:ui            BASE=http://localhost:5199 npm run test:ui   (use a server that already runs)
+import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
+import assert from 'node:assert/strict';
+
+process.env.VITE_API_ONLY = 'true';
+const server = process.env.BASE ? null : await (await createServer({ logLevel: 'error', server: { port: 5299 } })).listen();
+const BASE = process.env.BASE || 'http://localhost:5299';
+const browser = await chromium.launch({ channel: 'chrome' });
+const SIZES = { 'phone 360': [360, 740, true], 'phone 390': [390, 844, true], 'phone sideways': [844, 390, true], 'iPad split 600': [600, 1024, true], 'iPad 768': [768, 1024, true], 'iPad 820': [820, 1180, true], 'iPad 1024': [1024, 1366, true], 'iPad sideways': [1180, 820, true], 'laptop': [1280, 720, false], 'desktop': [1440, 900, false] };
+const phoneLike = (n) => /phone|split/.test(n);
+const tests = [], add = (name, sizes, who, run) => { for (const s of sizes) tests.push({ name: `${name} · ${s}`, size: s, who, run }); };
+const ALL = Object.keys(SIZES), TOUCH = ALL.filter((n) => SIZES[n][2]);
+const inside = async (p, sel) => { const b = await p.locator(sel).first().boundingBox(); const v = p.viewportSize(); assert.ok(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= v.width + 1 && b.y + b.height <= v.height + 1, `${sel} is outside the screen: ${JSON.stringify(b)}`); };
+const tap = async (p, sel) => { const l = p.locator(sel).first(); await (p.touch ? l.tap({ timeout: 4000 }) : l.click({ timeout: 4000 })); await p.waitForTimeout(250); };
+const dates = (p) => p.locator('main .sub').first().innerText();
+
+add('nothing runs off the side, on every page', ALL, 'client', async (p, n) => {
+  for (const page of ['client', 'social', 'settings']) {
+    await p.evaluate((v) => document.querySelector(`[data-go="${v}"]`).click(), page); await p.waitForTimeout(250);
+    const w = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+    assert.ok(w[0] <= w[1], `${page} is ${w[0]} wide on a ${w[1]} screen (${n})`);
+  }
+});
+add('staff pages do not run off the side', ['phone 360', 'iPad 768', 'iPad sideways', 'laptop'], 'staff', async (p) => {
+  for (const page of ['home', 'apimeta', 'social', 'access', 'settings']) {
+    await p.evaluate((v) => document.querySelector(`[data-go="${v}"]`).click(), page); await p.waitForTimeout(250);
+    const w = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+    assert.ok(w[0] <= w[1], `${page} is ${w[0]} wide on a ${w[1]} screen`);
+  }
+});
+add('dates open on screen, work by touch and stay when moving around', ALL, 'client', async (p) => {
+  await tap(p, '[data-date=top]'); await p.waitForTimeout(300);
+  await inside(p, '#pop-top [data-preset="7d"]');
+  const y = new Date(Date.now() + 330 * 60000 - 864e5).toISOString().slice(0, 10);
+  assert.equal(await p.locator('#pop-top [data-cto]').getAttribute('max'), y, 'today can be picked');
+  await tap(p, '#pop-top [data-preset="7d"]'); await p.waitForTimeout(300);
+  const seven = await dates(p);
+  assert.match(seven, /complete up to yesterday/);
+  await p.locator('[data-acctsel]').selectOption({ index: 1 }); await p.waitForTimeout(300);
+  assert.equal(await dates(p), seven, 'dates changed with the account');
+  await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(400);
+  assert.equal(await dates(p), seven, 'dates changed on Social');
+});
+add('every menu entry has a name, also with Reduce Motion on', ALL.filter((n) => !phoneLike(n)), 'client', async (p) => {
+  assert.equal(await p.locator('#side').evaluate((e) => getComputedStyle(e).visibility), 'visible');
+  const names = await p.locator('#side .nav-item:visible').evaluateAll((l) => l.map((e) => e.innerText.trim()));
+  assert.ok(names.length >= 4 && names.every(Boolean), `blank menu entries: ${JSON.stringify(names)}`);
+});
+add('the menu drawer opens, locks the page and closes', TOUCH.filter(phoneLike), 'client', async (p) => {
+  await tap(p, '[data-side=open]'); await p.waitForTimeout(350);
+  await p.locator('#side [data-go=settings]').scrollIntoViewIfNeeded();
+  await inside(p, '#side [data-go=settings]');
+  assert.ok(await p.evaluate(() => document.querySelector('.main').inert));
+  const names = await p.locator('#side [data-acct]').evaluateAll((l) => l.map((e) => e.innerText));
+  assert.equal(new Set(names).size, names.length, `accounts share a name: ${names}`);
+  await tap(p, '#side [data-side=close]');
+  assert.equal(await p.evaluate(() => document.querySelector('.main').inert), false);
+});
+add('mail and bell boxes fit the screen, and low money is announced at once', ALL, 'client', async (p) => {
+  await tap(p, '[data-menu=mail]'); await inside(p, '.menu-pop');
+  await tap(p, '[data-menu=bell]'); await inside(p, '.menu-pop');
+  assert.match(await p.locator('.menu-pop').innerText(), /running low/);
+  assert.match(await p.locator('main .status-line').innerText(), /running low/);
+});
+add('a tapped day stays readable on the graph', TOUCH, 'client', async (p) => {
+  const g = p.locator('.trend #hit'); await g.scrollIntoViewIfNeeded(); await g.tap(); await p.waitForTimeout(300);
+  assert.ok(await p.locator('.trend .tip.show').isVisible());
+});
+add('a page keeps its place when something is pressed', ['phone 390', 'iPad 820', 'desktop'], 'client', async (p) => {
+  await p.evaluate(() => scrollTo(0, 500)); await tap(p, '[data-metric=spend]');
+  assert.ok(Math.abs(await p.evaluate(() => scrollY) - 500) < 260, 'the page jumped');
+  assert.equal(await p.evaluate(() => document.activeElement?.dataset.metric), 'spend', 'focus was lost');
+});
+add('Back returns from one social page to the list', ['phone 390', 'desktop'], 'client', async (p) => {
+  await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(400);
+  await p.evaluate(() => document.querySelector('[data-socopen]').click()); await p.waitForTimeout(300);
+  assert.match(await p.locator('main h1').innerText(), /DEMO/);
+  await p.goBack(); await p.waitForTimeout(300);
+  assert.equal(await p.locator('main h1').innerText(), 'Your social pages');
+});
+add('client view shows one client and no staff parts', ['iPad 820', 'desktop'], 'staff', async (p) => {
+  await p.evaluate(() => document.querySelector('[data-open="demo-client-a"]').click()); await p.waitForTimeout(400);
+  await tap(p, '[data-present]');
+  assert.equal(await p.locator('#side,[data-menu=bell],[data-refresh]').count(), 0);
+  assert.doesNotMatch(await p.locator('body').innerText(), /Demo Client [B-E]/);
+  assert.match(await p.locator('.summary').innerText(), /^You spent/);
+  await tap(p, 'header [data-present]');
+  assert.equal(await p.locator('#side').count(), 1);
+});
+add('dialog buttons are visible without scrolling', ['phone 360', 'iPad sideways', 'laptop'], 'staff', async (p) => {
+  await p.evaluate(() => document.querySelector('[data-go=access]').click()); await p.waitForTimeout(400);
+  await tap(p, '.head [data-modal=invite]'); await p.waitForTimeout(350);
+  await inside(p, '#modalSubmit');
+});
+add('sign out asks first', ['iPad 820'], 'client', async (p) => {
+  await tap(p, '#side [data-signout]');
+  assert.ok(await p.locator('dialog.ask').isVisible());
+});
+
+let failed = 0, next = 0;
+const one = async (t) => {
+  const [width, height, touch] = SIZES[t.size];
+  const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce' });
+  const p = await ctx.newPage(); p.touch = touch;
+  const errs = []; p.on('pageerror', (e) => errs.push(String(e)));
+  try {
+    await p.goto(`${BASE}/?demo=1${t.who === 'client' ? '&as=client' : ''}`); await p.waitForSelector('main .kpi-val'); await p.waitForTimeout(200);
+    await t.run(p, t.size); assert.deepEqual(errs, []);
+    console.log('ok  ', t.name);
+  } catch (e) { failed++; console.log('FAIL', t.name, '\n     ', String(e.message || e).split('\n')[0]); }
+  await ctx.close();
+};
+await Promise.all(Array.from({ length: 4 }, async () => { while (next < tests.length) await one(tests[next++]); }));
+await browser.close(); await server?.close();
+console.log(`${tests.length - failed} of ${tests.length} passed`);
+process.exit(failed ? 1 : 0);

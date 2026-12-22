@@ -1,6 +1,6 @@
 // The separate test server (vite --mode preview) reads the live database, so it must never change it. Every request the
 // portal makes goes through this check: reads and signing in pass, everything else stops here with a clear message.
-const READ_RPC = new Set(['portal_daily_summary', 'portal_sync_status', 'account_funds', 'api_organic_totals', 'api_organic_post_counts', 'api_organic_saved_days', 'can_manage_groups'])
+const READ_RPC = new Set(['portal_daily_summary', 'portal_sync_status', 'account_funds', 'api_organic_totals', 'api_organic_post_counts', 'can_manage_groups'])
 const SIGN_IN = new Set(['token', 'logout', 'user', 'settings'])
 
 export function isReadOnlyRequest(url: string, method = 'GET'): boolean {

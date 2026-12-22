@@ -22,3 +22,58 @@ export function emailScope<A>(accounts: A[], current: A | null | undefined, o: {
 // 'result' means Meta's goal is unknown: that stays an ordinary "0 results", never dressed up as awareness.
 export const viewsOnly = (kinds: { key: string; isOutcome: boolean }[]): boolean =>
   kinds.length > 0 && kinds.every((k) => !k.isOutcome && k.key !== 'result')
+
+export interface KindTotal { key: string; label: string; plural: string; isOutcome: boolean; results: number; spend: number }
+
+// The result the page leads with: the one most of the money went to. Leads and chats are never added into one number.
+export const mainKind = <K extends KindTotal>(kinds: K[]): K | null =>
+  kinds.filter((k) => k.isOutcome).sort((a, b) => b.spend - a.spend || b.results - a.results)[0] ?? null
+
+const pctText = (d: number) => `${Math.max(1, Math.round(Math.abs(d) * 100))}%`
+const same = (d: number) => Math.abs(d) < 0.05
+const list = (x: string[]) => (x.length < 2 ? x.join('') : `${x.slice(0, -1).join(', ')} and ${x[x.length - 1]}`)
+
+// The page in one or two plain sentences. Changes under 5% read as "about the same", as on the cards.
+export function summaryText(o: {
+  who: string // 'You' for a client, 'This account' for staff
+  spent: string
+  got: string[] // '219 leads', main result first
+  views?: string // only when no campaign was bought for leads or chats
+  main?: { plural: string; one: string; change: number | null; costChange: number | null } | null
+  vs: string // 'the previous 30 days'
+}): string {
+  const first = `${o.who} spent ${o.spent}${o.views ? `, and the ads were shown ${o.views} times` : o.got.length ? ` and got ${list(o.got)}` : ', but nothing came in yet'}.`
+  const m = o.main
+  if (!m || m.change == null) return first
+  const more = same(m.change) ? `about as many ${m.plural} as in ${o.vs}` : `${pctText(m.change)} ${m.change > 0 ? 'more' : 'fewer'} ${m.plural} than in ${o.vs}`
+  const cost = m.costChange == null ? '' : same(m.costChange) ? `, and each ${m.one} cost about the same` : `, and each ${m.one} cost ${pctText(m.costChange)} ${m.costChange > 0 ? 'more' : 'less'}`
+  return `${first} That is ${more}${cost}.`
+}
+
+// First day of the month `back` months before the month of `day` ("YYYY-MM-DD").
+export function monthStart(day: string, back = 0): string {
+  const [y, m] = day.split('-').map(Number)
+  const d = new Date(Date.UTC(y, m - 1 - back, 1))
+  return d.toISOString().slice(0, 10)
+}
+
+// One line per calendar month, newest first, for one result type. Months without spend are left out. All spend is shown, but the
+// cost of a result counts only the money that went to that result.
+export function monthRows(rows: { date: string; spend: number; key: string; results: number }[], mainKey: string | null) {
+  const m = new Map<string, { month: string; spend: number; spendMain: number; results: number }>()
+  for (const r of rows) {
+    const k = r.date.slice(0, 7)
+    const x = m.get(k) ?? { month: k, spend: 0, spendMain: 0, results: 0 }
+    x.spend += r.spend
+    if (r.key === mainKey) { x.results += r.results; x.spendMain += r.spend }
+    m.set(k, x)
+  }
+  return [...m.values()].filter((x) => x.spend > 0 || x.results > 0).sort((a, b) => (a.month < b.month ? 1 : -1))
+    .map((x) => ({ month: x.month, spend: x.spend, results: x.results, cost: x.results > 0 ? x.spendMain / x.results : null }))
+}
+
+// How many days of from..to can have been saved when saving began on `first`. null = nothing was ever saved.
+export function savedDays(from: string, to: string, first: string | null): { saved: number; days: number } {
+  const n = (a: string, b: string) => Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 864e5) + 1)
+  return { days: n(from, to), saved: first ? n(first > from ? first : from, to) : 0 }
+}

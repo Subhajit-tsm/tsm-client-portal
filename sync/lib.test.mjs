@@ -117,6 +117,8 @@ test('a gap in the middle is read again, saved older days are not', () => {
 test('organic flatteners: end_time is the next day; total and lifetime values', () => {
   const daily = flattenDaily([{ name: 'reach', values: [{ value: 12, end_time: '2026-12-16T08:00:00+0000' }, { value: 'x', end_time: '2026-12-17T08:00:00+0000' }] }]);
   assert.deepEqual(daily, [{ date: '2026-12-15', metric: 'reach', value: 12 }]);
+  const ig = flattenDaily([{ name: 'reach', values: [{ value: 12, end_time: '2026-12-16T08:00:00+0000' }] }], 0);
+  assert.equal(ig[0].date, '2026-12-16'); // Instagram marks the day itself
   assert.deepEqual(totalValues([{ name: 'views', total_value: { value: 40 } }, { name: 'likes' }]), { views: 40 });
   assert.deepEqual(lifetimeValues([{ name: 'reach', values: [{ value: 7 }] }, { name: 'saved', total_value: { value: 2 } }]), { reach: 7, saved: 2 });
 });

@@ -33,7 +33,7 @@ const markBad = (scope, m, sticky, msg = '') => {
   if (n >= FAIL_LIMIT) bad.add(`${scope}:${m}`);
 };
 
-export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONCURRENCY, RANGE = '' }) {
+export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONCURRENCY, RANGE = '', REREAD = false }) {
   const yesterday = addDays(dayIn(TZ), -1);
   const backfill = MODE === 'backfill';
   // Window: backfill and a manual run's chosen range (the same presets as ads) both reach back; a normal run keeps 7 days.
@@ -108,7 +108,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     return { from: lo.data?.[0]?.date ?? null, to: hi.data?.[0]?.date ?? null };
   };
   const missing = (start, stop, cov) => {
-    if (!cov.from) return [[start, stop]];
+    if (!cov.from || REREAD) return [[start, stop]]; // REREAD: replace what is stored, e.g. after a date fix
     const out = [];
     if (start < cov.from) out.push([start, addDays(cov.from, -1) < stop ? addDays(cov.from, -1) : stop]);
     const s2 = addDays(cov.to, -6) > start ? addDays(cov.to, -6) : start;
@@ -222,7 +222,9 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
         const k = `${m.name}: asked ${s}..${e}, Meta's marks ${t[0]}..${t.at(-1)}, ${t.length} days`;
         igMarks.set(k, (igMarks.get(k) ?? 0) + 1);
       }
-      for (const r of flattenDaily(data)) if (r.date >= s && r.date <= e) out.push({ platform: 'instagram', object_id: o.object_id, ...r });
+      // Instagram marks a value with its own day (dry run 22 Dec 2026: asked 22 Nov..21 Dec, got exactly those 30 marks on all 95
+      // accounts), unlike Pages, which mark the day after. Stepping back a day stored reach early and lost every 30th day.
+      for (const r of flattenDaily(data, 0)) if (r.date >= s && r.date <= e) out.push({ platform: 'instagram', object_id: o.object_id, ...r });
     }
     return out;
   }

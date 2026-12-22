@@ -2,7 +2,7 @@
 //   MODE=schedule|manual : last 7 days through yesterday (or RANGE), every account not marked lost
 //   MODE=backfill        : walk back in time, BACKFILL_DAYS (default 366) per account per run
 //   SCOPE=ads|organic|both (default both)   ACCOUNT=<digits> : one ad account   DRY_RUN=1 : read Meta only
-//   CONCURRENCY (default 4): accounts synced at the same time
+//   REREAD=1 : organic days already stored are read again   CONCURRENCY (default 4): accounts synced at the same time
 // Which accounts: every ad account the Business Manager can see, except ones whose
 // client is marked lost in the portal (client_status). A new account is fetched from the first run that sees it.
 // Speed: accounts run in parallel; the account total and campaign rows are fetched together; ranges longer
@@ -17,7 +17,7 @@ const {
   META_SYSTEM_TOKEN: TOKEN, META_BUSINESS_ID: BM, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
   META_API_VERSION: VERSION = 'v23.0', MODE = 'schedule', SCOPE = 'both', ACCOUNT, DRY_RUN,
   BACKFILL_DAYS = '366', RECENT_DAYS = '7', RANGE = '', FROM = '', TO = '',
-  CONCURRENCY = '4', ASYNC_OVER_DAYS = '93',
+  REREAD = '', CONCURRENCY = '4', ASYNC_OVER_DAYS = '93',
 } = process.env;
 for (const [k, v] of Object.entries({ META_SYSTEM_TOKEN: TOKEN, META_BUSINESS_ID: BM }))
   if (!v) throw new Error(`${k} is not set`);
@@ -128,7 +128,7 @@ async function main() {
   const t0 = Date.now();
   let failed = 0;
   if (SCOPE !== 'organic') failed += await syncAds();
-  if (SCOPE !== 'ads') failed += await syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONCURRENCY: Number(CONCURRENCY), RANGE: MODE === 'manual' ? RANGE : '' });
+  if (SCOPE !== 'ads') failed += await syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONCURRENCY: Number(CONCURRENCY), RANGE: MODE === 'manual' ? RANGE : '', REREAD: !!REREAD });
   console.log(`done in ${Math.round((Date.now() - t0) / 1000)} s, ${stats.calls} Meta calls, paused ${Math.round(stats.pausedMs / 1000)} s for rate limits`);
   if (failed) process.exitCode = 1;
 }
