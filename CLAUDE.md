@@ -131,6 +131,10 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Done
 
+- 22 Dec 2026: new green UI deployed to the LIVE site from `dev` (version a21e5bfb). The live build must have `VITE_API_ONLY=true` plus the two public Supabase values; without `.env.production` pass them as environment variables, or `npm run deploy` puts out a site with no data.
+- 22 Dec 2026 (branch `feat/organic-details-and-filters`): dropdown filters (Status, Payment, Clients) on the Meta Ads list; Organic shows account counts, Show more, and each account's posts with views, reach, interactions and new followers.
+  New followers per post is Instagram photos and carousels only (metric `follows`, read by `sync/organic.mjs` once this is on `main`). Instagram daily new followers are stored from 8 Dec 2026.
+- Old MCP tables: do NOT drop yet. They hold the only copy of three accounts the API sync cannot see (compare `meta_daily_insights` with `api_daily_insights`). `v_latest_account` is also still read by the portal.
 - 22 Dec 2026 (branch `dev`): an admin's client limit is automatic (number of Meta accounts seen by the last sync, 103 now); a super admin can still type a smaller number.
   Migration `0025_automatic_admin_limit.sql` APPLIED (Sam approved): the database enforces only a typed limit, and deleting a login that linked a Page or marked one lost works.
 - 22 Dec 2026 (branch `dev`): deleting a person failed with 401 because signing out in one window ended the sign-in in every other window. Sign-out is now for that browser only,

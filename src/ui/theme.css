@@ -196,3 +196,15 @@ details.all > summary{cursor:pointer;min-height:44px;display:flex;align-items:ce
 .tline b{font-size:18px;margin-right:6px}.tline small{display:block;color:var(--ink-3)}.tline em{font-style:normal;font-size:11.5px;color:var(--ink-3)}
 @media (max-width:1080px){.duo{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:720px){.tight .kpis.four{grid-template-columns:repeat(2,minmax(0,1fr))}.tight .kpi{padding:14px}.tight .kpi-val{font-size:21px}.tight .card{padding:16px}.tight .seg{width:100%}.tight .seg button{flex:1;padding:0 8px}}
+
+/* dropdown filters and the Organic account page */
+.fbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 14px}
+.btn-sel{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:14px}
+.btn-sel span{color:var(--ink-3)}.btn-sel b{font-weight:600}
+/* always under its button: the phone bottom sheet would stick to the end of the long account card */
+.fpop .pop{position:absolute;top:calc(100% + 8px);bottom:auto;left:0;right:auto;width:220px;z-index:65}
+@media (max-width:720px){.fpop .pop{transform:none;width:196px}.fpop:has(.pop.open)::before{display:none}}
+.more-btn{display:flex;margin:14px auto 0}
+.plain{margin:0;font-size:16px;line-height:1.6}
+.ptable .num{text-align:right;font-variant-numeric:tabular-nums}
+.ptable .cap{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-width:200px;max-width:460px;color:var(--ink);font-weight:600;white-space:normal}

@@ -16,6 +16,7 @@ const IG_TOTALS = ['views', 'accounts_engaged', 'total_interactions', 'likes', '
 const FB_POST = ['post_impressions_unique', 'post_media_view', 'post_total_media_view_unique', 'post_clicks',
   'post_reactions_by_type_total', 'post_video_views'];
 const IG_MEDIA = ['reach', 'views', 'likes', 'comments', 'shares', 'saved', 'total_interactions'];
+const IG_FEED_EXTRA = ['follows']; // new followers a post brought; Meta serves it for feed posts, not for Reels
 const IG_REELS_EXTRA = ['ig_reels_avg_watch_time', 'ig_reels_video_view_total_time'];
 
 const TZ = 'Asia/Kolkata';
@@ -264,7 +265,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     })).filter((p) => !done.has(p.id));
     const rows = await pool(media, 4, async (p) => {
       const reels = p.media_product_type === 'REELS';
-      const m = lifetimeValues(await insights(`igmedia:${reels ? 'REELS' : p.media_type}`, p.id, reels ? [...IG_MEDIA, ...IG_REELS_EXTRA] : IG_MEDIA, {}, o.token));
+      const m = lifetimeValues(await insights(`igmedia:${reels ? 'REELS' : p.media_type}`, p.id, [...IG_MEDIA, ...(reels ? IG_REELS_EXTRA : IG_FEED_EXTRA)], {}, o.token));
       m.likes ??= p.like_count ?? 0;
       m.comments ??= p.comments_count ?? 0;
       return { platform: 'instagram', post_id: p.id, object_id: o.object_id, created_at: p.timestamp,

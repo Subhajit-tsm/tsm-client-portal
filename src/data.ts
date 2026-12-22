@@ -1503,11 +1503,13 @@ export interface ApiCompare {
   organic: OrganicAccount[] | null // null = migration 0018 not applied
 }
 // Test site (staging build): everything comes from the API sync tables, no MCP wording or comparison.
-// Per Page / Instagram account sums of three headline metrics over [from, to], paged 1000 rows at a time.
+// Per Page / Instagram account sums of the headline metrics over [from, to], paged 1000 rows at a time.
 const ORG_METRICS: Record<'facebook' | 'instagram', string[]> = {
-  facebook: ['page_media_view', 'page_post_engagements', 'page_video_views'],
-  instagram: ['reach', 'views', 'total_interactions'],
+  facebook: ['page_media_view', 'page_post_engagements', 'page_video_views', 'page_daily_follows_unique'],
+  instagram: ['reach', 'views', 'total_interactions', 'follower_count'],
 }
+// follower_count is new followers per day. Meta keeps only about 30 days of it, and the sync has stored it from this day.
+export const IG_NEW_FOLLOWERS_FROM = '2026-12-08'
 export interface TopPost { platform: string; post_id: string; object_id: string; caption: string | null; permalink: string | null; created_at: string; score: number }
 // The three most liked and shared posts published in [from, to]. RLS limits a client to their own pages.
 export async function listTopPosts(platforms: string[], from: string, to: string): Promise<TopPost[] | null> {
@@ -1522,7 +1524,24 @@ export async function listTopPosts(platforms: string[], from: string, to: string
     .map((p) => ({ ...p, score: ['likes', 'reactions', 'comments', 'shares', 'saved'].reduce((s, k) => s + (Number(p.metrics?.[k]) || 0), 0) }))
     .sort((a, b) => b.score - a.score).slice(0, 3)
 }
+// One account's posts published in [from, to], newest first, 20 at a time. RLS limits a client to their own pages.
+export interface AcctPost { platform: string; post_id: string; caption: string | null; permalink: string | null; created_at: string; media_type: string | null; metrics: Partial<Record<string, number>> | null }
+export async function listAccountPosts(platform: string, objectId: string, from: string, to: string, offset: number): Promise<{ rows: AcctPost[]; total: number }> {
+  if (isDemo()) return { rows: DEMO_ACCT_POSTS(platform).slice(offset, offset + 20), total: DEMO_ACCT_POSTS(platform).length }
+  const { data, error, count } = await db().from('api_organic_posts').select('platform,post_id,caption,permalink,created_at,media_type,metrics', { count: 'exact' })
+    .eq('platform', platform).eq('object_id', objectId).gte('created_at', `${from}T00:00:00+05:30`).lte('created_at', `${to}T23:59:59+05:30`)
+    .order('created_at', { ascending: false }).order('post_id').range(offset, offset + 19)
+  if (error) fail('Could not load the posts', error)
+  return { rows: (data ?? []) as AcctPost[], total: count ?? 0 }
+}
 // Made-up organic data for ?demo=1.
+const DEMO_ACCT_POSTS = (platform: string): AcctPost[] => Array.from({ length: 27 }, (_, i) => {
+  const reel = i % 3 === 0, n = 40 + i * 7
+  return { platform, post_id: `d${i}`, caption: `DEMO post ${i + 1}`, permalink: null, created_at: new Date(Date.UTC(2026, 11, 20 - i, 6)).toISOString(), media_type: reel ? 'REELS' : 'IMAGE',
+    metrics: platform === 'facebook' ? { post_media_view: n * 12, post_total_media_view_unique: n * 9, reactions: n, comments: i, shares: 2 } : { views: n * 12, reach: n * 9, total_interactions: n + i, ...(reel ? {} : { follows: i }) } }
+})
+const demoAd = (id: string, name: string, bm_status: number, funding_text: string | null): ApiAcct => ({ id, name, bm_status, currency: 'INR', client_id: null, portal: false, balance: 1200, amount_spent: 54000, spend_cap: null, funding_text })
+const DEMO_ADS = [demoAd('d1', 'DEMO Account A1', 1, 'Available balance (₹4,200.00 INR)'), demoAd('d2', 'DEMO Account B1', 1, 'Visa ending 0000'), demoAd('d3', 'DEMO Account C1', 3, 'Visa ending 0000'), demoAd('d4', 'DEMO Account D1', 2, null)]
 const DEMO_ORG = [
   { platform: 'instagram', object_id: 'demo-ig', name: 'DEMO Instagram', followers: 5640, last_error: null, synced_at: '2026-12-21T00:00:00Z' },
   { platform: 'facebook', object_id: 'demo-fb', name: 'DEMO Facebook Page', followers: 2600, last_error: null, synced_at: '2026-12-21T00:00:00Z' },
@@ -1535,9 +1554,9 @@ const DEMO_POSTS: TopPost[] = [
 export async function listOrganicTotals(platform: 'facebook' | 'instagram', from: string, to: string): Promise<{ metrics: string[]; byObject: Record<string, Record<string, number>>; posts: Record<string, number> | null } | null> {
   if (isDemo()) {
     const fb = platform === 'facebook'
-    const [a, b, c] = ORG_METRICS[platform]
+    const [a, b, c, f] = ORG_METRICS[platform]
     const id = fb ? 'demo-fb' : 'demo-ig'
-    return { metrics: ORG_METRICS[platform], byObject: { [id]: { [a]: fb ? 13400 : 19800, [b]: fb ? 960 : 28400, [c]: fb ? 4100 : 2000 } }, posts: { [id]: fb ? 9 : 13 } }
+    return { metrics: ORG_METRICS[platform], byObject: { [id]: { [a]: fb ? 13400 : 19800, [b]: fb ? 960 : 28400, [c]: fb ? 4100 : 2000, [f]: fb ? 35 : 120 } }, posts: { [id]: fb ? 9 : 13 } }
   }
   const sb = db()
   const metrics = ORG_METRICS[platform]
@@ -1568,7 +1587,7 @@ export async function listOrganicPostCounts(platform: 'facebook' | 'instagram'):
 // balance, amount_spent and spend_cap are Meta's own ad account fields, already in major units (null = Meta gave none).
 export interface ApiAcct { id: string; name: string; bm_status: number | null; currency: string | null; client_id: string | null; portal: boolean; balance: number | null; amount_spent: number | null; spend_cap: number | null; funding_text: string | null }
 export async function listApiAccounts(): Promise<{ accounts: ApiAcct[]; organic: OrganicAccount[] | null } | null> {
-  if (isDemo()) return { accounts: [], organic: DEMO_ORG }
+  if (isDemo()) return { accounts: DEMO_ADS, organic: DEMO_ORG }
   const sb = db()
   const [a, c, o] = await Promise.all([
     sb.from('api_ad_accounts').select('meta_ad_account_id,name,account_status,currency,balance,amount_spent,spend_cap,funding_text').limit(2000),
