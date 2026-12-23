@@ -551,7 +551,7 @@ export async function listClients(): Promise<Client[]> {
 // recorded per row in result_action. Only some kinds are outcomes (leads, sales, conversations...).
 // Reach, profile visits, link clicks and video views are not outcomes: they are shown on their own
 // and never added into the headline total.
-export type ResultKey = 'lead' | 'registration' | 'purchase' | 'custom' | 'conversation' | 'call' | 'profile_visit' | 'reach' | 'link_click' | 'video_view' | 'engagement' | 'page_view' | 'other' | 'result'
+export type ResultKey = 'lead' | 'registration' | 'purchase' | 'custom' | 'conversation' | 'call' | 'profile_visit' | 'reach' | 'link_click' | 'video_view' | 'engagement' | 'page_view' | 'fb_visit' | 'other' | 'result'
 export interface ResultKind {
   key: ResultKey
   label: string // singular, e.g. 'Registration'
@@ -571,7 +571,8 @@ const RESULT_KINDS: Record<ResultKey, ResultKind> = {
   link_click: { key: 'link_click', label: 'Link click', plural: 'link clicks', isOutcome: false, nonAdditive: false },
   video_view: { key: 'video_view', label: 'Video view', plural: 'video views', isOutcome: false, nonAdditive: false },
   engagement: { key: 'engagement', label: 'Engagement', plural: 'engagements', isOutcome: false, nonAdditive: false },
-  page_view: { key: 'page_view', label: 'Page view', plural: 'page views', isOutcome: false, nonAdditive: false },
+  page_view: { key: 'page_view', label: 'Website visit', plural: 'website visits', isOutcome: false, nonAdditive: false },
+  fb_visit: { key: 'fb_visit', label: 'Facebook Page visit', plural: 'Facebook Page visits', isOutcome: false, nonAdditive: false },
   other: { key: 'other', label: 'Result', plural: 'results', isOutcome: true, nonAdditive: false }, // a goal Meta counts that has no name of its own here
   result: { key: 'result', label: 'Result', plural: 'results', isOutcome: false, nonAdditive: false },
 }
@@ -584,7 +585,8 @@ export function resultKind(action: string | null | undefined): ResultKind {
   if (a === 'link_click') return RESULT_KINDS.link_click
   if (a.startsWith('video_view') || a.startsWith('video_thruplay') || a.startsWith('video_p')) return RESULT_KINDS.video_view
   if (a === 'post_engagement' || a === 'post_interaction_gross' || a === 'like' || a === 'page_engagement') return RESULT_KINDS.engagement
-  if (a === 'omni_landing_page_view' || a === 'landing_page_view' || a === 'page_visit_view') return RESULT_KINDS.page_view
+  if (a === 'omni_landing_page_view' || a === 'landing_page_view') return RESULT_KINDS.page_view
+  if (a === 'page_visit_view') return RESULT_KINDS.fb_visit // campaigns with the goal Facebook Page, not a website
   // Meta's combined types end in '..._calls' or '..._meta_leads' whatever they count, so read how they start.
   if (a.startsWith('offsite_lead_add')) return RESULT_KINDS.lead
   if (a.startsWith('offsite_complete_registration_add')) return RESULT_KINDS.registration

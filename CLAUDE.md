@@ -140,6 +140,10 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Done
 
+- 23 Dec 2026 (branch `feat/results-by-goal`, stacked on `fix/form-leads-only`, NOT merged): the client page shows each result type on its own in three stages (`stagesOf` in `src/report-rules.ts`), with a result menu on the campaign list and on the graph.
+  Each campaign counts only for its own goal, as in Ads Manager's Results column. Never add types together and never say that the same person moved from one stage to the next.
+  Meta's `page_visit_view` means Facebook Page visits (checked: goal PROFILE_AND_PAGE_ENGAGEMENT), not website visits. Website visits are `omni_landing_page_view` only.
+  Needs the new sync's result types: after merging, re-fetch ads with range `lifetime`. A dry run of 30 days gave all 160 campaigns with spend a type.
 - 23 Dec 2026 (branch `fix/form-leads-only`, NOT merged): Meta's `onsite_conversion.lead_grouped` holds instant form leads AND leads given in the Page chat; Ads Manager's "Leads (Form)" counts only the forms.
   When every ad set of a campaign has `destination_type` ON_AD, the sync now takes off `onsite_conversion.lead` (`resultOf` in `sync/lib.mjs`). Meta sends no `results` field for these campaigns. `onsite_web_lead` is NOT a website lead by itself.
   Checked read-only on 103 accounts, 90 days: 56 chat leads in 13 accounts. Saved days change only after a re-fetch. To see Meta's split: `action_breakdowns=action_type,action_destination` (it prints Page names: never in the public log).

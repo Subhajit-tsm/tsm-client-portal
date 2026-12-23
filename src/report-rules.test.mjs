@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthToDate, emailScope, viewsOnly, mainKind, summaryText, monthStart, monthRows } from './report-rules.ts';
+import { monthToDate, emailScope, viewsOnly, mainKind, summaryText, monthStart, monthRows, stagesOf } from './report-rules.ts';
 
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const run = (y, m, d) => Object.values(monthToDate(new Date(y, m - 1, d))).map(ymd);
@@ -50,4 +50,12 @@ test('months: newest first, all spend shown, cost only from the main result', ()
   const rows = [{ date: '2026-11-30', spend: 100, key: 'lead', results: 2 }, { date: '2026-12-01', spend: 60, key: 'lead', results: 3 },
     { date: '2026-12-02', spend: 40, key: 'reach', results: 900 }, { date: '2026-10-01', spend: 0, key: 'lead', results: 0 }];
   assert.deepEqual(monthRows(rows, 'lead'), [{ month: '2026-12', spend: 100, results: 3, cost: 20 }, { month: '2026-11', spend: 100, results: 2, cost: 50 }]);
+});
+
+test('results stand in three stages, never added together, and empty stages are left out', () => {
+  const k = (key, spend, isOutcome = false) => ({ key, label: key, plural: key, isOutcome, results: 1, spend });
+  const s = stagesOf([k('conversation', 5, true), k('lead', 90, true), k('fb_visit', 1), k('page_view', 3), k('reach', 2), k('result', 7)]);
+  assert.deepEqual(s.map((x) => [x.key, x.kinds.map((y) => y.key)]), [['saw', ['reach']], ['interest', ['page_view', 'fb_visit']], ['contact', ['lead', 'conversation']]]);
+  assert.deepEqual(stagesOf([k('lead', 1, true)]).map((x) => x.key), ['contact']);
+  assert.deepEqual(stagesOf([k('result', 1)]), []); // no type from Meta: never put in a stage
 });

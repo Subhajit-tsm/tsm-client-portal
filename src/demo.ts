@@ -82,6 +82,13 @@ const CAMPAIGN_NAMES = [
 ]
 // One real-life name without spaces, so the screen tests notice when it pushes a page off the side.
 const LONG_NAME = 'LeadGen_Plywood_Dealers_WestBengal_Nov2026_V2'
+// Account A1 also runs campaigns that are not for leads: website visits, profile visits, Page visits and awareness.
+const MIXED: [string, string, number][] = [
+  ['Website visitors', 'omni_landing_page_view', 6],
+  ['Instagram profile', 'profile_visit_view', 4],
+  ['Facebook Page', 'page_visit_view', 5],
+  ['Awareness film', 'reach', 0.05],
+]
 const CAMPAIGN_WEIGHT = [1.0, 0.7, 1.3, 0.5, 0.9]
 
 const PEOPLE: Person[] = [
@@ -189,21 +196,23 @@ function allDailyRows(): DailyRow[] {
   const out: DailyRow[] = []
   for (const acct of ACCOUNTS) {
     const p = PROFILE[acct.id]
-    for (let c = 0; c < p.campaigns; c++) {
+    const mixed = acct.id === A1 ? MIXED : []
+    for (let c = 0; c < p.campaigns + mixed.length; c++) {
+      const other = mixed[c - p.campaigns] // undefined for the account's own kind of campaign
       const campaignId = `${acct.id}-camp-${c + 1}`
-      const campaignName = acct.id === A1 && c === 1 ? LONG_NAME : `DEMO · ${CAMPAIGN_NAMES[c]}`
-      const weight = CAMPAIGN_WEIGHT[c % CAMPAIGN_WEIGHT.length]
+      const campaignName = acct.id === A1 && c === 1 ? LONG_NAME : `DEMO · ${other?.[0] ?? CAMPAIGN_NAMES[c]}`
+      const weight = other ? 0.4 : CAMPAIGN_WEIGHT[c % CAMPAIGN_WEIGHT.length]
       for (let d = 0; d < DEMO_DAYS; d++) {
         const date = addDays(DEMO_END, d - (DEMO_DAYS - 1))
         const dow = new Date(`${date}T00:00:00Z`).getUTCDay()
         const weekend = dow === 0 || dow === 6 ? 0.85 : 1
         const rand = rng(`${acct.id}|${campaignId}|${date}`)
         const spend = round2(p.baseSpend * weight * weekend * (0.7 + rand() * 0.6))
-        const costPerResult = p.costPerResult * (0.85 + rand() * 0.3)
+        const costPerResult = (other?.[2] ?? p.costPerResult) * (0.85 + rand() * 0.3)
         const results = Math.round(spend / costPerResult)
         const impressions = Math.round((spend / p.cpm) * 1000 * (0.9 + rand() * 0.2))
         const clicks = Math.round(impressions * p.ctr * (0.85 + rand() * 0.3))
-        out.push({ date, campaign_id: campaignId, campaign_name: campaignName, spend, results, result_action: DEMO_ACTION[acct.result_type] ?? 'lead', clicks, link_clicks: Math.round(clicks * 0.6), impressions })
+        out.push({ date, campaign_id: campaignId, campaign_name: campaignName, spend, results, result_action: other?.[1] ?? DEMO_ACTION[acct.result_type] ?? 'lead', clicks, link_clicks: Math.round(clicks * 0.6), impressions })
       }
     }
   }

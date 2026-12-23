@@ -30,6 +30,19 @@ add('staff pages do not run off the side', ['phone 360', 'iPad 768', 'iPad sidew
     assert.ok(w[0] <= w[1], `${page} is ${w[0]} wide on a ${w[1]} screen`);
   }
 });
+add('each kind of result stands on its own, and the list and the graph follow the one picked', ALL, 'client', async (p) => {
+  assert.deepEqual(await p.locator('.stage h3').allInnerTexts(), ['Saw your ads', 'Showed interest', 'Contacted you or bought']);
+  const card = await p.locator('.stages').innerText();
+  for (const w of [/people reached/, /website visits/, /profile visits/, /Facebook Page visits/, /leads/]) assert.match(card, w);
+  await p.locator('[data-campgoal]').selectOption('page_view'); await p.waitForTimeout(250);
+  const rows = p.locator('.camp-tbl tbody tr:visible, .camp-cards .mcard:visible');
+  assert.equal(await rows.count(), 1); assert.match(await rows.first().innerText(), /Website visitors[^]*website visits/);
+  await p.locator('[data-graphkind]').selectOption('profile_visit'); await p.waitForTimeout(250);
+  assert.equal(await p.locator('[data-metric=leads]').innerText(), 'Profile visits');
+  const days = (await p.locator('.trend .sr td:last-child').allTextContents()).map((x) => Number(x.replace(/\D/g, '')));
+  assert.equal(days.reduce((a, b) => a + b, 0), Number(card.match(/([\d,]+)\s+profile visits/)[1].replace(/,/g, '')), 'the graph and the card differ');
+  assert.match(await p.locator('main .kpi').first().innerText(), /Leads/, 'the first card changed with the graph');
+});
 add('Google Ads: the cards, graph and campaigns work', ['phone 390', 'iPad 768', 'laptop'], 'client', async (p) => {
   await p.evaluate(() => document.querySelector('[data-go=google]').click()); await p.waitForTimeout(400);
   assert.equal(await p.locator('main .kpi').count(), 8); assert.ok(await p.locator('.trend svg').isVisible());
