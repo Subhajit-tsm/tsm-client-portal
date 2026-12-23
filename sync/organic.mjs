@@ -123,13 +123,13 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   // A Facebook post without its ad part is read again when it is inside the chosen range, because the portal shows posts without ads.
   const INSIGHT_KEYS = ['reach', 'views', 'post_media_view', 'post_impressions_unique'];
   const storedDone = async (o) => {
-    const done = new Set();
+    const done = new Map(); // post id -> its comments were read
     if (!db) return done;
     const cutoff = new Date(Date.now() - 30 * 864e5).toISOString();
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await db.from('api_organic_posts').select('post_id,created_at,metrics').eq('platform', o.platform).eq('object_id', o.object_id).range(from, from + 999);
+      const { data, error } = await db.from('api_organic_posts').select(`post_id,created_at,metrics${comments ? ',comment_list' : ''}`).eq('platform', o.platform).eq('object_id', o.object_id).range(from, from + 999);
       if (error || !data?.length) break;
-      for (const r of data) if (r.created_at < cutoff && INSIGHT_KEYS.some((k) => r.metrics && k in r.metrics) && !('post_media_view' in r.metrics && !('post_media_view_ads' in r.metrics))) done.add(r.post_id);
+      for (const r of data) if (r.created_at < cutoff && INSIGHT_KEYS.some((k) => r.metrics && k in r.metrics) && !('post_media_view' in r.metrics && !('post_media_view_ads' in r.metrics))) done.set(r.post_id, r.comment_list != null);
       if (data.length < 1000) break;
     }
     return done;
@@ -309,6 +309,10 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
 
   // What people wrote: the newest 50 per post, answers left out. A post whose comments cannot be read keeps the saved ones,
   // and never fails the run. After "no permission" the rest of this account is not asked.
+  // Posts whose numbers are not read again still get their comments once, when a longer range is chosen.
+  async function saveOldComments(o, all, done, of) {
+    if (comments) await saveComments(o, all.filter((p) => done.get(p.id) === false).map((p) => ({ post_id: p.id, created_at: of(p)[0], metrics: { comments: of(p)[1] ?? 0 } })));
+  }
   async function saveComments(o, posts) {
     const params = o.platform === 'facebook' ? { fields: 'message,created_time,from{name}', order: 'reverse_chronological', limit: '50' } : { fields: 'text,timestamp,username', limit: '50' };
     let denied = null;
@@ -341,12 +345,13 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     note(`${platform} picture answers ${r?.status ?? 'nothing'}, ${r?.headers.get('content-type')}, resource policy ${r?.headers.get('cross-origin-resource-policy')}, works for ${left > 0 ? `${Math.floor(left / 86400)} more days` : 'an unknown time'}`);
   }
 
-  async function fbPosts(o, since, done = new Set()) {
+  async function fbPosts(o, since, done = new Map()) {
     const all = (await pagedGraph(`${o.object_id}/posts`, {
       fields: 'id,created_time,message,permalink_url,full_picture,status_type,shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)',
       since, access_token: o.token, // Page posts allow at most 100 per page of results
     }));
     await savePictures(o, all.filter((p) => done.has(p.id)).map((p) => [p.id, p.created_time, p.full_picture]));
+    await saveOldComments(o, all, done, (p) => [p.created_time, p.comments?.summary?.total_count]);
     const posts = all.filter((p) => !done.has(p.id));
     await checkPictures('facebook', posts.map((p) => p.full_picture));
     const rows = await pool(posts, 4, async (p) => {
@@ -368,12 +373,13 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     return rows.filter((r) => r.ok).map((r) => r.value);
   }
 
-  async function igMedia(o, since, done = new Set()) {
+  async function igMedia(o, since, done = new Map()) {
     const all = (await pagedGraph(`${o.object_id}/media`, {
       fields: 'id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count,media_url,thumbnail_url',
       since, access_token: o.token,
     }));
     await savePictures(o, all.filter((p) => done.has(p.id)).map((p) => [p.id, p.timestamp, igPicture(p)]));
+    await saveOldComments(o, all, done, (p) => [p.timestamp, p.comments_count]);
     const media = all.filter((p) => !done.has(p.id));
     await checkPictures('instagram', media.map(igPicture));
     const rows = await pool(media, 4, async (p) => {

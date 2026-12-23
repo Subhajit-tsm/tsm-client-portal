@@ -140,6 +140,7 @@ How the dashboard picks numbers (`src/data.ts`):
 ## Done
 
 - 23 Dec 2026 (branch `feat/post-comments`, on `dev` and the test site): click the comment count on a post to read the comments. `saveComments` in `sync/organic.mjs` saves the newest 50 per post, without replies, in `api_organic_posts.comment_list`.
+  Saved posts older than 30 days get their comments once, when a longer range is run (range `last_365` = one year); later comments on them are not picked up.
   Migration `0032_post_comments.sql` is NOT APPLIED; without it the portal says the comments were not read yet. The token needs `instagram_manage_comments` and `pages_read_user_content`; a refusal never fails the run. 0031 is taken by the Google Ads branch.
   `dev` was merged into `main` on 23 Dec 2026 (d8904d9), so the schedule now runs the new sync. The live site was not deployed.
 - 23 Dec 2026 (branch `feat/organic-posts-only`): Organic shows ONLY posts, by owner decision: Views, Reach and Interactions are the sum of the posts published in the chosen dates, without ads. This replaces the daily account numbers and the "Ads included" wording described below; the sync still saves those, the portal no longer reads them.
