@@ -72,7 +72,7 @@ How the dashboard picks numbers (`src/data.ts`):
 - Owner-only SQL override (SQL editor only): `begin; set local tsm.client_admin = 'on'; ... ; commit;`
 
 - **Database changes:** write them as a new numbered file in `supabase/migrations/`
-  (the next one is `0031_...sql`). Show the SQL and get a yes before applying it to the live project.
+  (the next one is `0032_...sql`). Show the SQL and get a yes before applying it to the live project.
   Never write to `meta_daily_insights` directly; the guard trigger rejects it anyway.
 - **Read-only checks:** SELECT queries through the Supabase MCP are fine without asking.
 - **Secrets:** only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` go in `.env.local`.
@@ -85,6 +85,10 @@ How the dashboard picks numbers (`src/data.ts`):
   as Meta Ads Manager.
 
 ## Open work
+
+0000. **Google Ads (branch `feat/google-ads`).** Phase 1: `sync/google-ads-check.mjs` (workflow `google-ads-check`) reads Google and saves nothing. Its log is public: codes and counts only.
+   Needs only the secret `GOOGLE_ADS_SA_KEY`; the script finds the manager account itself. No developer token: Google ended them in September 2026, access belongs to the Cloud project.
+   Migration `0031_google_ads.sql` (tables `google_*`) is NOT APPLIED. Reach can never be added across days, so it is saved per fixed range. Next: the sync, then the portal page.
 
 000. **Phase 1 fast sync + organic: MERGED to `main` 18 Dec 2026 (PR 9 into dev, PR 8 into main); the 12 am / 12 pm IST schedule is now active. Full handoff: `HANDOFF-2026-12-18-meta-api-sync.md`.** Sync fetches every ad account in the
    Business Manager except accounts of clients marked lost (Clients & access, super admin). The Fetch / Skip choice was removed 22 Dec 2026 on `dev`; column `sync_choice` is unused.
