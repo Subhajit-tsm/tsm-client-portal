@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { previewSrc } from './post-preview.ts';
+import { pictureSrc, previewSrc } from './post-preview.ts';
 
 test('Instagram posts and reels use the Instagram embed', () => {
   assert.equal(previewSrc('https://www.instagram.com/p/AbC_1-x/'), 'https://www.instagram.com/p/AbC_1-x/embed/');
@@ -12,4 +12,9 @@ test('Facebook reels use the video embed, other posts the post embed', () => {
 });
 test('any other address is refused', () => {
   for (const u of ['', 'javascript:alert(1)', 'https://www.facebook.com.evil.test/x', 'https://evil.test/https://www.instagram.com/p/a/']) assert.equal(previewSrc(u), null);
+});
+test('only pictures from Meta are shown', () => {
+  assert.ok(pictureSrc('https://scontent.cdninstagram.com/v/a.jpg?oe=1'));
+  assert.ok(pictureSrc('https://scontent-del1-1.xx.fbcdn.net/a.jpg'));
+  for (const u of [null, '', 'http://scontent.cdninstagram.com/a', 'https://evil.test/a.jpg', 'https://cdninstagram.com.evil.test/a']) assert.equal(pictureSrc(u), null);
 });

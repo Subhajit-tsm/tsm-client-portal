@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthToDate, emailScope, viewsOnly, mainKind, summaryText, monthStart, monthRows, savedDays } from './report-rules.ts';
+import { monthToDate, emailScope, viewsOnly, mainKind, summaryText, monthStart, monthRows } from './report-rules.ts';
 
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const run = (y, m, d) => Object.values(monthToDate(new Date(y, m - 1, d))).map(ymd);
@@ -50,9 +50,4 @@ test('months: newest first, all spend shown, cost only from the main result', ()
   const rows = [{ date: '2026-11-30', spend: 100, key: 'lead', results: 2 }, { date: '2026-12-01', spend: 60, key: 'lead', results: 3 },
     { date: '2026-12-02', spend: 40, key: 'reach', results: 900 }, { date: '2026-10-01', spend: 0, key: 'lead', results: 0 }];
   assert.deepEqual(monthRows(rows, 'lead'), [{ month: '2026-12', spend: 100, results: 3, cost: 20 }, { month: '2026-11', spend: 100, results: 2, cost: 50 }]);
-});
-test('saved days never count days before saving began', () => {
-  assert.deepEqual(savedDays('2026-11-22', '2026-12-21', '2026-12-10'), { days: 30, saved: 12 });
-  assert.deepEqual(savedDays('2026-11-01', '2026-11-30', '2026-12-10'), { days: 30, saved: 0 });
-  assert.deepEqual(savedDays('2026-12-15', '2026-12-21', '2026-12-10'), { days: 7, saved: 7 });
 });

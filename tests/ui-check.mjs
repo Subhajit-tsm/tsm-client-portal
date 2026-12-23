@@ -73,6 +73,12 @@ add('a page keeps its place when something is pressed', ['phone 390', 'iPad 820'
   assert.ok(Math.abs(await p.evaluate(() => scrollY) - 500) < 260, 'the page jumped');
   assert.equal(await p.evaluate(() => document.activeElement?.dataset.metric), 'spend', 'focus was lost');
 });
+add('posts are boxes side by side, two on a phone and three from an iPad', ALL, 'client', async (p, n) => {
+  await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(400);
+  await p.evaluate(() => document.querySelector('[data-socopen]').click()); await p.waitForTimeout(400);
+  const [cols, cut, wide] = await p.evaluate(() => { const g = document.querySelector('.pgrid'); return [getComputedStyle(g).gridTemplateColumns.split(' ').length, [...g.querySelectorAll('dl,ul,dl div')].filter((e) => e.scrollWidth > e.clientWidth + 1).length, document.documentElement.scrollWidth <= document.documentElement.clientWidth]; });
+  assert.equal(cols, SIZES[n][0] <= 640 ? 2 : 3); assert.equal(cut, 0, 'numbers are cut off'); assert.ok(wide);
+});
 add('Back returns from one social page to the list', ['phone 390', 'desktop'], 'client', async (p) => {
   await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(400);
   await p.evaluate(() => document.querySelector('[data-socopen]').click()); await p.waitForTimeout(300);

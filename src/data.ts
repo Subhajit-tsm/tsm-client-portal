@@ -1231,9 +1231,10 @@ export async function addToPortal(row: { meta_ad_account_id: string; name: strin
 }
 
 // Per Page / Instagram account sums of the headline metrics over [from, to], paged 1000 rows at a time.
+// '<metric>_ads' is the part of that number that came from ads (saved by sync/organic.mjs).
 const ORG_METRICS: Record<'facebook' | 'instagram', string[]> = {
-  facebook: ['page_media_view', 'page_post_engagements', 'page_video_views'],
-  instagram: ['reach', 'views', 'total_interactions'],
+  facebook: ['page_media_view', 'page_post_engagements', 'page_video_views', 'page_media_view_ads'],
+  instagram: ['reach', 'views', 'total_interactions', 'views_ads', 'total_interactions_ads'],
 }
 // One account's saved days in [from, to]. A day without a row was never saved, which is not the same as 0.
 export async function listOrganicDaily(platform: 'facebook' | 'instagram', objectId: string, from: string, to: string): Promise<OrgDay[] | null> {
@@ -1250,46 +1251,56 @@ export async function listOrganicDaily(platform: 'facebook' | 'instagram', objec
 }
 // Instagram's demo days start late, like the real ones, so the "not saved" state can be seen.
 function demoOrgDays(platform: 'facebook' | 'instagram', from: string, to: string): OrgDay[] {
-  const out: OrgDay[] = []
-  for (let t = Date.parse(from), i = 0; t <= Date.parse(to); t += 864e5, i++) {
-    const date = new Date(t).toISOString().slice(0, 10), base = 700 + ((i * 37) % 11) * 90
-    ORG_METRICS[platform].forEach((metric, k) => { if (platform === 'facebook' || metric === 'reach' || date >= '2026-12-10') out.push({ date, metric, value: Math.round(base / (platform === 'facebook' ? [1, 9, 3] : [1.5, 1, 14])[k]) }) })
+  const out: OrgDay[] = [], fb = platform === 'facebook'
+  for (let t = Date.parse(from); t <= Date.parse(to); t += 864e5) {
+    const date = new Date(t).toISOString().slice(0, 10), i = Math.round(t / 864e5), base = 700 + ((i * 37) % 11) * 90 + (i % 60) * 4
+    const v: Record<string, number> = fb
+      ? { page_media_view: base * 4, page_media_view_ads: base * 3, page_post_engagements: Math.round(base / 9), page_video_views: Math.round(base / 3) }
+      : { reach: Math.round(base * 1.4), views: base * 3, views_ads: base * 2, total_interactions: Math.round(base / 10), total_interactions_ads: Math.round(base / 40) }
+    for (const metric of ORG_METRICS[platform]) if (fb || metric === 'reach' || date >= '2026-12-10') out.push({ date, metric, value: v[metric] })
   }
   return out
 }
-export interface TopPost { platform: string; post_id: string; object_id: string; caption: string | null; permalink: string | null; created_at: string; score: number }
+export interface TopPost extends AcctPost { object_id: string; score: number }
+// The picture column comes with migration 0029. Until it is there, posts are read without it.
+let pictureCol = ', picture'
+const withPicture = async <T extends { error: { code?: string } | null }>(ask: (col: string) => PromiseLike<T>): Promise<T> => {
+  const col = pictureCol, r = await ask(col) // kept: another request can find out first
+  if (r.error?.code !== '42703' || !col) return r
+  pictureCol = ''
+  return ask('')
+}
 // The three most liked and shared posts published in [from, to]. RLS limits a client to their own pages.
 // `only`: page ids to look at. Used when staff show one client their own pages.
 export async function listTopPosts(platforms: string[], from: string, to: string, only?: string[]): Promise<TopPost[] | null> {
   if (isDemo()) return DEMO_POSTS.filter((p) => platforms.includes(p.platform))
   // The database sorts by the main reaction count first, so an old post with many likes is not missed.
-  const found = await Promise.all(platforms.map((p) => {
-    let q = db().from('api_organic_posts').select('platform,post_id,object_id,caption,permalink,created_at,metrics')
+  const found = await Promise.all(platforms.map((p) => withPicture((pic) => {
+    let q = db().from('api_organic_posts').select(`platform,post_id,object_id,caption,permalink,created_at,media_type,metrics${pic}`)
       .eq('platform', p).gte('created_at', `${from}T00:00:00+05:30`).lte('created_at', `${to}T23:59:59+05:30`)
     if (only) q = q.in('object_id', only)
     return q.order(p === 'facebook' ? 'metrics->reactions' : 'metrics->likes', { ascending: false, nullsFirst: false }).limit(50)
-  }))
+  })))
   if (found.some((r) => r.error)) return null
-  const data = found.flatMap((r) => r.data ?? [])
-  return (data as (Omit<TopPost, 'score'> & { metrics: Record<string, unknown> | null })[])
+  return (found.flatMap((r) => r.data ?? []) as unknown as Omit<TopPost, 'score'>[])
     .map((p) => ({ ...p, score: ['likes', 'reactions', 'comments', 'shares', 'saved'].reduce((s, k) => s + (Number(p.metrics?.[k]) || 0), 0) }))
     .sort((a, b) => b.score - a.score).slice(0, 3)
 }
-// One account's posts published in [from, to], newest first, 20 at a time. RLS limits a client to their own pages.
-export interface AcctPost { platform: string; post_id: string; caption: string | null; permalink: string | null; created_at: string; media_type: string | null; metrics: Partial<Record<string, number>> | null }
+// One account's posts published in [from, to], newest first, 12 at a time (full rows of 2, 3 and 4). RLS limits a client to their own pages.
+export interface AcctPost { platform: string; post_id: string; caption: string | null; permalink: string | null; created_at: string; media_type: string | null; metrics: Partial<Record<string, number>> | null; picture?: string | null }
 export async function listAccountPosts(platform: string, objectId: string, from: string, to: string, offset: number): Promise<{ rows: AcctPost[]; total: number }> {
-  if (isDemo()) return { rows: DEMO_ACCT_POSTS(platform).slice(offset, offset + 20), total: DEMO_ACCT_POSTS(platform).length }
-  const { data, error, count } = await db().from('api_organic_posts').select('platform,post_id,caption,permalink,created_at,media_type,metrics', { count: 'exact' })
+  if (isDemo()) return { rows: DEMO_ACCT_POSTS(platform).slice(offset, offset + 12), total: DEMO_ACCT_POSTS(platform).length }
+  const { data, error, count } = await withPicture((pic) => db().from('api_organic_posts').select(`platform,post_id,caption,permalink,created_at,media_type,metrics${pic}`, { count: 'exact' })
     .eq('platform', platform).eq('object_id', objectId).gte('created_at', `${from}T00:00:00+05:30`).lte('created_at', `${to}T23:59:59+05:30`)
-    .order('created_at', { ascending: false }).order('post_id').range(offset, offset + 19)
+    .order('created_at', { ascending: false }).order('post_id').range(offset, offset + 11))
   if (error) fail('Could not load the posts', error)
-  return { rows: (data ?? []) as AcctPost[], total: count ?? 0 }
+  return { rows: (data ?? []) as unknown as AcctPost[], total: count ?? 0 }
 }
 // Made-up organic data for ?demo=1.
 const DEMO_ACCT_POSTS = (platform: string): AcctPost[] => Array.from({ length: 27 }, (_, i) => {
   const reel = i % 3 === 0, n = 40 + i * 7
-  return { platform, post_id: `d${i}`, caption: `DEMO post ${i + 1}`, permalink: null, created_at: new Date(Date.UTC(2026, 11, 20 - i, 6)).toISOString(), media_type: reel ? 'REELS' : 'IMAGE',
-    metrics: platform === 'facebook' ? { post_media_view: n * 12, post_total_media_view_unique: n * 9, reactions: n, comments: i, shares: 2 } : { views: n * 12, reach: n * 9, total_interactions: n + i } }
+  return { platform, post_id: `d${i}`, caption: `DEMO post ${i + 1}`, permalink: null, created_at: new Date(Date.UTC(2026, 11, 20 - i, 6)).toISOString(), media_type: reel ? 'REELS' : i % 3 === 1 ? 'CAROUSEL_ALBUM' : 'IMAGE',
+    metrics: platform === 'facebook' ? { post_media_view: n * 12, post_total_media_view_unique: n * 9, reactions: n, comments: i, shares: 2 } : { views: n * 12, reach: n * 9, likes: n, comments: i, shares: 3, saved: 1, total_interactions: n + i + 4 } }
 })
 const demoAd = (id: string, name: string, bm_status: number, funding_text: string | null): ApiAcct => ({ id, name, bm_status, currency: 'INR', client_id: `demo-client-${name.slice(-2, -1).toLowerCase()}`, portal: true, balance: 1200, amount_spent: 54000, spend_cap: null, funding_text })
 const DEMO_ADS = [demoAd('act_900000001', 'DEMO Account A1', 1, 'Available balance (₹4,200.00 INR)'), demoAd('act_900000003', 'DEMO Account B1', 1, 'Visa ending 0000'), demoAd('act_900000004', 'DEMO Account C1', 3, 'Visa ending 0000'), demoAd('act_900000005', 'DEMO Account D1', 2, null)]
@@ -1297,17 +1308,13 @@ const DEMO_ORG = [
   { platform: 'instagram', object_id: 'demo-ig', name: 'DEMO Instagram', followers: 5640, last_error: null, synced_at: '2026-12-21T00:00:00Z' },
   { platform: 'facebook', object_id: 'demo-fb', name: 'DEMO Facebook Page', followers: 2600, last_error: null, synced_at: '2026-12-21T00:00:00Z' },
 ] as unknown as OrganicAccount[]
-const DEMO_POSTS: TopPost[] = [
-  { platform: 'instagram', post_id: '1', object_id: 'demo-ig', caption: 'DEMO: before and after', permalink: null, created_at: '2026-12-15T06:00:00Z', score: 1204 },
-  { platform: 'facebook', post_id: '2', object_id: 'demo-fb', caption: 'DEMO: meet the team', permalink: null, created_at: '2026-12-11T06:00:00Z', score: 880 },
-]
+const DEMO_POSTS: TopPost[] = [['instagram', 'demo-ig', 25], ['facebook', 'demo-fb', 24], ['instagram', 'demo-ig', 22]].map(([p, object_id, i]) => ({ ...DEMO_ACCT_POSTS(p as string)[i as number], object_id: object_id as string, score: 0 }))
 
 export async function listOrganicTotals(platform: 'facebook' | 'instagram', from: string, to: string): Promise<{ metrics: string[]; byObject: Record<string, Record<string, number>>; posts: Record<string, number> | null } | null> {
   if (isDemo()) {
-    const fb = platform === 'facebook'
-    const [a, b, c] = ORG_METRICS[platform]
-    const id = fb ? 'demo-fb' : 'demo-ig'
-    return { metrics: ORG_METRICS[platform], byObject: { [id]: { [a]: fb ? 13400 : 19800, [b]: fb ? 960 : 28400, [c]: fb ? 4100 : 2000 } }, posts: { [id]: fb ? 9 : 13 } }
+    const sums: Record<string, number> = {}
+    for (const r of demoOrgDays(platform, from, to)) sums[r.metric] = (sums[r.metric] ?? 0) + r.value
+    return { metrics: ORG_METRICS[platform], byObject: { [platform === 'facebook' ? 'demo-fb' : 'demo-ig']: sums }, posts: null }
   }
   const sb = db()
   const metrics = ORG_METRICS[platform]
@@ -1341,16 +1348,19 @@ export async function countPosts(platforms: string[], from: string, to: string, 
   }))
   return res.some((r) => r.error) ? null : res.reduce((s, r) => s + (r.count ?? 0), 0)
 }
-// First day Instagram views were saved. Before it there is nothing to add up, so a range that starts earlier has a partial total.
-let igFirst: Promise<string | null> | null = null
-export function firstInstagramDay(): Promise<string | null> {
-  if (isDemo()) return Promise.resolve('2026-12-10')
-  igFirst ??= (async () => {
-    const { data, error } = await db().from('api_organic_daily').select('date').eq('platform', 'instagram').eq('metric', 'views').order('date').limit(1)
-    if (error) { igFirst = null; throw new Error(error.message) }
-    return (data?.[0] as { date: string } | undefined)?.date ?? null
-  })()
-  return igFirst
+// How many saved days stand behind the views of [from, to]: rows with views and rows with the ad part of views, all accounts together.
+// Counted, not guessed from the first saved day: a few old rows from long ago made every range look complete.
+export async function countSavedDays(platform: 'facebook' | 'instagram', from: string, to: string, only?: string[]): Promise<{ views: number; ads: number }> {
+  const total = platform === 'facebook' ? 'page_media_view' : 'views'
+  if (isDemo()) { const n = demoOrgDays(platform, from, to).filter((r) => r.metric === total).length; return { views: n, ads: n } }
+  const [views, ads] = await Promise.all([total, `${total}_ads`].map(async (metric) => {
+    let q = db().from('api_organic_daily').select('date', { count: 'exact', head: true }).eq('platform', platform).eq('metric', metric).gte('date', from).lte('date', to)
+    if (only) q = q.in('object_id', only)
+    const { count, error } = await q
+    if (error) throw new Error(error.message)
+    return count ?? 0
+  }))
+  return { views, ads }
 }
 // Newest finished sync over all accounts the caller sees: tells an open page that new numbers have arrived.
 export async function latestSync(): Promise<string | null> {
