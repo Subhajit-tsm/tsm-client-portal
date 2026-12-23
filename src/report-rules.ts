@@ -39,7 +39,7 @@ export function stagesOf<K extends KindTotal>(kinds: K[]): { key: string; title:
   const by = (keep: (k: K) => boolean) => kinds.filter(keep).sort((a, b) => b.spend - a.spend || b.results - a.results)
   return [
     ...STAGES.map(([key, title, keys]) => ({ key, title, kinds: by((k) => keys.includes(k.key)) })),
-    { key: 'contact', title: 'Contacted you or bought', kinds: by((k) => k.isOutcome) },
+    { key: 'contact', title: 'Took action', kinds: by((k) => k.isOutcome) },
   ].filter((s) => s.kinds.length)
 }
 

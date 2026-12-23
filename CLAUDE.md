@@ -101,7 +101,7 @@ client. Phase 1 covers Meta Ads only. See `README.md`, `PLAN.md` and `DEPLOY.md`
 
 ## Done
 
-- 23 Dec 2026 (branch `feat/results-by-goal`, stacked on `fix/form-leads-only`, NOT merged): the client page shows each result type on its own in three stages (`stagesOf` in `src/report-rules.ts`), with a result menu on the campaign list and on the graph.
+- 23 Dec 2026 (branch `feat/results-by-goal`, stacked on `fix/form-leads-only`, NOT merged): the client page shows each result type on its own in three stages (`stagesOf` in `src/report-rules.ts`), as cards (radio buttons, `state.goal`): the card picked drives both the graph and the campaign list. The owner disliked browser dropdowns and half-empty boxes there.
   Each campaign counts only for its own goal, as in Ads Manager's Results column. Never add types together and never say that the same person moved from one stage to the next.
   Meta's `page_visit_view` means Facebook Page visits (checked: goal PROFILE_AND_PAGE_ENGAGEMENT), not website visits. Website visits are `omni_landing_page_view` only.
   Needs the new sync's result types: after merging, re-fetch ads with range `lifetime`. A dry run of 30 days gave all 160 campaigns with spend a type.
