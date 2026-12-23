@@ -27,7 +27,10 @@ const AWARENESS = new Set(['OUTCOME_AWARENESS', 'BRAND_AWARENESS', 'REACH']);
 
 // The result Ads Manager shows for this campaign and day. Meta sends results: [{ indicator: 'actions:<type>', values: [{ value,
 // attribution_windows }] }]; the indicator is there on a day without results too, so that day keeps its type and its spend counts.
-export function resultOf(r) {
+// formOnly: the campaign's ads all use an instant form. Ads Manager then counts form leads only, but lead_grouped also holds leads
+// given in the Page chat (onsite_conversion.lead), so those are taken off. They stay readable in the saved actions.
+export const chatLeads = (r) => Number((r.actions ?? []).find((a) => a.action_type === 'onsite_conversion.lead')?.value) || 0;
+export function resultOf(r, formOnly = false) {
   const list = Array.isArray(r.results) ? r.results : [];
   const type = list.length === 1 ? String(list[0].indicator ?? '').replace(/^(actions|conversions):/, '') : '';
   if (type && type !== 'mixed') {
@@ -37,7 +40,9 @@ export function resultOf(r) {
   }
   // No usable answer: an awareness campaign still never counts leads or chats.
   if (AWARENESS.has(r.objective)) return { leads: Math.round(Number(r.reach) || 0), result_action: 'reach' };
-  return pickResult(r.actions);
+  const hit = pickResult(r.actions);
+  if (formOnly && hit.result_action === 'onsite_conversion.lead_grouped') hit.leads = Math.max(0, hit.leads - chatLeads(r));
+  return hit;
 }
 
 // Sync logs are public with the repo: name an account by the end of its id, never by the client's name.
@@ -87,8 +92,8 @@ export function windows(start, stop, size = 31) {
 }
 
 // One Meta insights row -> one api_daily_insights row.
-export function toRow(r, status, currency) {
-  const { leads, result_action } = resultOf(r);
+export function toRow(r, status, currency, formOnly = false) {
+  const { leads, result_action } = resultOf(r, formOnly);
   return {
     date: r.date_start,
     campaign_id: r.campaign_id,

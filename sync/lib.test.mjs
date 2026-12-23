@@ -38,6 +38,13 @@ test('one stray form lead does not hide a day of registrations', () => {
   assert.equal(pickResult(actions).leads, 1); // the old rule
   assert.deepEqual(resultOf({ objective: 'OUTCOME_LEADS', results: res(`actions:${type}`, 146), actions }), { leads: 146, result_action: type });
 });
+test('a form campaign leaves out leads given in the Page chat', () => {
+  const r = { actions: act({ 'onsite_conversion.lead_grouped': 4, 'onsite_conversion.lead': 1, onsite_web_lead: 1 }) };
+  assert.equal(resultOf(r, true).leads, 3);
+  assert.equal(resultOf(r).leads, 4); // not a form campaign: unchanged
+  assert.deepEqual(resultOf({ actions: act({ 'onsite_conversion.lead_grouped': 1, 'onsite_conversion.lead': 1 }) }, true), { leads: 0, result_action: 'onsite_conversion.lead_grouped' });
+  assert.equal(resultOf({ ...r, results: res('actions:onsite_conversion.lead_grouped', 4) }, true).leads, 4); // Meta's own answer wins
+});
 test('a day without results keeps the campaign type, so its spend counts', () => {
   assert.deepEqual(resultOf({ results: res(`actions:${CHAT}`), actions: act({ link_click: 9 }) }), { leads: 0, result_action: CHAT });
 });
