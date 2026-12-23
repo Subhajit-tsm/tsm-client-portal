@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { daysToRead, pickResult, resultOf, logId, windows, addDays, dayIn, toRow, rangeFor, pool, throttleDelay, chunks, spendIn, flattenDaily, totalValues, lifetimeValues, pageAdDays, postAdViews, commentRows } from './lib.mjs';
+import { daysToRead, pickResult, resultOf, logId, windows, addDays, dayIn, toRow, rangeFor, pool, throttleDelay, chunks, spendIn, flattenDaily, totalValues, lifetimeValues, pageAdDays, postAdViews } from './lib.mjs';
 
 test('rangeFor matches the dashboard presets and never passes yesterday', () => {
   const y = '2026-12-16';
@@ -130,10 +130,4 @@ test('the ad part of a Facebook post: counted when Meta gives the split, unknown
   assert.equal(postAdViews([{ values: [{ value: 100 }] }]), undefined);
   assert.equal(postAdViews([]), undefined);
   assert.deepEqual(pageAdDays([{ values: [{ end_time: '2026-12-02T08:00:00+0000', value: 5, is_from_ads: '1' }, { end_time: '2026-12-02T08:00:00+0000', value: 3, is_from_ads: '0' }] }]), [{ date: '2026-12-01', value: 5 }]);
-});
-
-test('comments: both platforms give text, name and time', async () => {
-  assert.deepEqual(commentRows([{ id: '1', message: 'Hi', created_time: 'T1', from: { name: 'Asha' } }, { id: '2', message: '', created_time: 'T2' }]), [{ text: 'Hi', by: 'Asha', at: 'T1' }, { text: '', by: null, at: 'T2' }]);
-  assert.deepEqual(commentRows([{ text: 'Wow', username: 'ben', timestamp: 'T3' }]), [{ text: 'Wow', by: 'ben', at: 'T3' }]);
-  assert.deepEqual(commentRows(undefined), []);
 });

@@ -86,11 +86,6 @@ function fakeServer(world) {
       }
       return send([...g.values()]);
     }
-    if (t === 'api_organic_posts' && S.get('select') === 'comment_list') {
-      if (world.oldTable) return send({ code: '42703', message: 'column api_organic_posts.comment_list does not exist' }, {}, 400);
-      const x = OPOSTS.find((y) => mine(y) && S.get('platform') === `eq.${y.platform}` && S.get('post_id') === `eq.${y.post_id}`);
-      return send(x ? [{ comment_list: [{ text: 'Nice <img src=x onerror=alert(1)>', by: 'asha', at: x.created_at }, { text: '', by: null, at: null }] }] : []);
-    }
     const gs = GOOGLE.filter((g) => !own || own.includes(g[2]));
     if (t === 'google_ad_accounts') return send(gs.map(([customer_id, name]) => ({ customer_id, name, currency: 'INR', status: 'ENABLED' })));
     if (t === 'google_links') {
@@ -213,15 +208,6 @@ const TESTS = {
     for (const [n, v] of [[2, /16,84,830/], [3, /13,82,710/], [4, /910/]]) assert.match(await text(p, `.kpis .kpi:nth-child(${n})`), v);
     assert.match(await text(p, '.ob-read'), /16,84,830/); assert.equal(await p.locator('.obars i').count(), 30); assert.equal(await p.locator('.obars i.none').count(), 16);
     await go(p, '[data-orgmetric=reach]'); assert.match(await text(p, '.ob-ax'), /98,765/); assert.deepEqual(p.errs, []);
-  },
-  'comments open from a post as plain text, and say so when they were not read yet': async () => {
-    for (const oldTable of [false, true]) {
-      const p = await login(await visit({ oldTable }), 'ann'); await go(p, '[data-go=social]'); await go(p, '[data-socopen=ig1]');
-      await p.locator('[data-comments=p0]').click(); await p.waitForTimeout(400); const t = await p.locator('dialog.talk').innerText();
-      if (oldTable) assert.match(t, /have not been read yet/);
-      else { assert.match(t, /asha/); assert.ok(t.includes('Nice <img src=x onerror=alert(1)>')); assert.match(t, /Instagram user/); assert.match(t, /Sticker or picture/); assert.equal(await p.locator('dialog.talk img').count(), 0); }
-      await p.getByRole('button', { name: 'Close' }).click(); await p.locator('dialog.talk').waitFor({ state: 'detached', timeout: 3000 }); // the close event comes a moment after the click
-    }
   },
   'a boosted Facebook post shows its views without the ad, and an unchecked one nothing': async () => {
     const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-go=social]'); await go(p, '[data-socopen=fb1]');

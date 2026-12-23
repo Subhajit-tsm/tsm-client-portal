@@ -1287,14 +1287,6 @@ export async function listAccountPosts(platform: string, objectId: string, from:
   if (error) fail('Could not load the posts', error)
   return { rows: (data ?? []) as unknown as AcctPost[], total: count ?? 0 }
 }
-// What people wrote under one post, newest first. null = not read yet (also before migration 0032).
-export interface PostComment { text: string; by: string | null; at: string | null }
-export async function listComments(platform: string, postId: string): Promise<PostComment[] | null> {
-  if (isDemo()) return Array.from({ length: Number(postId.slice(1)) }, (_, i) => ({ text: i % 4 === 3 ? '' : `DEMO comment ${i + 1}: lovely pictures, how much is it?`, by: platform === 'facebook' ? null : `demo_person_${i + 1}`, at: new Date(Date.now() - (i + 1) * 36e5).toISOString() }))
-  const { data, error } = await db().from('api_organic_posts').select('comment_list').eq('platform', platform).eq('post_id', postId).maybeSingle()
-  if (error && error.code !== '42703') fail('Could not load the comments', error)
-  return (data as { comment_list: PostComment[] | null } | null)?.comment_list ?? null
-}
 // Made-up organic data for ?demo=1. One Facebook post was boosted, so its blanks can be seen.
 const demoPosts = (platform: string, from: string, to: string): AcctPost[] => Array.from({ length: 27 }, (_, i) => {
   const reel = i % 3 === 0, n = 40 + i * 7

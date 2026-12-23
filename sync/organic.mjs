@@ -3,7 +3,7 @@
 // business account. Everything is fetched except accounts marked lost (directly or through a lost client).
 // Meta keeps renaming and retiring organic metrics, so metrics are asked for in one call and, if Meta rejects
 // the list, one at a time: a retired metric is skipped and logged instead of failing the whole account.
-import { addDays, commentRows, dayIn, daysToRead, flattenDaily, igAdValues, igPicture, lifetimeValues, pageAdDays, pool, postAdViews, rangeFor, totalValues, windows, logId } from './lib.mjs';
+import { addDays, dayIn, daysToRead, flattenDaily, igAdValues, igPicture, lifetimeValues, pageAdDays, pool, postAdViews, rangeFor, totalValues, windows, logId } from './lib.mjs';
 
 const PAGE_DAILY = [
   'page_follows', 'page_daily_follows_unique', 'page_daily_unfollows_unique',
@@ -123,13 +123,13 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   // A Facebook post without its ad part is read again when it is inside the chosen range, because the portal shows posts without ads.
   const INSIGHT_KEYS = ['reach', 'views', 'post_media_view', 'post_impressions_unique'];
   const storedDone = async (o) => {
-    const done = new Map(); // post id -> its comments were read
+    const done = new Set();
     if (!db) return done;
     const cutoff = new Date(Date.now() - 30 * 864e5).toISOString();
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await db.from('api_organic_posts').select(`post_id,created_at,metrics${comments ? ',comment_list' : ''}`).eq('platform', o.platform).eq('object_id', o.object_id).range(from, from + 999);
+      const { data, error } = await db.from('api_organic_posts').select('post_id,created_at,metrics').eq('platform', o.platform).eq('object_id', o.object_id).range(from, from + 999);
       if (error || !data?.length) break;
-      for (const r of data) if (r.created_at < cutoff && INSIGHT_KEYS.some((k) => r.metrics && k in r.metrics) && !('post_media_view' in r.metrics && !('post_media_view_ads' in r.metrics))) done.set(r.post_id, r.comment_list != null && !(r.comment_list.length === 0 && r.metrics.comments > 0)); // Meta sent nothing for a post that has comments: ask again
+      for (const r of data) if (r.created_at < cutoff && INSIGHT_KEYS.some((k) => r.metrics && k in r.metrics) && !('post_media_view' in r.metrics && !('post_media_view_ads' in r.metrics))) done.add(r.post_id);
       if (data.length < 1000) break;
     }
     return done;
@@ -142,14 +142,6 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   const note = (k) => { if (DRY_RUN) seen.set(k, (seen.get(k) ?? 0) + 1); };
   // Post pictures need migration 0029. Before it, posts are saved without them.
   const pictures = !db || !(await db.from('api_organic_posts').select('picture').limit(1)).error;
-  // Comments need migration 0032.
-  const comments = !db || !(await db.from('api_organic_posts').select('comment_list').limit(1)).error;
-  const commentsMissed = new Map(); // Meta's message -> number of posts
-  const fbTalk = { posts: 0, empty: 0, tried: 0, helped: 0 }; // Facebook posts with comments, and how many came back without any
-  if (comments) { // names of permissions only, never the token or the app
-    const have = await graph('me/permissions').then((l) => new Set(l.filter((x) => x.status === 'granted').map((x) => x.permission)), () => null);
-    console.log(`organic: comment permissions: ${!have?.size ? 'Meta did not list them' : ['pages_read_engagement', 'pages_read_user_content', 'instagram_manage_comments'].map((x) => `${x} ${have.has(x) ? 'yes' : 'NO'}`).join(', ')}`);
-  }
   const results = await pool(todo, CONCURRENCY, async (o) => {
     const t0 = Date.now();
     const daily = [];
@@ -180,7 +172,6 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
         if (error) throw error;
       }
     }
-    if (comments) await saveComments(o, posts);
     console.log(`${o.platform} ${logId(o.object_id)}: ${daily.length} daily values, ${posts.length} posts, ${Math.round((Date.now() - t0) / 1000)} s`);
   });
   // No permission on one account (Meta 10 / 200-299) is that account's state, not a failed run.
@@ -196,8 +187,6 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   for (const [k, n] of [...seen].sort()) console.log(`  check: ${k}: ${n}`);
   if (noAccess) console.log(`organic: ${noAccess} account(s) without permission (shown as No access in the portal)`);
   if (postsDenied.length) console.log(`organic: posts skipped for ${postsDenied.length} account(s), token lacks pages_read_user_content: ${postsDenied.join(', ')}`);
-  for (const [msg, n] of commentsMissed) console.log(`organic: comments not read for ${n} post(s): ${msg}`);
-  if (fbTalk.posts) console.log(`organic: Facebook comments: ${fbTalk.posts} post(s) have some, ${fbTalk.empty} came back empty; asked ${fbTalk.tried} of those another way, ${fbTalk.helped} then had comments`);
   if (bad.size) console.log(`organic metrics Meta rejected (retired or not valid here): ${[...bad].join(', ')}`);
   const sample = new Map(); // one message per scope is enough to see the reason
   for (const [k, msg] of firstError) { const sc = k.split(':').slice(0, -1).join(':'); if (!sample.has(sc)) sample.set(sc, `${k}: ${msg}`); }
@@ -313,45 +302,6 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     }
   }
 
-  // What people wrote: the newest 50 per post, answers left out. A post whose comments cannot be read keeps the saved ones,
-  // and never fails the run. After "no permission" the rest of this account is not asked.
-  // Posts whose numbers are not read again still get their comments once, when a longer range is chosen.
-  async function saveOldComments(o, all, done, of) {
-    if (comments) await saveComments(o, all.filter((p) => done.get(p.id) === false).map((p) => ({ post_id: p.id, created_at: of(p)[0], metrics: { comments: of(p)[1] ?? 0 } })));
-  }
-  async function saveComments(o, posts) {
-    const params = o.platform === 'facebook' ? { fields: 'message,created_time,from{name}', order: 'reverse_chronological', limit: '50' } : { fields: 'text,timestamp,username', limit: '50' };
-    let denied = null;
-    const ask = async (p, params) => commentRows((await graphOne(`${p.post_id}/comments`, params, o.token).catch((e) => {
-      if (e.code === 10 || (e.code >= 200 && e.code < 300)) denied = e;
-      throw e;
-    })).data);
-    const read = await pool(posts, 4, async (p) => {
-      if (denied) throw denied;
-      let list = p.metrics.comments ? await ask(p, params) : [];
-      if (o.platform === 'facebook' && p.metrics.comments) {
-        fbTalk.posts++;
-        if (!list.length) {
-          fbTalk.empty++;
-          if (fbTalk.tried < 10 || fbTalk.helped) { // ten tries show whether the question or the access is the problem
-            fbTalk.tried++;
-            list = await ask(p, { fields: 'message,created_time', filter: 'stream', limit: '50' });
-            if (list.length) fbTalk.helped++;
-          }
-        }
-      }
-      if (p.metrics.comments) note(`${o.platform} comments: ${list.length ? `read, ${list.some((c) => c.by) ? 'with' : 'without'} names, ${list.some((c) => c.text) ? 'with' : 'without'} text` : 'Meta sent an empty list'}`);
-      return { platform: o.platform, post_id: p.post_id, object_id: o.object_id, created_at: p.created_at, comment_list: list };
-    });
-    for (const r of read) if (!r.ok) commentsMissed.set(r.error.message, (commentsMissed.get(r.error.message) ?? 0) + 1);
-    const rows = read.filter((r) => r.ok).map((r) => r.value);
-    if (!db) return;
-    for (let i = 0; i < rows.length; i += 500) {
-      const { error } = await db.from('api_organic_posts').upsert(rows.slice(i, i + 500), { onConflict: 'platform,post_id' });
-      if (error) throw error;
-    }
-  }
-
   // Dry run only: would a browser on the portal be allowed to show these pictures?
   async function checkPictures(platform, urls) {
     if (!DRY_RUN) return;
@@ -363,13 +313,12 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     note(`${platform} picture answers ${r?.status ?? 'nothing'}, ${r?.headers.get('content-type')}, resource policy ${r?.headers.get('cross-origin-resource-policy')}, works for ${left > 0 ? `${Math.floor(left / 86400)} more days` : 'an unknown time'}`);
   }
 
-  async function fbPosts(o, since, done = new Map()) {
+  async function fbPosts(o, since, done = new Set()) {
     const all = (await pagedGraph(`${o.object_id}/posts`, {
       fields: 'id,created_time,message,permalink_url,full_picture,status_type,shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)',
       since, access_token: o.token, // Page posts allow at most 100 per page of results
     }));
     await savePictures(o, all.filter((p) => done.has(p.id)).map((p) => [p.id, p.created_time, p.full_picture]));
-    await saveOldComments(o, all, done, (p) => [p.created_time, p.comments?.summary?.total_count]);
     const posts = all.filter((p) => !done.has(p.id));
     await checkPictures('facebook', posts.map((p) => p.full_picture));
     const rows = await pool(posts, 4, async (p) => {
@@ -391,13 +340,12 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     return rows.filter((r) => r.ok).map((r) => r.value);
   }
 
-  async function igMedia(o, since, done = new Map()) {
+  async function igMedia(o, since, done = new Set()) {
     const all = (await pagedGraph(`${o.object_id}/media`, {
       fields: 'id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count,media_url,thumbnail_url',
       since, access_token: o.token,
     }));
     await savePictures(o, all.filter((p) => done.has(p.id)).map((p) => [p.id, p.timestamp, igPicture(p)]));
-    await saveOldComments(o, all, done, (p) => [p.timestamp, p.comments_count]);
     const media = all.filter((p) => !done.has(p.id));
     await checkPictures('instagram', media.map(igPicture));
     const rows = await pool(media, 4, async (p) => {

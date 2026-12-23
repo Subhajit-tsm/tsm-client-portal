@@ -72,7 +72,7 @@ How the dashboard picks numbers (`src/data.ts`):
 - Owner-only SQL override (SQL editor only): `begin; set local tsm.client_admin = 'on'; ... ; commit;`
 
 - **Database changes:** write them as a new numbered file in `supabase/migrations/`
-  (the next one is `0033_...sql`). Show the SQL and get a yes before applying it to the live project.
+  (the next one is `0034_...sql`). Show the SQL and get a yes before applying it to the live project.
   Never write to `meta_daily_insights` directly; the guard trigger rejects it anyway.
 - **Read-only checks:** SELECT queries through the Supabase MCP are fine without asking.
 - **Secrets:** only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` go in `.env.local`.
@@ -140,9 +140,8 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Done
 
-- 23 Dec 2026 (branch `feat/post-comments`, on `dev` and the test site): click the comment count on a post to read the comments. `saveComments` in `sync/organic.mjs` saves the newest 50 per post, without replies, in `api_organic_posts.comment_list`.
-  Saved posts older than 30 days get their comments once, when a longer range is run (range `last_365` = one year); later comments on them are not picked up.
-  Migration `0032_post_comments.sql` APPLIED 23 Dec 2026 (Sam approved). A post not read since then says so in the portal. The token needs `instagram_manage_comments` and `pages_read_user_content`; a refusal never fails the run. 0031 is taken by the Google Ads branch.
+- 23 Dec 2026: Social shows only the NUMBER of comments on a post. Reading comments was built and removed the same day by owner decision (privacy): do not save or show what people wrote, or who wrote it.
+  Migration `0032_post_comments.sql` added the column, `0033_drop_post_comments.sql` drops it with everything saved (NOT APPLIED yet).
   `dev` was merged into `main` on 23 Dec 2026 (d8904d9), so the schedule now runs the new sync. The live site was not deployed.
 - 23 Dec 2026 (branch `feat/organic-posts-only`): Organic shows ONLY posts, by owner decision: Views, Reach and Interactions are the sum of the posts published in the chosen dates, without ads. This replaces the daily account numbers and the "Ads included" wording described below; the sync still saves those, the portal no longer reads them.
   Rules in `src/social-rules.ts` and migration `0030_post_totals.sql` (function `api_organic_post_totals`): keep both the same. Instagram post numbers never include ads (Meta docs). Facebook post views do: the sync saves the ad part as `metrics.post_media_view_ads`.

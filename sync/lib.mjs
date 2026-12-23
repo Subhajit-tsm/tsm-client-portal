@@ -233,6 +233,3 @@ export function lifetimeValues(data) {
   }
   return out;
 }
-
-// Meta's comments on a post, both platforms, as the portal shows them. A sticker or picture has no text; Meta may leave out the name.
-export const commentRows = (data) => (data ?? []).map((c) => ({ text: c.message ?? c.text ?? '', by: c.from?.name ?? c.username ?? null, at: c.created_time ?? c.timestamp ?? null }));
