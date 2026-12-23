@@ -135,6 +135,12 @@ add('dialog buttons are visible without scrolling', ['phone 360', 'iPad sideways
   await tap(p, '.head [data-modal=invite]'); await p.waitForTimeout(350);
   await inside(p, '#modalSubmit');
 });
+add('comments of a post open, scroll and close', ['phone 360', 'phone sideways', 'desktop'], 'client', async (p) => {
+  await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(400);
+  await tap(p, '[data-comments]'); await p.waitForTimeout(300);
+  assert.ok(await p.locator('dialog.talk li').count() > 0); await inside(p, 'dialog.talk .ask-f button');
+  await tap(p, 'dialog.talk .ask-f button'); assert.equal(await p.locator('dialog.talk').count(), 0);
+});
 add('sign out asks first', ['iPad 820'], 'client', async (p) => {
   await tap(p, '#side [data-signout]');
   assert.ok(await p.locator('dialog.ask').isVisible());

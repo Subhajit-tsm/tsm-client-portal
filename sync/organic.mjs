@@ -3,7 +3,7 @@
 // business account. Everything is fetched except accounts marked lost (directly or through a lost client).
 // Meta keeps renaming and retiring organic metrics, so metrics are asked for in one call and, if Meta rejects
 // the list, one at a time: a retired metric is skipped and logged instead of failing the whole account.
-import { addDays, dayIn, daysToRead, flattenDaily, igAdValues, igPicture, lifetimeValues, pageAdDays, pool, postAdViews, rangeFor, totalValues, windows, logId } from './lib.mjs';
+import { addDays, commentRows, dayIn, daysToRead, flattenDaily, igAdValues, igPicture, lifetimeValues, pageAdDays, pool, postAdViews, rangeFor, totalValues, windows, logId } from './lib.mjs';
 
 const PAGE_DAILY = [
   'page_follows', 'page_daily_follows_unique', 'page_daily_unfollows_unique',
@@ -142,6 +142,9 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   const note = (k) => { if (DRY_RUN) seen.set(k, (seen.get(k) ?? 0) + 1); };
   // Post pictures need migration 0029. Before it, posts are saved without them.
   const pictures = !db || !(await db.from('api_organic_posts').select('picture').limit(1)).error;
+  // Comments need migration 0032.
+  const comments = !db || !(await db.from('api_organic_posts').select('comment_list').limit(1)).error;
+  const commentsMissed = new Map(); // Meta's message -> number of posts
   const results = await pool(todo, CONCURRENCY, async (o) => {
     const t0 = Date.now();
     const daily = [];
@@ -172,6 +175,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
         if (error) throw error;
       }
     }
+    if (comments) await saveComments(o, posts);
     console.log(`${o.platform} ${logId(o.object_id)}: ${daily.length} daily values, ${posts.length} posts, ${Math.round((Date.now() - t0) / 1000)} s`);
   });
   // No permission on one account (Meta 10 / 200-299) is that account's state, not a failed run.
@@ -187,6 +191,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   for (const [k, n] of [...seen].sort()) console.log(`  check: ${k}: ${n}`);
   if (noAccess) console.log(`organic: ${noAccess} account(s) without permission (shown as No access in the portal)`);
   if (postsDenied.length) console.log(`organic: posts skipped for ${postsDenied.length} account(s), token lacks pages_read_user_content: ${postsDenied.join(', ')}`);
+  for (const [msg, n] of commentsMissed) console.log(`organic: comments not read for ${n} post(s): ${msg}`);
   if (bad.size) console.log(`organic metrics Meta rejected (retired or not valid here): ${[...bad].join(', ')}`);
   const sample = new Map(); // one message per scope is enough to see the reason
   for (const [k, msg] of firstError) { const sc = k.split(':').slice(0, -1).join(':'); if (!sample.has(sc)) sample.set(sc, `${k}: ${msg}`); }
@@ -296,6 +301,29 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   async function savePictures(o, list) {
     const rows = list.filter(([, , picture]) => picture).map(([post_id, created_at, picture]) => ({ platform: o.platform, post_id, object_id: o.object_id, created_at, picture }));
     if (!db || !pictures) return;
+    for (let i = 0; i < rows.length; i += 500) {
+      const { error } = await db.from('api_organic_posts').upsert(rows.slice(i, i + 500), { onConflict: 'platform,post_id' });
+      if (error) throw error;
+    }
+  }
+
+  // What people wrote: the newest 50 per post, answers left out. A post whose comments cannot be read keeps the saved ones,
+  // and never fails the run. After "no permission" the rest of this account is not asked.
+  async function saveComments(o, posts) {
+    const params = o.platform === 'facebook' ? { fields: 'message,created_time,from{name}', order: 'reverse_chronological', limit: '50' } : { fields: 'text,timestamp,username', limit: '50' };
+    let denied = null;
+    const read = await pool(posts, 4, async (p) => {
+      if (denied) throw denied;
+      const list = p.metrics.comments ? commentRows((await graphOne(`${p.post_id}/comments`, params, o.token).catch((e) => {
+        if (e.code === 10 || (e.code >= 200 && e.code < 300)) denied = e;
+        throw e;
+      })).data) : [];
+      if (p.metrics.comments) note(`${o.platform} comments: ${list.length ? `read, ${list.some((c) => c.by) ? 'with' : 'without'} names, ${list.some((c) => c.text) ? 'with' : 'without'} text` : 'Meta sent an empty list'}`);
+      return { platform: o.platform, post_id: p.post_id, object_id: o.object_id, created_at: p.created_at, comment_list: list };
+    });
+    for (const r of read) if (!r.ok) commentsMissed.set(r.error.message, (commentsMissed.get(r.error.message) ?? 0) + 1);
+    const rows = read.filter((r) => r.ok).map((r) => r.value);
+    if (!db) return;
     for (let i = 0; i < rows.length; i += 500) {
       const { error } = await db.from('api_organic_posts').upsert(rows.slice(i, i + 500), { onConflict: 'platform,post_id' });
       if (error) throw error;
