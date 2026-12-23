@@ -267,7 +267,6 @@ details.all > summary{cursor:pointer;min-height:44px;display:flex;align-items:ce
 .obars i.sel{background:#2FAE6B}
 .ob-read .on b{color:var(--lime-ink)}
 .ob-top{border-top:1px dashed var(--line);font-size:12px;color:var(--ink-3);font-variant-numeric:tabular-nums;height:18px}
-.adline{margin:0;font-size:12.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}.kpi.hero .adline{color:inherit}
 .obars i.none.sel{height:3px!important}
 .ob-ax{display:flex;justify-content:space-between;gap:12px;margin-top:8px;font-size:12px;color:var(--ink-3)}
 /* Home: short cards, results in one slim row */
@@ -497,34 +496,41 @@ h1,.mcard .mh b,.acct-tag,.look-item b{overflow-wrap:anywhere;min-width:0}
 @media (max-width:374px){.topbar{gap:6px}.topbar .mob-logo{height:17px;margin-left:0}.topbar [data-date]{padding:0 10px}}
 @media (max-height:480px) and (min-width:700px){.kpis.four,.tight .kpis.four{grid-template-columns:repeat(4,minmax(0,1fr))}}
 
-/* Organic: posts as boxes, two beside each other on a phone and three from an iPad up */
-.pgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-.ptile{position:relative;display:flex;flex-direction:column;min-width:0;border-radius:18px;overflow:hidden;background:var(--g-1),var(--sunk);box-shadow:0 0 0 1px var(--line)}
-.pic{position:relative;aspect-ratio:4/5;overflow:hidden;background:var(--sunk);display:grid;place-items:center;color:var(--ink-3)}
+/* Organic: posts as small framed cards: two beside each other on a phone, three on an iPad, four on a laptop */
+.pgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+@media (min-width:1280px){.pgrid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.ptile{position:relative;display:flex;flex-direction:column;min-width:0;padding:8px;border-radius:22px;background:var(--g-1),var(--sunk);box-shadow:0 0 0 1px var(--line);container-type:inline-size}
+.pic{position:relative;aspect-ratio:1;overflow:hidden;border-radius:15px;background:var(--sunk);display:grid;place-items:center;color:var(--ink-3)}
 .pic .ph-bg{font-size:34px;opacity:.55}
 .pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .pic iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0;pointer-events:none;opacity:0;background:var(--solid);transition:opacity 160ms var(--ease-out)}
 .pic.ready iframe{opacity:1}
-.pic .kind{position:absolute;right:8px;top:8px;z-index:1;display:grid;place-items:center;width:28px;height:28px;border-radius:9px;background:rgba(8,28,18,.72);color:#fff;font-size:16px}
-.ptile-b{display:flex;flex-direction:column;gap:4px;padding:12px 14px 14px;flex:1}
+.pic .kind{position:absolute;left:8px;bottom:8px;z-index:1;display:flex;align-items:center;gap:5px;max-width:calc(100% - 16px);height:26px;padding:0 10px 0 8px;border-radius:13px;background:rgba(8,28,18,.78);color:#fff;font-size:12px;font-weight:600;white-space:nowrap}
+.pic .kind .ph{font-size:14px}
+.ptile-b{display:flex;flex-direction:column;gap:10px;padding:10px 4px 4px;flex:1}
 .ptile .cap{color:var(--ink);font-weight:600;font-size:14px;line-height:1.35;text-decoration:none;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;min-height:2.7em}
-.ptile a.cap::after{content:"";position:absolute;inset:0;border-radius:18px}
+.ptile a.cap::after{content:"";position:absolute;inset:0;border-radius:22px}
 .ptile a.cap:focus-visible{outline:0}.ptile:has(a.cap:focus-visible){outline:2px solid var(--lime);outline-offset:2px}
-.ptile .muted{font-size:12.5px;margin:0}
-.ptile dl{display:grid;gap:2px;margin:8px 0 0}
-.ptile dl div{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
-.ptile dt{display:flex;align-items:center;gap:6px;min-width:0;font-size:13px;color:var(--ink-2)}.ptile dt .ph{font-size:15px;color:var(--ink-3)}
-.ptile dd{margin:0;font-size:15px;font-weight:650;font-variant-numeric:tabular-nums}
-.ptile ul{list-style:none;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 8px;margin:auto 0 0;padding:10px 0 0;border-top:1px solid var(--line);font-size:13px;color:var(--ink-2);font-variant-numeric:tabular-nums}
-.ptile dl+ul{margin-top:8px}
+.ptile dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:auto 0 0}
+.ptile dl div{display:flex;flex-direction:column-reverse;align-items:center;min-width:0;padding:8px 2px 7px;border-radius:12px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line)}
+.ptile dl div:first-child{background:#155C37;box-shadow:none}.ptile dl div:first-child :is(dt,dd){color:#fff}
+.ptile dt{font-size:12px;line-height:1.3;color:var(--ink-2)}
+.ptile dd{margin:0;font-size:clamp(13px,5.6cqi,17px);line-height:1.3;font-weight:700;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.ptile ul{list-style:none;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 8px;margin:0;padding:0 4px;font-size:13px;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .ptile li{display:flex;align-items:center;gap:4px}.ptile li .ph{font-size:16px;color:var(--ink-3)}
+/* a narrow card has no room for three numbers beside each other */
+@container (max-width:229px){
+  .ptile dl{grid-template-columns:1fr;gap:4px}
+  .ptile dl div{flex-direction:row;justify-content:space-between;align-items:baseline;gap:6px;padding:5px 9px;border-radius:9px}
+  .ptile dd{font-size:14px}
+  .ptile ul{gap:4px;font-size:12px;padding:0 2px}.ptile li{gap:2px}.ptile li .ph{font-size:14px}
+}
 @media (hover:hover) and (pointer:fine){.ptile:has(a.cap){transition:box-shadow 160ms ease}.ptile:has(a.cap):hover{box-shadow:0 0 0 1px var(--lime),0 10px 26px rgba(15,80,46,.12)}}
 .ptile:has(a.cap:active){transform:scale(.985)}
 @media (max-width:640px){
   .pgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-  .ptile-b{padding:10px 10px 12px}.ptile .cap{font-size:13px}.ptile dt{font-size:12.5px;gap:4px}.ptile dd{font-size:14px}
-  .pic .kind{right:6px;top:6px}
-  .ptile ul{gap:4px;font-size:12px}.ptile li{gap:2px}.ptile li .ph{font-size:14px}
+  .ptile{padding:6px;border-radius:18px}.pic{border-radius:13px}.ptile .cap{font-size:13px}
+  .pic .kind{left:6px;bottom:6px;height:24px;padding:0 8px 0 6px;font-size:11.5px}
 }
-@media (max-width:640px){.pgrid.best .ptile:nth-child(3){display:none}} /* no half-empty row on a phone */
+@media (min-width:641px) and (max-width:1279px){.pgrid.best .ptile:nth-child(4){display:none}} /* no half-empty row with three beside each other */
 @media print{.pic .kind{display:none}}

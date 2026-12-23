@@ -90,3 +90,13 @@ export interface Group {
   name: string
   account_ids: string[] // member portal account ids
 }
+
+export interface GAccount { // a Google Ads account
+  id: string
+  name: string
+  currency: string
+  status: string // Google's word: ENABLED, SUSPENDED, CLOSED, ...
+  client_id: string | null // null = not linked to a client yet: only a super admin sees it
+  at: string | null // the last finished sync, and whether it worked
+  ok: boolean | null
+}

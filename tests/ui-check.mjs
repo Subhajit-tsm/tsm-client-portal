@@ -17,18 +17,32 @@ const tap = async (p, sel) => { const l = p.locator(sel).first(); await (p.touch
 const dates = (p) => p.locator('main .sub').first().innerText();
 
 add('nothing runs off the side, on every page', ALL, 'client', async (p, n) => {
-  for (const page of ['client', 'social', 'settings']) {
+  for (const page of ['client', 'social', 'google', 'settings']) {
     await p.evaluate((v) => document.querySelector(`[data-go="${v}"]`).click(), page); await p.waitForTimeout(250);
     const w = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
     assert.ok(w[0] <= w[1], `${page} is ${w[0]} wide on a ${w[1]} screen (${n})`);
   }
 });
 add('staff pages do not run off the side', ['phone 360', 'iPad 768', 'iPad sideways', 'laptop'], 'staff', async (p) => {
-  for (const page of ['home', 'apimeta', 'social', 'access', 'settings']) {
+  for (const page of ['home', 'apimeta', 'social', 'google', 'access', 'settings']) {
     await p.evaluate((v) => document.querySelector(`[data-go="${v}"]`).click(), page); await p.waitForTimeout(250);
     const w = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
     assert.ok(w[0] <= w[1], `${page} is ${w[0]} wide on a ${w[1]} screen`);
   }
+});
+add('Google Ads: the cards, graph and campaigns work', ['phone 390', 'iPad 768', 'laptop'], 'client', async (p) => {
+  await p.evaluate(() => document.querySelector('[data-go=google]').click()); await p.waitForTimeout(400);
+  assert.equal(await p.locator('main .kpi').count(), 8); assert.ok(await p.locator('.trend svg').isVisible());
+  assert.match(await p.locator('main').innerText(), /People reached[^]*19,200/);
+  await tap(p, '[data-metric=spend]'); assert.equal(await p.locator('[data-metric=spend]').getAttribute('aria-pressed'), 'true');
+  await tap(p, '[data-date=top]'); await tap(p, '#pop-top [data-preset="7d"]'); await p.waitForTimeout(300);
+  assert.match(await p.locator('main').innerText(), /4,480/);
+});
+add('Google Ads: staff open an account and go back', ['phone 390', 'laptop'], 'staff', async (p) => {
+  await p.evaluate(() => document.querySelector('[data-go=google]').click()); await p.waitForTimeout(400);
+  assert.equal(await p.locator('[data-gopen]').count(), 3);
+  await tap(p, '[data-gopen="9000000001"]'); assert.match(await p.locator('main h1').innerText(), /DEMO Google A/);
+  await p.goBack(); await p.waitForTimeout(300); assert.equal(await p.locator('[data-gopen]').count(), 3, 'the back button left the page');
 });
 add('dates open on screen, work by touch and stay when moving around', ALL, 'client', async (p) => {
   await tap(p, '[data-date=top]'); await p.waitForTimeout(300);
@@ -73,11 +87,19 @@ add('a page keeps its place when something is pressed', ['phone 390', 'iPad 820'
   assert.ok(Math.abs(await p.evaluate(() => scrollY) - 500) < 260, 'the page jumped');
   assert.equal(await p.evaluate(() => document.activeElement?.dataset.metric), 'spend', 'focus was lost');
 });
-add('posts are boxes side by side, two on a phone and three from an iPad', ALL, 'client', async (p, n) => {
+add('posts are boxes side by side, two on a phone, three on an iPad, four on a laptop', ALL, 'client', async (p, n) => {
   await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(400);
   await p.evaluate(() => document.querySelector('[data-socopen]').click()); await p.waitForTimeout(400);
   const [cols, cut, wide] = await p.evaluate(() => { const g = document.querySelector('.pgrid'); return [getComputedStyle(g).gridTemplateColumns.split(' ').length, [...g.querySelectorAll('dl,ul,dl div')].filter((e) => e.scrollWidth > e.clientWidth + 1).length, document.documentElement.scrollWidth <= document.documentElement.clientWidth]; });
-  assert.equal(cols, SIZES[n][0] <= 640 ? 2 : 3); assert.equal(cut, 0, 'numbers are cut off'); assert.ok(wide);
+  assert.equal(cols, SIZES[n][0] <= 640 ? 2 : SIZES[n][0] < 1280 ? 3 : 4); assert.equal(cut, 0, 'numbers are cut off'); assert.ok(wide);
+});
+add('social numbers are the posts added up, with no ad numbers', ['phone 390', 'desktop'], 'client', async (p) => {
+  await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(400);
+  await p.evaluate(() => document.querySelector('[data-socopen=demo-fb]').click()); await p.waitForTimeout(400);
+  while (await p.locator('[data-postsmore]').count()) { await p.evaluate(() => document.querySelector('[data-postsmore]').click()); await p.waitForTimeout(150); }
+  const [cards, posts, blank] = await p.evaluate(() => { const n = (e) => Number(e.innerText.replace(/,/g, '')) || 0; return [[...document.querySelectorAll('.kpis .kpi-val')].slice(1).map(n), [1, 2, 3].map((i) => [...document.querySelectorAll(`.ptile dl div:nth-child(${i}) dd`)].reduce((s, e) => s + n(e), 0)), [...document.querySelectorAll('.ptile dd')].filter((e) => e.innerText === '—').length]; });
+  assert.deepEqual(cards, posts); assert.equal(blank, 2, 'the boosted post shows its reach or interactions');
+  assert.doesNotMatch(await p.locator('main').innerText(), /ads (added|included)|views from ads|video views/i);
 });
 add('Back returns from one social page to the list', ['phone 390', 'desktop'], 'client', async (p) => {
   await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(400);

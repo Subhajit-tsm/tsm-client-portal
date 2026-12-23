@@ -1,0 +1,43 @@
+# Google Ads -> Supabase. Secrets: GOOGLE_ADS_SA_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
+name: google-ads-sync
+on:
+  # Turn this on once the google-ads-check workflow passes. Until Google gives access, every run would fail.
+  # schedule:
+  #   - cron: '45 18 * * *'   # 12:15 am IST
+  #   - cron: '45 6 * * *'    # 12:15 pm IST
+  workflow_dispatch:
+    inputs:
+      range:
+        description: Empty = last 30 days, and the whole history for an account that was never saved
+        type: choice
+        options: ['', last_7, last_30, last_90, last_365, this_month, last_month, lifetime]
+        default: ''
+      dry_run:
+        description: Read Google only, save nothing
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: google-ads-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --test sync/google-lib.test.mjs
+      - run: node sync/google-ads-sync.mjs
+        env:
+          TRIGGER: ${{ github.event_name == 'schedule' && 'schedule' || 'manual' }}
+          RANGE: ${{ inputs.range }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          GOOGLE_ADS_SA_KEY: ${{ secrets.GOOGLE_ADS_SA_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

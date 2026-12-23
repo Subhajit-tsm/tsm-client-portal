@@ -72,7 +72,7 @@ How the dashboard picks numbers (`src/data.ts`):
 - Owner-only SQL override (SQL editor only): `begin; set local tsm.client_admin = 'on'; ... ; commit;`
 
 - **Database changes:** write them as a new numbered file in `supabase/migrations/`
-  (the next one is `0030_...sql`). Show the SQL and get a yes before applying it to the live project.
+  (the next one is `0034_...sql`). Show the SQL and get a yes before applying it to the live project.
   Never write to `meta_daily_insights` directly; the guard trigger rejects it anyway.
 - **Read-only checks:** SELECT queries through the Supabase MCP are fine without asking.
 - **Secrets:** only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` go in `.env.local`.
@@ -85,6 +85,15 @@ How the dashboard picks numbers (`src/data.ts`):
   as Meta Ads Manager.
 
 ## Open work
+
+0000. **Google Ads (branch `feat/google-ads`).** Phase 1: `sync/google-ads-check.mjs` (workflow `google-ads-check`) reads Google and saves nothing. Its log is public: codes and counts only.
+   Needs only the secret `GOOGLE_ADS_SA_KEY`; the script finds the manager account itself. No developer token: Google ended them in September 2026, access belongs to the Cloud project.
+   Migration `0031_google_ads.sql` (tables `google_*`) APPLIED 23 Dec 2026 (Sam approved); the tables are empty. The service account is not yet a user in the Google Ads manager account (`NOT_ADS_USER`); only a Google Ads Admin can add it. Reach can never be added across days, so it is saved per fixed range. Built 23 Dec 2026, tested only with invented data, merged into `dev` and on the test site, NOT on `main` or live: `sync/google-ads-sync.mjs`, workflow `google-ads-sync` and the Google Ads page (`viewGoogle` in `src/app.ts`, rules in `src/google-rules.ts`).
+   Next, once a Google Ads Admin has added the service account: run `google-ads-check`, then `google-ads-sync` (the first run saves 37 months), compare spend with Google Ads, link accounts in Clients & access > Clients > Google Ads (super admin), then switch on the schedule in `google-ads-sync.yml`.
+   Google Ads shows ONLY on the test site, by owner decision 23 Dec 2026: `googleOn` in `src/data.ts`. The live and read-only sites keep "Soon", also after `dev` is merged to `main`. Both sites share one database.
+   The Refresh button, the report email and `sync-watch` do not cover Google yet. The Google Analytics API is not needed for this.
+0001. **Google Analytics: PLAN ONLY (23 Dec 2026; the same document has the older plan for Google Ads), waiting for the owner's approval.** `docs/GOOGLE-ADS-ANALYTICS-PLAN.md`. Direct APIs, one service account, own workflow and `google_*` / `ga4_*` tables.
+   Google Ads developer tokens were retired 9 Sep 2026: never ask for one; access is set on the Google Cloud project (Explorer level is enough). Linked accounts stay hidden from the client until a super admin switches them on.
 
 000. **Phase 1 fast sync + organic: MERGED to `main` 18 Dec 2026 (PR 9 into dev, PR 8 into main); the 12 am / 12 pm IST schedule is now active. Full handoff: `HANDOFF-2026-12-18-meta-api-sync.md`.** Sync fetches every ad account in the
    Business Manager except accounts of clients marked lost (Clients & access, super admin). The Fetch / Skip choice was removed 22 Dec 2026 on `dev`; column `sync_choice` is unused.
@@ -134,17 +143,24 @@ How the dashboard picks numbers (`src/data.ts`):
 - 23 Dec 2026 (branch `fix/form-leads-only`, NOT merged): Meta's `onsite_conversion.lead_grouped` holds instant form leads AND leads given in the Page chat; Ads Manager's "Leads (Form)" counts only the forms.
   When every ad set of a campaign has `destination_type` ON_AD, the sync now takes off `onsite_conversion.lead` (`resultOf` in `sync/lib.mjs`). Meta sends no `results` field for these campaigns. `onsite_web_lead` is NOT a website lead by itself.
   Checked read-only on 103 accounts, 90 days: 56 chat leads in 13 accounts. Saved days change only after a re-fetch. To see Meta's split: `action_breakdowns=action_type,action_destination` (it prints Page names: never in the public log).
+- 23 Dec 2026: Social shows only the NUMBER of comments on a post. Reading comments was built and removed the same day by owner decision (privacy): do not save or show what people wrote, or who wrote it.
+  Migration `0032_post_comments.sql` added the column, `0033_drop_post_comments.sql` drops it with everything saved (NOT APPLIED yet).
+  `dev` was merged into `main` on 23 Dec 2026 (d8904d9), so the schedule now runs the new sync. The live site was not deployed.
+- 23 Dec 2026 (branch `feat/organic-posts-only`): Organic shows ONLY posts, by owner decision: Views, Reach and Interactions are the sum of the posts published in the chosen dates, without ads. This replaces the daily account numbers and the "Ads included" wording described below; the sync still saves those, the portal no longer reads them.
+  Rules in `src/social-rules.ts` and migration `0030_post_totals.sql` (function `api_organic_post_totals`): keep both the same. Instagram post numbers never include ads (Meta docs). Facebook post views do: the sync saves the ad part as `metrics.post_media_view_ads`.
+  Meta gives no ad part for a Facebook post's reach, likes, comments and shares, so a boosted post shows "—" there. A post without `post_media_view_ads` was never checked and counts nowhere. The old sync on `main` rewrites the last 30 days without that field, so Facebook goes blank again until `main` has this sync.
+  Two dev servers at once fail with "database is locked": run `npm run test:ui` with `BASE=` when a server already runs.
 - 23 Dec 2026 (branch `feat/organic-improvements`, NOT merged, stacked on `feat/rollout-improvements`): Organic audit in `docs/ORGANIC-AUDIT-2026-12-23.md`.
   Meta's Page and Instagram views INCLUDE ADS (usually most of them). The sync now saves the ad part as `<metric>_ads` in `api_organic_daily`; the portal subtracts it only when it is known for every day in the range (`withoutAds`, `groupCover` in `src/social-rules.ts`), otherwise it says "Ads included".
   Never judge how much is saved from the first saved day: count rows (`countSavedDays`). Old backfill rows from Dec 2024 made every range look complete. Meta's day ends about 1:30 pm IST, so "yesterday" is final only after the 3:45 pm organic run.
-  Posts are boxes with pictures: address in `api_organic_posts.picture` (migration `0029_post_pictures.sql`, NOT APPLIED, optional), good for about 4 days; without it the official embed loads in the box (`src/post-preview.ts`). The hover preview is gone.
+  Posts are boxes with pictures: address in `api_organic_posts.picture` (migration `0029_post_pictures.sql`, APPLIED 23 Dec 2026), good for about 4 days; without it the official embed loads in the box (`src/post-preview.ts`). The hover preview is gone.
 - 22 Dec 2026 (branch `feat/rollout-improvements`, NOT merged; it contains `audit/rollout-readiness`): phone and iPad rework, see `docs/UI-UX-AUDIT-2026-12-22.md`.
   Separate read-only server `tsm-client-portal-preview` (`npm run deploy:preview`): live data, every write blocked in `src/read-only.ts`; a new database read function must be added to `READ_RPC` there.
   Client page: `summaryText`, `mainKind` and `monthRows` in `src/report-rules.ts`. Never add leads and chats into one number. Staff "Client view" = `state.present`; anything new on the client page or Social must hide staff parts when it is on.
   One date range for the whole visit (it was per page before). Dates can never include today: numbers end yesterday, by owner decision.
   Never put `backdrop-filter`, `filter` or `transform` on `.topbar` itself: it traps the phone's date sheet inside the bar. The blur is on `.topbar::before`.
   Instagram marks a day with that day itself, Pages with the day after (`flattenDaily` shift). Reach saved before this fix is one day early: after merging run meta-sync once with scope organic, range lifetime, reread on.
-  Migration `0028_rollout_safety.sql` is NOT APPLIED; the portal works without it. `npm run test:ui` taps through the demo on 10 screen sizes (needs Chrome); it also runs on pull requests.
+  Migration `0028_rollout_safety.sql` APPLIED 23 Dec 2026 (Sam approved): an admin reads only assigned clients. `npm run test:ui` taps through the demo on 10 screen sizes (needs Chrome); it also runs on pull requests.
 - 22 Dec 2026 (branch `audit/rollout-readiness`, NOT merged): rollout test and plan in `docs/ROLLOUT-READINESS-2026-12-22.md`. The sync takes each campaign's result from Meta's own `results` field (`resultOf` in `sync/lib.mjs`);
   the old fixed list is only a fallback. After merging: dry run, deploy, then re-fetch ads for `lifetime`, and merge `dev` and `main` the same day, because the schedule runs `main` and Refresh runs `dev`.
   "This month" ends yesterday (`src/report-rules.ts`). The report email holds only the client on screen. Sync logs are public: print `logId()`, never names.

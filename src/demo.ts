@@ -1,4 +1,5 @@
-import type { AdAccount, Client, DailyRow, Me, Person, SyncRun } from './types'
+import type { AdAccount, Client, DailyRow, GAccount, Me, Person, SyncRun } from './types'
+import type { GConv, GReach, GRow } from './google-rules'
 
 // DEMO data for the portal. Every client, account, person and number here is synthetic.
 // Deterministic: no Math.random, so the same inputs always render the same numbers.
@@ -263,3 +264,29 @@ export function listPeople(): Person[] {
   return PEOPLE.map((p) => ({ ...p, account_ids: p.account_ids.slice() }))
 }
 
+
+// ---------- Google Ads (synthetic) ----------
+const GOOGLE: GAccount[] = [
+  { id: '9000000001', name: 'DEMO Google A', currency: 'INR', status: 'ENABLED', client_id: 'demo-client-a', at: SYNC_OK_AT, ok: true },
+  { id: '9000000002', name: 'DEMO Google B', currency: 'INR', status: 'ENABLED', client_id: 'demo-client-b', at: SYNC_OK_AT, ok: false },
+  { id: '9000000003', name: 'DEMO Google, not linked', currency: 'USD', status: 'ENABLED', client_id: null, at: null, ok: null },
+]
+const GCAMPS: [string, string, string, number][] = [['DEMO · Search, plywood dealers', 'SEARCH', 'ENABLED', 900], ['DEMO · Performance Max, all products', 'PERFORMANCE_MAX', 'ENABLED', 700], ['DEMO · YouTube, brand film', 'VIDEO', 'PAUSED', 300]]
+export function googleAccounts(): GAccount[] {
+  return isAdminView() ? GOOGLE : GOOGLE.filter((g) => g.client_id && listClients().some((c) => c.id === g.client_id))
+}
+export function googleRows(from: string, to: string, id?: string): { rows: GRow[]; kinds: GConv[]; reach: GReach[] } {
+  const rows: GRow[] = [], kinds: GConv[] = []
+  for (const a of googleAccounts().filter((g) => (!id || g.id === id) && g.at)) GCAMPS.forEach(([name, channel, status, base], c) => {
+    for (let d = DEMO_DAYS - 1; d >= 0; d--) {
+      const date = addDays(DEMO_END, -d)
+      if (date < from || date > to) continue
+      const rand = rng(`${a.id}|${c}|${date}`), spend = round2(base * (0.7 + rand() * 0.6)), video = channel === 'VIDEO'
+      const impressions = Math.round(spend * (video ? 12 : 3)), conversions = video ? 0 : Math.round(spend / 150) / 2
+      rows.push({ customer_id: a.id, date, campaign_id: String(c + 1), campaign_name: name, campaign_status: status, channel_type: channel, spend, impressions, clicks: Math.round(impressions * 0.04), conversions, conversions_value: conversions * 1000, video_views: video ? Math.round(impressions * 0.3) : 0 })
+      if (conversions) kinds.push({ action_id: String(c), action_name: 'DEMO', category: c ? 'PHONE_CALL_LEAD' : 'SUBMIT_LEAD_FORM', conversions, conversions_value: conversions * 1000 })
+    }
+  })
+  const days = (Date.parse(to) - Date.parse(from)) / 864e5 + 1
+  return { rows, kinds, reach: to === DEMO_END && (days === 7 || days === 30) ? [{ date_start: from, date_stop: to, unique_users: days * 640, frequency: 2.4 }] : [] }
+}

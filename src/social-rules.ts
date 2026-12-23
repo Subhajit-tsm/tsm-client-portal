@@ -1,50 +1,44 @@
-// What the Social page counts, in one place. Meta's totals include ads; the sync saves the ad part beside each total as
-// '<metric>_ads'. Views and interactions are shown without ads as soon as the ad part is known for every saved day.
+// What the Social page counts, in one place: the posts published in the chosen dates, added up, without ads.
+// Instagram's post numbers never include ads. Facebook's do when a post was boosted: the sync saves the ad part of its views as
+// post_media_view_ads. Meta gives no ad part for reach, likes, comments and shares, so a boosted post shows none of those.
 import type { OrgDay } from './org-buckets'
 
 export type Platform = 'facebook' | 'instagram'
-export const VIEWS: Record<Platform, string> = { facebook: 'page_media_view', instagram: 'views' }
-export const ACTS: Record<Platform, string> = { facebook: 'page_post_engagements', instagram: 'total_interactions' }
-export const AD_VIEWS = 'ad_views' // made here, never saved
+export type PostKey = 'views' | 'reach' | 'interactions'
+export const POST_KEYS: PostKey[] = ['views', 'reach', 'interactions']
 
-// One account's days. split: the ad part is known for every day that has views, so ads are taken out. Never half and half.
-export function withoutAds(platform: Platform, rows: OrgDay[]): { split: boolean; rows: OrgDay[] } {
-  const ads = new Map(rows.filter((r) => r.metric.endsWith('_ads')).map((r) => [`${r.date}|${r.metric}`, r.value]))
-  const plain = rows.filter((r) => !r.metric.endsWith('_ads'))
-  const days = plain.filter((r) => r.metric === VIEWS[platform])
-  const split = days.length > 0 && days.every((r) => ads.has(`${r.date}|${r.metric}_ads`))
-  if (!split) return { split, rows: plain }
-  const out: OrgDay[] = []
-  for (const r of plain) {
-    const a = ads.get(`${r.date}|${r.metric}_ads`)
-    out.push(a === undefined ? r : { ...r, value: Math.max(0, r.value - a) })
-    if (r.metric === VIEWS[platform]) out.push({ ...r, metric: AD_VIEWS, value: a! })
-  }
-  return { split, rows: out }
-}
-
-export const sumOf = (rows: OrgDay[], metric: string): number | null => {
-  const hit = rows.filter((r) => r.metric === metric)
-  return hit.length ? hit.reduce((s, r) => s + r.value, 0) : null // nothing saved is not the same as 0
-}
-export const dayCount = (from: string, to: string) => Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 864e5) + 1)
-
-// Saved days of a group of accounts, from counted rows: `views` rows of `accounts` accounts over `days` days, `ads` rows with the ad part.
-export function groupCover(c: { views: number; ads: number }, accounts: number, days: number) {
-  const want = accounts * days
-  return { full: want > 0 && c.views >= want, saved: accounts ? Math.min(days, Math.floor(c.views / accounts)) : 0, days, split: c.views > 0 && c.ads >= c.views }
-}
-
-// Meta closes a day at midnight in California, which is 12:30 or 1:30 in the afternoon in India. A day read before that is still growing.
-export function stillCounting(day: string, readAt: string | null | undefined): boolean {
-  return !!readAt && Date.parse(readAt) < Date.parse(`${day}T00:00:00Z`) + 32 * 36e5
-}
-
-// One post's numbers under one set of names. undefined = Meta gave no number, which is not the same as 0.
-export interface PostNumbers { views?: number; reach?: number; interactions?: number; likes?: number; comments?: number; shares?: number; saves?: number }
+// One post's numbers under one set of names. undefined = Meta gave no number we may show, which is not the same as 0.
+export interface PostNumbers { views?: number; reach?: number; interactions?: number; likes?: number; comments?: number; shares?: number; saves?: number; blank?: 'boosted' | 'unchecked' }
 export function postNumbers(platform: string, m: Partial<Record<string, number>> | null | undefined): PostNumbers {
   const x = m ?? {}
   if (platform !== 'facebook') return { views: x.views, reach: x.reach, interactions: x.total_interactions, likes: x.likes, comments: x.comments, shares: x.shares, saves: x.saved }
-  const parts = [x.reactions, x.comments, x.shares]
-  return { views: x.post_media_view, reach: x.post_total_media_view_unique, interactions: parts.every((v) => v == null) ? undefined : parts.reduce<number>((s, v) => s + (v ?? 0), 0), likes: x.reactions, comments: x.comments, shares: x.shares }
+  const ads = x.post_media_view_ads
+  if (ads == null) return { blank: 'unchecked' }
+  const views = x.post_media_view == null ? undefined : x.post_media_view - ads
+  if (ads > 0) return { views, blank: 'boosted' }
+  return { views, reach: x.post_total_media_view_unique, interactions: (x.reactions ?? 0) + (x.comments ?? 0) + (x.shares ?? 0), likes: x.reactions, comments: x.comments, shares: x.shares }
+}
+
+// One line of api_organic_post_totals (migration 0030): the posts of one account, or of one account on one day. *_n = posts behind that sum.
+export type PostSum = { object_id: string; day: string | null; posts: number; unchecked: number } & Record<PostKey, number | null> & Record<`${PostKey}_n`, number>
+export type PostTotal = Omit<PostSum, 'object_id' | 'day'>
+export function addUp(rows: PostSum[]): PostTotal {
+  const t: PostTotal = { posts: 0, unchecked: 0, views: null, reach: null, interactions: null, views_n: 0, reach_n: 0, interactions_n: 0 }
+  for (const r of rows) {
+    t.posts += r.posts; t.unchecked += r.unchecked
+    for (const k of POST_KEYS) { t[`${k}_n`] += r[`${k}_n`]; if (r[k] != null) t[k] = (t[k] ?? 0) + r[k]! }
+  }
+  if (!t.posts) for (const k of POST_KEYS) t[k] = 0 // no posts is a real 0; posts without a number stay unknown
+  return t
+}
+// The same number for the period before, only when every post of both periods is counted.
+export const beforeOf = (now: PostTotal, was: PostTotal | null | undefined, k: PostKey): number | undefined =>
+  (was && was.posts > 0 && now.posts > 0 && was[`${k}_n`] === was.posts && now[`${k}_n`] === now.posts ? was[k] ?? undefined : undefined)
+// Day lines as rows for the graph. A day without posts has no row, so it stays an empty slot.
+export const postDays = (rows: PostSum[]): OrgDay[] => rows.flatMap((r) => (['posts', ...POST_KEYS] as const)
+  .flatMap((metric) => (r.day && r[metric] != null ? [{ date: r.day, metric, value: r[metric]! }] : [])))
+// The smallest range of the sync that reaches back to a date, for reading its posts again.
+export const syncRange = (from: string, today: string): string => {
+  const days = (Date.parse(today) - Date.parse(from)) / 864e5
+  return [30, 90, 180, 365].map((n) => [n, `last_${n}`] as const).find(([n]) => days <= n)?.[1] ?? 'lifetime'
 }
