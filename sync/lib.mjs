@@ -195,18 +195,23 @@ export function igAdValues(data) {
 // The part of a Page's daily views that came from ads: page_media_view split by is_from_ads -> [{date, value}].
 // A day is marked with the day after, like every Page number. Meta leaves out a part that is zero, so a day with only the
 // other part has 0 ad views, and a day with no part at all is not reported here.
+const adParts = (v) => (v.value && typeof v.value === 'object' ? Object.entries(v.value) : [[v.is_from_ads, v.value]])
+  .filter(([from, value]) => from !== undefined && typeof value === 'number').map(([from, value]) => [/^(1|true)$/i.test(String(from)), value]);
 export function pageAdDays(data) {
   const days = new Map();
   for (const m of data ?? []) for (const v of m.values ?? []) {
     if (!v.end_time) continue;
     const date = addDays(v.end_time.slice(0, 10), -1);
-    const parts = v.value && typeof v.value === 'object' ? Object.entries(v.value) : [[v.is_from_ads, v.value]];
-    for (const [from, value] of parts) {
-      if (from === undefined || typeof value !== 'number') continue;
-      days.set(date, (days.get(date) ?? 0) + (/^(1|true)$/i.test(String(from)) ? value : 0));
-    }
+    for (const [ad, value] of adParts(v)) days.set(date, (days.get(date) ?? 0) + (ad ? value : 0));
   }
   return [...days].map(([date, value]) => ({ date, value }));
+}
+
+// The part of one Facebook post's views that came from ads: post_media_view split by is_from_ads.
+// undefined = Meta gave no split, which must never be read as "no ads".
+export function postAdViews(data) {
+  const parts = (data ?? []).flatMap((m) => m.values ?? []).flatMap(adParts);
+  return parts.length ? parts.reduce((s, [ad, value]) => s + (ad ? value : 0), 0) : undefined;
 }
 
 // The still picture of an Instagram post. A video has a thumbnail; a carousel that starts with a video has no still picture.

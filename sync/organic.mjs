@@ -3,7 +3,7 @@
 // business account. Everything is fetched except accounts marked lost (directly or through a lost client).
 // Meta keeps renaming and retiring organic metrics, so metrics are asked for in one call and, if Meta rejects
 // the list, one at a time: a retired metric is skipped and logged instead of failing the whole account.
-import { addDays, dayIn, daysToRead, flattenDaily, igAdValues, igPicture, lifetimeValues, pageAdDays, pool, rangeFor, totalValues, windows, logId } from './lib.mjs';
+import { addDays, dayIn, daysToRead, flattenDaily, igAdValues, igPicture, lifetimeValues, pageAdDays, pool, postAdViews, rangeFor, totalValues, windows, logId } from './lib.mjs';
 
 const PAGE_DAILY = [
   'page_follows', 'page_daily_follows_unique', 'page_daily_unfollows_unique',
@@ -120,6 +120,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     return out;
   };
   // Posts already stored with their insights, older than 30 days, are not read again (their numbers no longer move).
+  // A Facebook post without its ad part is read again when it is inside the chosen range, because the portal shows posts without ads.
   const INSIGHT_KEYS = ['reach', 'views', 'post_media_view', 'post_impressions_unique'];
   const storedDone = async (o) => {
     const done = new Set();
@@ -128,7 +129,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     for (let from = 0; ; from += 1000) {
       const { data, error } = await db.from('api_organic_posts').select('post_id,created_at,metrics').eq('platform', o.platform).eq('object_id', o.object_id).range(from, from + 999);
       if (error || !data?.length) break;
-      for (const r of data) if (r.created_at < cutoff && INSIGHT_KEYS.some((k) => r.metrics && k in r.metrics)) done.add(r.post_id);
+      for (const r of data) if (r.created_at < cutoff && INSIGHT_KEYS.some((k) => r.metrics && k in r.metrics) && !('post_media_view' in r.metrics && !('post_media_view_ads' in r.metrics))) done.add(r.post_id);
       if (data.length < 1000) break;
     }
     return done;
@@ -322,6 +323,14 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     await checkPictures('facebook', posts.map((p) => p.full_picture));
     const rows = await pool(posts, 4, async (p) => {
       const m = lifetimeValues(await insights('fbpost', p.id, FB_POST, { period: 'lifetime' }, o.token));
+      // Facebook counts boosts in a post's views. The ad part is saved beside it. Instagram's post numbers never include ads.
+      if (m.post_media_view === 0) m.post_media_view_ads = 0;
+      else if (m.post_media_view > 0) {
+        const split = await insights('fbpost_ads', p.id, ['post_media_view'], { period: 'lifetime', breakdown: 'is_from_ads' }, o.token);
+        const ads = postAdViews(split);
+        if (ads !== undefined) m.post_media_view_ads = Math.min(ads, m.post_media_view);
+        note(`facebook post, ad part ${ads === undefined ? `unknown (${split.length} metrics, keys ${Object.keys(split[0]?.values?.[0] ?? split[0] ?? {}).sort().join('+')})` : ads > m.post_media_view ? 'ABOVE the total' : ads > 0 ? 'inside the total' : 'zero'}`);
+      }
       m.shares = p.shares?.count ?? 0;
       m.comments = p.comments?.summary?.total_count ?? 0;
       m.reactions = p.reactions?.summary?.total_count ?? 0;
