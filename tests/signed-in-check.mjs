@@ -24,13 +24,12 @@ for (let n = 1; n <= 200; n++) {
   add('1002', 'b1', 50, 4, 'offsite_conversion.fb_pixel_custom'); // a goal without a name of its own
   add('1005', 'e1', 777, 1, 'lead'); add('1006', 'f1', 333, 1, 'lead');
 }
-// Organic: one Page and one Instagram account of Alpha, one Instagram account of Echo. Views always include ads; '<metric>_ads' is the ad part.
+// Organic: one Page and one Instagram account of Alpha, one Instagram account of Echo. Only posts count, never the daily account numbers.
 const ORG = [['instagram', 'ig1', '@alpha', 'c1'], ['facebook', 'fb1', 'Alpha Page', 'c1'], ['instagram', 'ig5', '@echo', 'c5']];
-const ODAYS = [], OPOSTS = [];
-for (const [platform, object_id] of ORG) for (let n = 1; n <= 70; n++) {
-  const v = platform === 'facebook' ? { page_media_view: 1000, page_media_view_ads: 900, page_post_engagements: 7, page_video_views: 3 } : { reach: 80, views: 500, views_ads: 460, total_interactions: 9, total_interactions_ads: 4 };
-  for (const [metric, value] of Object.entries(v)) ODAYS.push({ platform, object_id, date: day(n), metric, value });
-}
+const OPOSTS = [];
+// Facebook: one post without ads, one boosted (900 of 1,000 views from the ad), one never checked for ads.
+for (const [i, ads] of [0, 900, undefined].entries()) OPOSTS.push({ platform: 'facebook', object_id: 'fb1', post_id: `f${i}`, caption: `Page post ${i}`, permalink: null, created_at: `${day(i + 2)}T06:00:00Z`, media_type: 'added_photos',
+  metrics: { post_media_view: 1000, post_total_media_view_unique: 700, reactions: 30, comments: 4, shares: 2, ...(ads === undefined ? {} : { post_media_view_ads: ads }) } });
 const LINKS = { ok: 'https://scontent.cdninstagram.com/ok.jpg?oe=1', dead: 'https://scontent.cdninstagram.com/dead.jpg?oe=1' };
 for (let i = 0; i < 14; i++) OPOSTS.push({ platform: 'instagram', object_id: 'ig1', post_id: `p${i}`, caption: `Post number ${i}`, permalink: `https://www.instagram.com/p/code${i}/`, created_at: `${day(i + 2)}T06:00:00Z`, media_type: ['IMAGE', 'REELS', 'CAROUSEL_ALBUM'][i % 3], picture: i === 1 ? LINKS.dead : LINKS.ok, metrics: { views: 120345, reach: 98765, likes: 41, comments: 17, shares: 5, saved: 2, total_interactions: 65 } });
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': '*' };
@@ -70,18 +69,24 @@ function fakeServer(world) {
     const pages = ORG.filter((o) => !own || own.includes(o[3])), mine = (x) => pages.some((o) => o[1] === x.object_id);
     if (t === 'api_organic_accounts') return send(pages.map(([platform, object_id, name]) => ({ platform, object_id, name, followers: 1200, last_error: null, synced_at: world.readAt || new Date().toISOString() })));
     if (t === 'organic_links') return send(pages.map(([platform, object_id, , client_id]) => ({ platform, object_id, client_id })));
-    if (t === 'rpc/api_organic_totals') {
-      const b = JSON.parse(q.postData()), sum = {};
-      for (const x of (world.days || ODAYS).filter((y) => mine(y) && y.platform === b.p_platform && b.p_metrics.includes(y.metric) && y.date >= b.p_from && y.date <= b.p_to)) { const k = `${x.object_id}|${x.metric}`; sum[k] = (sum[k] || 0) + x.value; }
-      return send(Object.entries(sum).map(([k, total]) => ({ object_id: k.split('|')[0], metric: k.split('|')[1], total })));
+    if (t === 'rpc/api_organic_post_totals') { // the same rules as migration 0030
+      const b = JSON.parse(q.postData()), g = new Map(), fb = b.p_platform === 'facebook';
+      for (const x of OPOSTS.filter((y) => mine(y) && y.platform === b.p_platform && (!b.p_object || y.object_id === b.p_object) && y.created_at.slice(0, 10) >= b.p_from && y.created_at.slice(0, 10) <= b.p_to)) {
+        const d = b.p_object ? x.created_at.slice(0, 10) : null, k = `${x.object_id}|${d}`, m = x.metrics, ads = m.post_media_view_ads;
+        const r = g.get(k) || { object_id: x.object_id, day: d, posts: 0, unchecked: 0, views: null, reach: null, interactions: null, views_n: 0, reach_n: 0, interactions_n: 0 }; g.set(k, r);
+        r.posts++; if (fb && ads == null) r.unchecked++;
+        const v = fb ? { views: ads == null ? null : m.post_media_view - ads, reach: ads === 0 ? m.post_total_media_view_unique : null, interactions: ads === 0 ? m.reactions + m.comments + m.shares : null } : { views: m.views, reach: m.reach, interactions: m.total_interactions };
+        for (const [n, y] of Object.entries(v)) if (y != null) { r[n] = (r[n] || 0) + y; r[`${n}_n`]++; }
+      }
+      return send([...g.values()]);
     }
-    if (t === 'api_organic_daily' || t === 'api_organic_posts') {
-      const posts = t.endsWith('posts'), cols = (S.get('select') || '').split(',');
+    if (t === 'api_organic_posts') {
+      const cols = (S.get('select') || '').split(',');
       if (world.oldTable && cols.includes('picture')) return send({ code: '42703', message: 'column api_organic_posts.picture does not exist' }, {}, 400);
-      let x = (posts ? OPOSTS : world.days || ODAYS).filter(mine);
+      let x = OPOSTS.filter(mine);
       for (const [k, v] of S) {
         if (['select', 'order', 'offset', 'limit'].includes(k)) continue;
-        const [, op, a] = /^(eq|in|gte|lte)\.(.*)$/.exec(v), at = (y) => (k === 'created_at' ? Date.parse(y[k]) : y[k]), w = k === 'created_at' ? Date.parse(a) : a;
+        const [, op, a] = /^(eq|in|gte|lte)\.(.*)$/.exec(v), at = (y) => (k === 'created_at' ? Date.parse(y[k]) : k.startsWith('metrics->>') ? y.metrics[k.slice(10)] : y[k]), w = k === 'created_at' ? Date.parse(a) : a;
         x = x.filter((y) => (op === 'eq' ? String(at(y)) === a : op === 'in' ? a.slice(1, -1).split(',').map((z) => z.replace(/"/g, '')).includes(y[k]) : op === 'gte' ? at(y) >= w : at(y) <= w));
       }
       const o = +(S.get('offset') || 0), pg = x.slice(o, o + +(S.get('limit') || 1000)), h = { 'content-range': `${pg.length ? `${o}-${o + pg.length - 1}` : '*'}/${x.length}` };
@@ -170,25 +175,27 @@ const TESTS = {
   'a stopped ad account is announced once the database can say so': async () => {
     const c = await visit({ migrated: true }), p = await login(c, 'ben'); assert.match(await text(p, '.status-line'), /Echo.*waiting for a payment/s);
   },
-  'organic views leave ads out, and headline, card, graph and list agree': async () => {
+  'organic numbers are the posts added up, and card, headline, graph, list and boxes agree': async () => {
     const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-go=social]');
-    // 30 days, Instagram 500 - 460 = 40 a day, Page 1000 - 900 = 100 a day
-    const all = await text(p, '.kpis .kpi:nth-child(2)'); assert.match(all, /4,200/); assert.match(all, /Without ads/); assert.match(all, /Ads added 40,800 more/); assert.match(all, /About the same/);
-    assert.match(await text(p, '[data-socopen=ig1]'), /1,200 views/); assert.match(await text(p, '[data-socopen=fb1]'), /3,000 views/);
-    await go(p, '[data-socopen=ig1]');
-    assert.match(await text(p, '.story h2'), /^1,200 views without ads, the same as/); assert.match(await text(p, '.kpis .kpi:nth-child(2)'), /1,200/); assert.match(await text(p, '.ob-read'), /1,200/);
-    assert.match(await text(p, '.kpis .kpi:nth-child(4)'), /150/); assert.equal(await p.locator('.obars i').count(), 30);
-    await go(p, '[data-orgmetric=ad_views]'); assert.match(await text(p, '.ob-read'), /13,800/);
-    assert.deepEqual(p.errs, []);
+    const all = await text(p, '.kpis .kpi:nth-child(2)'); assert.match(all, /16,85,930/); assert.match(all, /From 16 of 17 posts/);
+    assert.match(await text(p, '[data-socopen=ig1]'), /16,84,830 views from 14 posts/); assert.match(await text(p, '[data-socopen=fb1]'), /1,100 views from 3 posts/);
+    assert.doesNotMatch(await text(p), /ads (added|included)|views from ads|video views/i);
+    await go(p, '[data-socopen=ig1]'); assert.match(await text(p, '.story h2'), /^16,84,830 views from 14 posts/);
+    for (const [n, v] of [[2, /16,84,830/], [3, /13,82,710/], [4, /910/]]) assert.match(await text(p, `.kpis .kpi:nth-child(${n})`), v);
+    assert.match(await text(p, '.ob-read'), /16,84,830/); assert.equal(await p.locator('.obars i').count(), 30); assert.equal(await p.locator('.obars i.none').count(), 16);
+    await go(p, '[data-orgmetric=reach]'); assert.match(await text(p, '.ob-ax'), /98,765/); assert.deepEqual(p.errs, []);
   },
-  'a few old days do not make a short history look complete': async () => {
-    // What the live table looked like: views saved for 13 days, plus old rows from two years ago, and no ad part yet.
-    const days = ODAYS.filter((x) => !x.metric.endsWith('_ads') && (x.metric === 'reach' || x.platform === 'facebook' || x.date >= day(13)));
-    for (let n = 700; n < 726; n++) days.push({ platform: 'instagram', object_id: 'ig1', date: day(n), metric: 'views', value: 0 });
-    const c = await visit({ days }), p = await login(c, 'ann'); await go(p, '[data-go=social]');
-    const v = await text(p, '.kpis .kpi:nth-child(2)'); assert.match(v, /13 of 30 days saved/); assert.doesNotMatch(v, /%|About the same|Without ads/);
-    await go(p, '[data-socopen=ig1]'); const h = await text(p, '.story h2'); assert.match(h, /^6,500 views in the 13 saved days$/); assert.match(await text(p, '.story'), /include people who saw an ad/);
-    assert.equal(await p.locator('.obars i').count(), 30); assert.equal(await p.locator('.obars i.none').count(), 17);
+  'a boosted Facebook post shows its views without the ad, and an unchecked one nothing': async () => {
+    const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-go=social]'); await go(p, '[data-socopen=fb1]');
+    for (const [n, v] of [[2, /1,100/], [3, /700/], [4, /36/]]) assert.match(await text(p, `.kpis .kpi:nth-child(${n})`), v);
+    assert.match(await text(p, '.kpis .kpi:nth-child(3)'), /From 1 of 3 posts/);
+    assert.deepEqual(await p.locator('.ptile').evaluateAll((l) => l.map((e) => [...e.querySelectorAll('dd')].map((x) => x.innerText).join(' '))), ['1,000 700 36', '100 — —', '— — —']);
+    const note = await text(p, '.story'); assert.match(note, /1 Facebook post is not counted yet/); assert.match(note, /1 Facebook post was also run as an ad/); assert.doesNotMatch(note, /Check now/);
+    const b = await login(await visit(), 'boss'); await go(b, '[data-go=social]'); assert.match(await text(b), /Check now/);
+  },
+  'dates without posts say so instead of showing old numbers': async () => {
+    const c = await visit(), p = await login(c, 'ben'); await go(p, '[data-go=social]'); assert.match(await text(p, '.kpis .kpi:nth-child(2)'), /No posts in these dates/);
+    await go(p, '[data-socopen=ig5]'); assert.match(await text(p, '.story'), /No posts were published in these dates/); assert.deepEqual(p.errs, []);
   },
   'every post box has its picture and all its numbers': async () => {
     const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-go=social]'); await go(p, '[data-socopen=ig1]');
@@ -199,7 +206,7 @@ const TESTS = {
     assert.equal(await p.locator('.peek').count(), 0); assert.deepEqual(p.errs, []);
   },
   'posts still load before the picture column exists': async () => {
-    const c = await visit({ oldTable: true }), p = await login(c, 'ann'); await go(p, '[data-go=social]'); assert.equal(await p.locator('.ptile').count(), 3);
+    const c = await visit({ oldTable: true }), p = await login(c, 'ann'); await go(p, '[data-go=social]'); assert.equal(await p.locator('.ptile').count(), 4);
     await go(p, '[data-socopen=ig1]'); assert.equal(await p.locator('.ptile').count(), 12); assert.equal(await p.locator('.ptile img').count(), 0);
   },
   'signing out leaves nothing behind': async () => {

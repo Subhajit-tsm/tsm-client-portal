@@ -73,11 +73,19 @@ add('a page keeps its place when something is pressed', ['phone 390', 'iPad 820'
   assert.ok(Math.abs(await p.evaluate(() => scrollY) - 500) < 260, 'the page jumped');
   assert.equal(await p.evaluate(() => document.activeElement?.dataset.metric), 'spend', 'focus was lost');
 });
-add('posts are boxes side by side, two on a phone and three from an iPad', ALL, 'client', async (p, n) => {
+add('posts are boxes side by side, two on a phone, three on an iPad, four on a laptop', ALL, 'client', async (p, n) => {
   await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(400);
   await p.evaluate(() => document.querySelector('[data-socopen]').click()); await p.waitForTimeout(400);
   const [cols, cut, wide] = await p.evaluate(() => { const g = document.querySelector('.pgrid'); return [getComputedStyle(g).gridTemplateColumns.split(' ').length, [...g.querySelectorAll('dl,ul,dl div')].filter((e) => e.scrollWidth > e.clientWidth + 1).length, document.documentElement.scrollWidth <= document.documentElement.clientWidth]; });
-  assert.equal(cols, SIZES[n][0] <= 640 ? 2 : 3); assert.equal(cut, 0, 'numbers are cut off'); assert.ok(wide);
+  assert.equal(cols, SIZES[n][0] <= 640 ? 2 : SIZES[n][0] < 1280 ? 3 : 4); assert.equal(cut, 0, 'numbers are cut off'); assert.ok(wide);
+});
+add('social numbers are the posts added up, with no ad numbers', ['phone 390', 'desktop'], 'client', async (p) => {
+  await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(400);
+  await p.evaluate(() => document.querySelector('[data-socopen=demo-fb]').click()); await p.waitForTimeout(400);
+  while (await p.locator('[data-postsmore]').count()) { await p.evaluate(() => document.querySelector('[data-postsmore]').click()); await p.waitForTimeout(150); }
+  const [cards, posts, blank] = await p.evaluate(() => { const n = (e) => Number(e.innerText.replace(/,/g, '')) || 0; return [[...document.querySelectorAll('.kpis .kpi-val')].slice(1).map(n), [1, 2, 3].map((i) => [...document.querySelectorAll(`.ptile dl div:nth-child(${i}) dd`)].reduce((s, e) => s + n(e), 0)), [...document.querySelectorAll('.ptile dd')].filter((e) => e.innerText === '—').length]; });
+  assert.deepEqual(cards, posts); assert.equal(blank, 2, 'the boosted post shows its reach or interactions');
+  assert.doesNotMatch(await p.locator('main').innerText(), /ads (added|included)|views from ads|video views/i);
 });
 add('Back returns from one social page to the list', ['phone 390', 'desktop'], 'client', async (p) => {
   await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(400);

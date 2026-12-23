@@ -72,7 +72,7 @@ How the dashboard picks numbers (`src/data.ts`):
 - Owner-only SQL override (SQL editor only): `begin; set local tsm.client_admin = 'on'; ... ; commit;`
 
 - **Database changes:** write them as a new numbered file in `supabase/migrations/`
-  (the next one is `0030_...sql`). Show the SQL and get a yes before applying it to the live project.
+  (the next one is `0031_...sql`). Show the SQL and get a yes before applying it to the live project.
   Never write to `meta_daily_insights` directly; the guard trigger rejects it anyway.
 - **Read-only checks:** SELECT queries through the Supabase MCP are fine without asking.
 - **Secrets:** only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` go in `.env.local`.
@@ -131,17 +131,21 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Done
 
+- 23 Dec 2026 (branch `feat/organic-posts-only`): Organic shows ONLY posts, by owner decision: Views, Reach and Interactions are the sum of the posts published in the chosen dates, without ads. This replaces the daily account numbers and the "Ads included" wording described below; the sync still saves those, the portal no longer reads them.
+  Rules in `src/social-rules.ts` and migration `0030_post_totals.sql` (function `api_organic_post_totals`): keep both the same. Instagram post numbers never include ads (Meta docs). Facebook post views do: the sync saves the ad part as `metrics.post_media_view_ads`.
+  Meta gives no ad part for a Facebook post's reach, likes, comments and shares, so a boosted post shows "—" there. A post without `post_media_view_ads` was never checked and counts nowhere. The old sync on `main` rewrites the last 30 days without that field, so Facebook goes blank again until `main` has this sync.
+  Two dev servers at once fail with "database is locked": run `npm run test:ui` with `BASE=` when a server already runs.
 - 23 Dec 2026 (branch `feat/organic-improvements`, NOT merged, stacked on `feat/rollout-improvements`): Organic audit in `docs/ORGANIC-AUDIT-2026-12-23.md`.
   Meta's Page and Instagram views INCLUDE ADS (usually most of them). The sync now saves the ad part as `<metric>_ads` in `api_organic_daily`; the portal subtracts it only when it is known for every day in the range (`withoutAds`, `groupCover` in `src/social-rules.ts`), otherwise it says "Ads included".
   Never judge how much is saved from the first saved day: count rows (`countSavedDays`). Old backfill rows from Dec 2024 made every range look complete. Meta's day ends about 1:30 pm IST, so "yesterday" is final only after the 3:45 pm organic run.
-  Posts are boxes with pictures: address in `api_organic_posts.picture` (migration `0029_post_pictures.sql`, NOT APPLIED, optional), good for about 4 days; without it the official embed loads in the box (`src/post-preview.ts`). The hover preview is gone.
+  Posts are boxes with pictures: address in `api_organic_posts.picture` (migration `0029_post_pictures.sql`, APPLIED 23 Dec 2026), good for about 4 days; without it the official embed loads in the box (`src/post-preview.ts`). The hover preview is gone.
 - 22 Dec 2026 (branch `feat/rollout-improvements`, NOT merged; it contains `audit/rollout-readiness`): phone and iPad rework, see `docs/UI-UX-AUDIT-2026-12-22.md`.
   Separate read-only server `tsm-client-portal-preview` (`npm run deploy:preview`): live data, every write blocked in `src/read-only.ts`; a new database read function must be added to `READ_RPC` there.
   Client page: `summaryText`, `mainKind` and `monthRows` in `src/report-rules.ts`. Never add leads and chats into one number. Staff "Client view" = `state.present`; anything new on the client page or Social must hide staff parts when it is on.
   One date range for the whole visit (it was per page before). Dates can never include today: numbers end yesterday, by owner decision.
   Never put `backdrop-filter`, `filter` or `transform` on `.topbar` itself: it traps the phone's date sheet inside the bar. The blur is on `.topbar::before`.
   Instagram marks a day with that day itself, Pages with the day after (`flattenDaily` shift). Reach saved before this fix is one day early: after merging run meta-sync once with scope organic, range lifetime, reread on.
-  Migration `0028_rollout_safety.sql` is NOT APPLIED; the portal works without it. `npm run test:ui` taps through the demo on 10 screen sizes (needs Chrome); it also runs on pull requests.
+  Migration `0028_rollout_safety.sql` APPLIED 23 Dec 2026 (Sam approved): an admin reads only assigned clients. `npm run test:ui` taps through the demo on 10 screen sizes (needs Chrome); it also runs on pull requests.
 - 22 Dec 2026 (branch `audit/rollout-readiness`, NOT merged): rollout test and plan in `docs/ROLLOUT-READINESS-2026-12-22.md`. The sync takes each campaign's result from Meta's own `results` field (`resultOf` in `sync/lib.mjs`);
   the old fixed list is only a fallback. After merging: dry run, deploy, then re-fetch ads for `lifetime`, and merge `dev` and `main` the same day, because the schedule runs `main` and Refresh runs `dev`.
   "This month" ends yesterday (`src/report-rules.ts`). The report email holds only the client on screen. Sync logs are public: print `logId()`, never names.
