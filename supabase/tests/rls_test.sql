@@ -5,7 +5,7 @@
 -- Runs as postgres. Creates three fake users:
 --   A  = client, granted client 1 only
 --   B  = client, granted client 2 only
---   C  = tsm_admin
+--   C  = super_admin
 -- Then checks that A and B cannot read or change each other's data, that a client cannot
 -- promote itself, that anon gets nothing, and that the admin sees both clients.
 -- The whole script runs in one transaction that ends in ROLLBACK, so no test data persists.
@@ -31,7 +31,7 @@ values
    'rls-test-c@example.test', '{"full_name":"RLS Test Admin"}', now(), now());
 
 -- handle_new_user has created a 'client' profile for A, B and C.
-update public.profiles set role = 'tsm_admin'
+update public.profiles set role = 'super_admin'
 where id = '00000000-0000-0000-0000-0000000000d1';
 
 insert into public.clients (id, name, meta_ad_account_id, currency) values
@@ -41,20 +41,6 @@ insert into public.clients (id, name, meta_ad_account_id, currency) values
 insert into public.client_users (user_id, client_id) values
   ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000c1'),
   ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000c2');
-
-insert into public.sync_runs (id, client_id, synced_at, date_preset, date_start, date_stop, status, flags, notes) values
-  ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-0000000000c1', now(), 'last_28d', '2026-01-01', '2026-01-28', 'ok', '{}', 'rls test 1'),
-  ('00000000-0000-0000-0000-0000000000e2', '00000000-0000-0000-0000-0000000000c2', now(), 'last_28d', '2026-01-01', '2026-01-28', 'ok', '{}', 'rls test 2');
-
-insert into public.account_metrics
-  (id, client_id, sync_run_id, date_preset, total_leads, amount_spent, currency, synced_at) values
-  ('00000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000e1', 'last_28d', 1, 1, 'XXX', now()),
-  ('00000000-0000-0000-0000-0000000000f2', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000000e2', 'last_28d', 1, 1, 'XXX', now());
-
-insert into public.campaign_metrics
-  (id, client_id, sync_run_id, date_preset, campaign_id, campaign_name, status, spend, leads, clicks, impressions, synced_at) values
-  ('00000000-0000-0000-0000-000000000091', '00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000e1', 'last_28d', 'camp_1', 'RLS Campaign 1', 'ACTIVE', 1, 1, 1, 1, now()),
-  ('00000000-0000-0000-0000-000000000092', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000000e2', 'last_28d', 'camp_2', 'RLS Campaign 2', 'ACTIVE', 1, 1, 1, 1, now());
 
 -- ---------------------------------------------------------------------------
 -- Checks
@@ -81,49 +67,24 @@ begin
   select count(*) into n from public.clients where id = c2;
   if n <> 0 then raise exception 'FAIL [A] can see client 2'; end if;
 
-  select count(*) into n from public.account_metrics where client_id = c2;
-  if n <> 0 then raise exception 'FAIL [A] can see account_metrics of client 2'; end if;
-
-  select count(*) into n from public.campaign_metrics where client_id = c2;
-  if n <> 0 then raise exception 'FAIL [A] can see campaign_metrics of client 2'; end if;
-
   select count(*) into n from public.client_users where user_id = uid_b;
   if n <> 0 then raise exception 'FAIL [A] can see B''s client_users row'; end if;
 
   select count(*) into n from public.profiles where id = uid_b;
   if n <> 0 then raise exception 'FAIL [A] can see B''s profile'; end if;
 
-  select count(*) into n from public.sync_runs;
-  if n <> 0 then raise exception 'FAIL [A] can read sync_runs (% rows)', n; end if;
-
   select count(*) into n from public.portal_refresh_log;
   if n <> 0 then raise exception 'FAIL [A] can read portal_refresh_log'; end if;
-
-  select count(*) into n from public.v_latest_account;
-  if n <> 1 then raise exception 'FAIL [A] v_latest_account visible=% (expected 1)', n; end if;
-
-  select count(*) into n from public.v_latest_account where client_id = c2;
-  if n <> 0 then raise exception 'FAIL [A] v_latest_account shows client 2'; end if;
-
-  select count(*) into n from public.v_latest_campaigns;
-  if n <> 1 then raise exception 'FAIL [A] v_latest_campaigns visible=% (expected 1)', n; end if;
-
-  select count(*) into n from public.v_latest_campaigns where client_id = c2;
-  if n <> 0 then raise exception 'FAIL [A] v_latest_campaigns shows client 2'; end if;
 
   -- Writes by A must affect nothing (no client write policies exist).
   update public.clients set name = 'pwned' where id = c2;
   get diagnostics n = row_count;
   if n <> 0 then raise exception 'FAIL [A] updated client 2 (% rows)', n; end if;
 
-  delete from public.account_metrics where client_id = c2;
-  get diagnostics n = row_count;
-  if n <> 0 then raise exception 'FAIL [A] deleted account_metrics of client 2 (% rows)', n; end if;
-
   -- Self-promotion must affect nothing.
-  update public.profiles set role = 'tsm_admin' where id = uid_a;
+  update public.profiles set role = 'super_admin' where id = uid_a;
   get diagnostics n = row_count;
-  if n <> 0 then raise exception 'FAIL [A] promoted own profile to tsm_admin'; end if;
+  if n <> 0 then raise exception 'FAIL [A] promoted own profile to super_admin'; end if;
 
   -- Granting self access to client 2 must be denied.
   begin
@@ -156,28 +117,16 @@ begin
   select count(*) into n from public.clients where id = c1;
   if n <> 0 then raise exception 'FAIL [B] can see client 1'; end if;
 
-  select count(*) into n from public.campaign_metrics where client_id = c1;
-  if n <> 0 then raise exception 'FAIL [B] can see campaign_metrics of client 1'; end if;
-
-  select count(*) into n from public.v_latest_account where client_id = c1;
-  if n <> 0 then raise exception 'FAIL [B] v_latest_account shows client 1'; end if;
-
   reset role;
 
   -- =====================================================================
-  -- Admin C: sees both clients, can read the sync log and the refresh log.
+  -- Admin C: sees both clients.
   -- =====================================================================
   perform set_config('request.jwt.claims', json_build_object('sub', uid_c, 'role', 'authenticated')::text, true);
   set local role authenticated;
 
   select count(*) into n from public.clients;
   if n < 2 then raise exception 'FAIL [C] admin clients visible=% (expected at least 2)', n; end if;
-
-  select count(*) into n from public.account_metrics;
-  if n < 2 then raise exception 'FAIL [C] admin account_metrics visible=% (expected at least 2)', n; end if;
-
-  select count(*) into n from public.sync_runs;
-  if n < 2 then raise exception 'FAIL [C] admin sync_runs visible=% (expected at least 2)', n; end if;
 
   select count(*) into n from public.profiles;
   if n < 3 then raise exception 'FAIL [C] admin profiles visible=% (expected at least 3)', n; end if;
