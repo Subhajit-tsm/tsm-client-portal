@@ -155,7 +155,7 @@ const state: any = {
   metric: 'leads',
   q: '',
   filter: 'all',
-  campGoal: 'all', graphKind: '', // result type chosen for the campaign list and for the graph; ignored when the account has none of it
+  goal: '', // result card picked on a client page: the graph and the campaign list follow it. Ignored when the account has none of it
   campFilter: 'all', // campaign status filter on a client page: all | active | paused | notactive | archived | deleted
   projOpen: true,
   metaOpen: true,
@@ -444,7 +444,8 @@ function mergeKinds(lists: any[][]) {
   return [...m.values()].sort((a, b) => b.results - a.results);
 }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const KIND_ICON: Record<string, string> = { lead: 'lead', registration: 'lead', conversation: 'message', call: 'call' };
+const KIND_ICON: Record<string, string> = { lead: 'lead', registration: 'lead', conversation: 'message', call: 'call', reach: 'reach', video_view: 'eye', engagement: 'heart', page_view: 'house', link_click: 'cpc', profile_visit: 'people', fb_visit: 'post' };
+const kindName = (k: any) => (k.key === 'result' ? 'Other ads' : cap(k.plural));
 // Wording for a headline: the one kind when it is the only one, else generic outcome wording.
 function nounFor(kinds: any[]) {
   if (kinds.length === 1) {
@@ -1136,28 +1137,32 @@ function viewClient() {
   const status = clientBanner(a, own) || (admin ? { icon: 'done', html: a.last_sync_at ? `<b>Updated ${fmtDT(a.last_sync_at)}.</b>${knownLast ? ` Last day with ads: ${fmtDY(parseISO(knownLast))}.` : ''}` : '<b>No update recorded yet</b> for this account.' } : null);
 
   const allCamps = campaignsOf(d.cur);
-  const goal = kindRows.some((k: any) => k.key === state.campGoal) ? state.campGoal : 'all';
-  const goalCamps = goal === 'all' ? allCamps : allCamps.filter((x: any) => x.goals.includes(goal));
+  const goal = kindRows.length > 1 ? kindRows.find((k: any) => k.key === state.goal) : undefined;
+  const goalCamps = goal ? allCamps.filter((x: any) => x.goals.includes(goal.key)) : allCamps;
   const bucketCount: Record<string, number> = { all: goalCamps.length, active: 0, paused: 0, archived: 0, deleted: 0, notactive: 0 };
   for (const x of goalCamps) { const b = campaignBucket(a.id, x); bucketCount[b === 'other' ? 'notactive' : b]++; if (b !== 'active' && b !== 'other') bucketCount.notactive++; }
   const CAMP_TONE: Record<string, string> = { active: 'good', paused: 'care', archived: 'bad', deleted: 'bad' };
   const chips = CAMP_FILTERS.filter(([k]) => k === 'all' || k === state.campFilter || (bucketCount[k] && bucketCount[k] < goalCamps.length) || (k !== 'notactive' && bucketCount[k]));
   const campSel = chips.length > 1 ? `<div class="st-chips no-print" role="group" aria-label="Filter campaigns by status">${chips.map(([k, l]) => `<button class="press ${CAMP_TONE[k] || ''}" data-campfilter="${k}" aria-pressed="${state.campFilter === k}">${k === 'all' ? '' : '<i aria-hidden="true"></i>'}${l}<b>${bucketCount[k]}</b></button>`).join('')}</div>` : '';
   const campCount = (key: string) => allCamps.filter((x: any) => x.goals.includes(key)).length;
-  const goalSel = kindRows.length > 1 ? `<label class="acct-select no-print"><span class="sr">Show campaigns by result</span><select data-campgoal><option value="all">All results (${allCamps.length})</option>${kindRows.map((k: any) => `<option value="${k.key}" ${goal === k.key ? 'selected' : ''}>${k.key === 'result' ? 'Other ads' : esc(cap(k.plural))} (${campCount(k.key)})</option>`).join('')}</select>${ph('caret-down')}</label>` : '';
   const camps = goalCamps.filter((x: any) => campMatches(state.campFilter, campaignBucket(a.id, x)));
   const campRows = state.more ? camps : camps.slice(0, 5); // short page first, the rest on request
-  // One line per result type. Results of different types are never added together, and each campaign counts only for its own goal.
-  const typeLine = (k: any) => {
-    const p = prevKinds.find((q: any) => q.key === k.key), cn = campCount(k.key);
-    const each = k.nonAdditive ? (k.impr > 0 ? ` · ${inr2(k.spend / k.impr * 1000, cur)} per 1,000 views` : '') : k.results > 0 ? ` · ${inr2(k.spend / k.results, cur)} each` : '';
-    return `<div class="tline"><b>${k.nonAdditive ? '≈ ' : ''}${num(k.results)}</b> <span>${esc(kindWord(k, k.results))}</span><small>${inr(k.spend, cur)} spent${each}</small><small>${cn} ${pl(cn, 'campaign', 'campaigns')}${p?.results > 0 ? ` · was ${num(p.results)}` : ''}</small></div>`;
+  // One card per result type, in the order people meet the ads. Different results are never added together, and each campaign
+  // counts only for its own goal. Radio buttons, so the cards also work by keyboard and stay on paper.
+  const goalCard = (key: string, icon: string, stage: string, name: string, value: string, extra: string, foot: string) =>
+    `<label class="rcard"><input class="sr" type="radio" name="goal" value="${key}" ${key === (goal?.key ?? '') ? 'checked' : ''}>${i3d(icon, 36)}<span class="rname"><small>${stage}</small>${esc(name)}</span><b>${value}</b>${extra}<span class="rfoot">${foot}</span></label>`;
+  const campText = (c: number) => `${c} ${pl(c, 'campaign', 'campaigns')}`;
+  const kindCard = (stage: string) => (k: any) => {
+    const p = prevKinds.find((q: any) => q.key === k.key);
+    const each = k.nonAdditive ? (k.impr > 0 ? `<br>${inr2(k.spend / k.impr * 1000, cur)} per 1,000 views` : '') : k.results > 0 ? `<br>${inr2(k.spend / k.results, cur)} each` : '';
+    return goalCard(k.key, KIND_ICON[k.key] || 'chart', stage, kindName(k), `${k.nonAdditive ? '≈ ' : ''}${num(k.results)}`, p?.results > 0 ? deltaHTML(dlt(k.results, p.results), 'up', num(p.results)) : '', `${inr(k.spend, cur)} · ${campText(campCount(k.key))}${each}`);
   };
-  const stages = stagesOf(kindRows), untyped = kindRows.find((k: any) => k.key === 'result');
-  const typeCard = stages.length && (kindRows.length > 1 || views) ? `<section class="card types"><h2>What your ads brought in</h2><div class="stages">${stages.map((s) => `<div class="stage"><h3>${s.title}</h3>${s.kinds.map(typeLine).join('')}</div>`).join('')}</div>${untyped ? `<p class="note">Other ads: ${inr(untyped.spend, cur)} spent. Meta gave no result for them.</p>` : ''}${kindRows.some((k: any) => k.nonAdditive) ? '<p class="note">≈ People reached is added up day by day, so the same person can count more than once.</p>' : ''}</section>` : '';
+  const untyped = kindRows.find((k: any) => k.key === 'result');
+  const typeCard = kindRows.length > 1 || (views && kindRows.length) ? `<section class="results" aria-label="What your ads brought in"><div class="rhead"><h2>What your ads brought in</h2>${kindRows.length > 1 ? '<p class="no-print">Pick one to see its graph and its ads</p>' : ''}</div><div class="rcards" role="radiogroup" aria-label="Pick a result">
+    ${kindRows.length > 1 ? goalCard('', 'sparkles', 'Everything', 'All ads', inr(t.spend, cur), '', `spent · ${campText(allCamps.length)}`) : ''}${stagesOf(kindRows).map((s) => s.kinds.map(kindCard(s.title)).join('')).join('')}${untyped ? goalCard('result', 'pending', 'No result saved yet', 'Other ads', '—', '', `${inr(untyped.spend, cur)} · ${campText(campCount('result'))}`) : ''}</div>${kindRows.some((k: any) => k.nonAdditive) ? '<p class="note">≈ People reached is added up day by day, so the same person can count more than once.</p>' : ''}</section>` : '';
   const lc = (x: any) => x.lclicks; // never all clicks under the name "link clicks": unknown shows as a dash
   const ctr = (x: any) => pct(x.impr > 0 && x.lclicks != null ? x.lclicks / x.impr : null);
-  const campSection = `<section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Your ads, one by one</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}${camps.length < allCamps.length ? ` of ${allCamps.length}` : ''}, most money first</p></div></div>${goalSel || campSel ? `<div class="camp-tools">${goalSel}${campSel}</div>` : ''}</div>
+  const campSection = `<section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Your ads, one by one${goal ? `: ${esc(kindName(goal))}` : ''}</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}${camps.length < allCamps.length ? ` of ${allCamps.length}` : ''}, most money first${goal ? ` <button class="link-btn press no-print" data-goalall>Show all ads</button>` : ''}</p></div></div>${campSel}</div>
     ${camps.length ? `<div class="tbl-wrap camp-tbl"><table><thead><tr><th>Campaign</th><th>Spent</th><th>Result</th><th>Cost of each</th><th class="wide">Link clicks</th>${admin ? '<th class="wide"><abbr title="Times the ads were shown on a screen">Impressions</abbr></th><th class="wide"><abbr title="Link clicks out of every 100 times shown">Link CTR</abbr></th>' : ''}</tr></thead>
     <tbody>${campRows.map((x: any) => `<tr><td><b style="font-weight:500">${esc(x.name)}</b>${stateBadge(a.id, x)}${acctTag(a, x)}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${costLabel(x, cur)}</td><td class="wide">${num(lc(x))}</td>${admin ? `<td class="wide">${num(x.impr)}</td><td class="wide">${ctr(x)}</td>` : ''}</tr>`).join('')}</tbody></table></div>
     <div class="camp-cards">${campRows.map((x: any) => `<div class="mcard"><div class="mh"><b>${esc(x.name)}${acctTag(a, x)}</b>${stateBadge(a.id, x)}</div><div class="mgrid three">
@@ -1172,9 +1177,7 @@ function viewClient() {
   const data = daysFor(d.cur);
   const series = trendOf(data);
   const late = data.length && data[0].date > R.fromS ? `Data starts ${fmtD(data[0].d)}` : esc(R.label);
-  const onGraph = kindRows.filter((k: any) => k.key !== 'result' && k.results > 0);
-  const graphSel = onGraph.length > 1 || (views && onGraph.length) ? `<label class="acct-select no-print"><span class="sr">Result on the graph</span><select data-graphkind><option value="">All ads</option>${onGraph.map((k: any) => `<option value="${k.key}" ${state.graphKind === k.key ? 'selected' : ''}>${esc(cap(k.plural))}</option>`).join('')}</select>${ph('caret-down')}</label>` : '';
-  const trend = `<section class="card"><div class="card-h"><div class="ttl"><div><h2>${series.weekly ? 'Week by week' : 'Day by day'}<span class="print-in">: ${esc(state.metric === 'spend' ? 'money spent' : state.metric === 'cpl' ? `cost per ${n.s}` : n.p)}</span></h2><p>${late}${series.weekly && graphKindOf(kindRows)?.nonAdditive ? '. Reach is added up day by day' : ''}<span class="touch-only">. Tap the graph to read a day</span></p></div></div>${graphSel}
+  const trend = `<section class="card"><div class="card-h"><div class="ttl"><div><h2>${series.weekly ? 'Week by week' : 'Day by day'}<span class="print-in">: ${esc(state.metric === 'spend' ? 'money spent' : state.metric === 'cpl' ? `cost per ${n.s}` : n.p)}</span></h2><p>${goal && goal.key !== 'result' ? `${esc(kindName(goal))} only, ` : ''}${late}${series.weekly && graphKindOf(kindRows)?.nonAdditive ? '. Reach is added up day by day' : ''}<span class="touch-only">. Tap the graph to read a day</span></p></div></div>
       <div class="seg no-print" role="group" aria-label="What the graph shows">${[['leads', n.P], ['spend', 'Spent'], ['cpl', 'Cost per ' + n.s]].map(([k, l]) => `<button class="press" data-metric="${k}" aria-pressed="${state.metric === k}">${l}</button>`).join('')}</div></div>
       ${!isDemo() && !dailyMode() && data.length <= 1 ? '<p class="empty-note">The graph appears once daily data is synced</p>' : series.rows.length ? `<div class="trend">${trendSVG(series, cur, n)}</div>` : `<p class="empty-note">No ${esc(n.p)} on these days yet, so there is no cost to show.</p>`}</section>`;
   const got = views
@@ -1229,8 +1232,8 @@ let trendW = 640;
 const perMille = (t: any) => (t.impr > 0 ? t.spend / t.impr * 1000 : null);
 // What the client page counts: leads, chats and so on, or views when no campaign was bought for those.
 const nounOf = (rows: DailyRow[]) => { const ks = kindsOf(rows), m = graphKindOf(ks); return !m && viewsOnly(ks) ? { s: '1,000 views', p: 'views', P: 'Views', icon: 'chart' } : { ...nounFor(m ? [m] : []), ...(m?.nonAdditive ? { s: '1,000 views' } : {}) }; };
-// The result on the graph: the one picked in the menu, else the main one.
-const graphKindOf = (ks: any[]) => ks.find((k) => k.key === state.graphKind && k.results > 0) ?? mainKind(ks);
+// The result on the graph: the one picked on the cards, else the main one.
+const graphKindOf = (ks: any[]) => ks.find((k) => k.key === state.goal && k.key !== 'result') ?? mainKind(ks);
 function daysFor(rows: DailyRow[]) {
   const days = dayAgg(rows), ks = kindsOf(rows), m = graphKindOf(ks);
   if (m) {
@@ -1241,7 +1244,7 @@ function daysFor(rows: DailyRow[]) {
       y.results += Number(r.results) || 0; y.spend += Number(r.spend) || 0; y.impr += Number(r.impressions) || 0;
       own.set(r.date, y);
     }
-    const all = m.key !== state.graphKind || !m.results; // "All ads": the main result with all money spent, as on the cards
+    const all = m.key !== state.goal; // "All ads": the main result with all money spent, as on the cards
     return days.map((x) => {
       const y = own.get(x.date) ?? { results: 0, spend: 0, impr: 0 };
       // One person reached costs a few paise, so reach shows the cost per 1,000 views, as everywhere else on the page.
@@ -1327,7 +1330,8 @@ function bindTrend() {
   const draw = () => {
     const w = Math.round(wrap.clientWidth);
     if (!w) return;
-    if (w !== trendW) { trendW = w; wrap.innerHTML = trendSVG(series, cur, n); }
+    const h = Math.max(200, Math.min(360, Math.round(wrap.clientHeight))); // as tall as the card beside it leaves room for
+    if (w !== trendW || h !== TG.H) { trendW = w; TG.H = h; wrap.innerHTML = trendSVG(series, cur, n); }
     const { vals, pts } = trendGeo(series.rows);
     const tip = wrap.querySelector('.tip') as HTMLElement;
     const hit = wrap.querySelector('#hit') as SVGRectElement;
@@ -1350,7 +1354,7 @@ function bindTrend() {
     hit.onpointerleave = (e) => { if (e.pointerType === 'mouse') hide(); }; // after a tap the number stays until the next tap
   };
   draw();
-  new ResizeObserver(() => { if (Math.round(wrap.clientWidth) !== trendW) draw(); }).observe(wrap);
+  new ResizeObserver(() => { draw(); }).observe(wrap);
 }
 
 /* ---------- clients & access ---------- */
@@ -2798,6 +2802,7 @@ document.addEventListener('click', async (e) => {
       .catch((e) => { toast(errMsg(e), 'error'); (b as HTMLButtonElement).disabled = false; });
     return;
   }
+  if (d.goalall !== undefined) { state.goal = ''; state.campFilter = 'all'; render('[name=goal][value=""]'); return; }
   if (d.campfilter) { state.campFilter = d.campfilter; render(); return; }
   if (d.metric) { state.metric = d.metric; render(`[data-metric="${d.metric}"]`); return; }
   if (d.filter) {
@@ -2956,8 +2961,7 @@ document.addEventListener('change', async (e) => {
     if (state.apiFrom <= state.apiTo) { state.orgTotals = {}; loadSocial(); render(); }
     return;
   }
-  if (t.matches('[data-campgoal]')) { state.campGoal = (t as HTMLSelectElement).value; state.campFilter = 'all'; render('[data-campgoal]'); return; }
-  if (t.matches('[data-graphkind]')) { state.graphKind = (t as HTMLSelectElement).value; render('[data-graphkind]'); return; }
+  if (t.matches('[name=goal]')) { const v = (t as HTMLInputElement).value; state.goal = v; state.campFilter = 'all'; render(`[name=goal][value="${v}"]`); return; }
   if (t.matches('[data-acctsel]')) {
     setAccount((t as HTMLSelectElement).value);
     if (state.present) try { sessionStorage.setItem('tsm.present', JSON.stringify([state.clientId, state.accountId])); } catch { /* private mode */ }
