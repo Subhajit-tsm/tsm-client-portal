@@ -24,6 +24,15 @@ for (let n = 1; n <= 200; n++) {
   add('1002', 'b1', 50, 4, 'offsite_conversion.fb_pixel_custom'); // a goal without a name of its own
   add('1005', 'e1', 777, 1, 'lead'); add('1006', 'f1', 333, 1, 'lead');
 }
+// Organic: one Page and one Instagram account of Alpha, one Instagram account of Echo. Views always include ads; '<metric>_ads' is the ad part.
+const ORG = [['instagram', 'ig1', '@alpha', 'c1'], ['facebook', 'fb1', 'Alpha Page', 'c1'], ['instagram', 'ig5', '@echo', 'c5']];
+const ODAYS = [], OPOSTS = [];
+for (const [platform, object_id] of ORG) for (let n = 1; n <= 70; n++) {
+  const v = platform === 'facebook' ? { page_media_view: 1000, page_media_view_ads: 900, page_post_engagements: 7, page_video_views: 3 } : { reach: 80, views: 500, views_ads: 460, total_interactions: 9, total_interactions_ads: 4 };
+  for (const [metric, value] of Object.entries(v)) ODAYS.push({ platform, object_id, date: day(n), metric, value });
+}
+const LINKS = { ok: 'https://scontent.cdninstagram.com/ok.jpg?oe=1', dead: 'https://scontent.cdninstagram.com/dead.jpg?oe=1' };
+for (let i = 0; i < 14; i++) OPOSTS.push({ platform: 'instagram', object_id: 'ig1', post_id: `p${i}`, caption: `Post number ${i}`, permalink: `https://www.instagram.com/p/code${i}/`, created_at: `${day(i + 2)}T06:00:00Z`, media_type: ['IMAGE', 'REELS', 'CAROUSEL_ALBUM'][i % 3], picture: i === 1 ? LINKS.dead : LINKS.ok, metrics: { views: 120345, reach: 98765, likes: 41, comments: 17, shares: 5, saved: 2, total_interactions: 65 } });
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': '*' };
 const jwt = (u) => `e30.${Buffer.from(JSON.stringify({ sub: u, exp: (Date.now() / 1e3 + 36000) | 0, role: 'authenticated' })).toString('base64url')}.sig`;
 const user = (u) => ({ id: u, email: `${u}@test.example`, aud: 'authenticated', user_metadata: {}, app_metadata: {} });
@@ -58,6 +67,26 @@ function fakeServer(world) {
       const o = +(S.get('offset') || 0), pg = x.slice(o, o + +(S.get('limit') || 1000)).map((y) => Object.fromEntries(S.get('select').split(',').map((c) => [c, y[c]])));
       return send(pg, { 'content-range': `${o}-${o + pg.length}/${x.length}` });
     }
+    const pages = ORG.filter((o) => !own || own.includes(o[3])), mine = (x) => pages.some((o) => o[1] === x.object_id);
+    if (t === 'api_organic_accounts') return send(pages.map(([platform, object_id, name]) => ({ platform, object_id, name, followers: 1200, last_error: null, synced_at: world.readAt || new Date().toISOString() })));
+    if (t === 'organic_links') return send(pages.map(([platform, object_id, , client_id]) => ({ platform, object_id, client_id })));
+    if (t === 'rpc/api_organic_totals') {
+      const b = JSON.parse(q.postData()), sum = {};
+      for (const x of (world.days || ODAYS).filter((y) => mine(y) && y.platform === b.p_platform && b.p_metrics.includes(y.metric) && y.date >= b.p_from && y.date <= b.p_to)) { const k = `${x.object_id}|${x.metric}`; sum[k] = (sum[k] || 0) + x.value; }
+      return send(Object.entries(sum).map(([k, total]) => ({ object_id: k.split('|')[0], metric: k.split('|')[1], total })));
+    }
+    if (t === 'api_organic_daily' || t === 'api_organic_posts') {
+      const posts = t.endsWith('posts'), cols = (S.get('select') || '').split(',');
+      if (world.oldTable && cols.includes('picture')) return send({ code: '42703', message: 'column api_organic_posts.picture does not exist' }, {}, 400);
+      let x = (posts ? OPOSTS : world.days || ODAYS).filter(mine);
+      for (const [k, v] of S) {
+        if (['select', 'order', 'offset', 'limit'].includes(k)) continue;
+        const [, op, a] = /^(eq|in|gte|lte)\.(.*)$/.exec(v), at = (y) => (k === 'created_at' ? Date.parse(y[k]) : y[k]), w = k === 'created_at' ? Date.parse(a) : a;
+        x = x.filter((y) => (op === 'eq' ? String(at(y)) === a : op === 'in' ? a.slice(1, -1).split(',').map((z) => z.replace(/"/g, '')).includes(y[k]) : op === 'gte' ? at(y) >= w : at(y) <= w));
+      }
+      const o = +(S.get('offset') || 0), pg = x.slice(o, o + +(S.get('limit') || 1000)), h = { 'content-range': `${pg.length ? `${o}-${o + pg.length - 1}` : '*'}/${x.length}` };
+      return q.method() === 'HEAD' ? r.fulfill({ status: 200, headers: { ...cors, ...h } }) : send(pg.map((y) => Object.fromEntries(cols.map((c) => [c, y[c]]))), h);
+    }
     return send([], { 'content-range': '*/0' });
   };
 }
@@ -65,6 +94,8 @@ const browser = await chromium.launch({ channel: 'chrome' });
 async function visit(world = {}) {
   const c = await browser.newContext({ viewport: { width: 1300, height: 900 }, reducedMotion: 'reduce' });
   await c.route('https://mock.supabase.co/**', fakeServer(world));
+  await c.route('https://scontent.cdninstagram.com/**', (r) => (r.request().url().includes('dead') ? r.fulfill({ status: 403, body: '' }) : r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500"><rect width="400" height="500" fill="#2a7d57"/><circle cx="200" cy="230" r="90" fill="#ffd27a"/></svg>' })));
+  await c.route('https://www.instagram.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p style="margin-top:200px">made-up embed</p>' }));
   await c.route('https://app.test/**', (r) => { const f = new URL(r.request().url()).pathname, p = path.join(DIST, f === '/' ? 'index.html' : f); return fs.existsSync(p) ? r.fulfill({ path: p }) : r.fulfill({ status: 404, body: '' }); });
   return c;
 }
@@ -138,6 +169,38 @@ const TESTS = {
   },
   'a stopped ad account is announced once the database can say so': async () => {
     const c = await visit({ migrated: true }), p = await login(c, 'ben'); assert.match(await text(p, '.status-line'), /Echo.*waiting for a payment/s);
+  },
+  'organic views leave ads out, and headline, card, graph and list agree': async () => {
+    const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-go=social]');
+    // 30 days, Instagram 500 - 460 = 40 a day, Page 1000 - 900 = 100 a day
+    const all = await text(p, '.kpis .kpi:nth-child(2)'); assert.match(all, /4,200/); assert.match(all, /Without ads/); assert.match(all, /Ads added 40,800 more/); assert.match(all, /About the same/);
+    assert.match(await text(p, '[data-socopen=ig1]'), /1,200 views/); assert.match(await text(p, '[data-socopen=fb1]'), /3,000 views/);
+    await go(p, '[data-socopen=ig1]');
+    assert.match(await text(p, '.story h2'), /^1,200 views without ads, the same as/); assert.match(await text(p, '.kpis .kpi:nth-child(2)'), /1,200/); assert.match(await text(p, '.ob-read'), /1,200/);
+    assert.match(await text(p, '.kpis .kpi:nth-child(4)'), /150/); assert.equal(await p.locator('.obars i').count(), 30);
+    await go(p, '[data-orgmetric=ad_views]'); assert.match(await text(p, '.ob-read'), /13,800/);
+    assert.deepEqual(p.errs, []);
+  },
+  'a few old days do not make a short history look complete': async () => {
+    // What the live table looked like: views saved for 13 days, plus old rows from two years ago, and no ad part yet.
+    const days = ODAYS.filter((x) => !x.metric.endsWith('_ads') && (x.metric === 'reach' || x.platform === 'facebook' || x.date >= day(13)));
+    for (let n = 700; n < 726; n++) days.push({ platform: 'instagram', object_id: 'ig1', date: day(n), metric: 'views', value: 0 });
+    const c = await visit({ days }), p = await login(c, 'ann'); await go(p, '[data-go=social]');
+    const v = await text(p, '.kpis .kpi:nth-child(2)'); assert.match(v, /13 of 30 days saved/); assert.doesNotMatch(v, /%|About the same|Without ads/);
+    await go(p, '[data-socopen=ig1]'); const h = await text(p, '.story h2'); assert.match(h, /^6,500 views in the 13 saved days$/); assert.match(await text(p, '.story'), /include people who saw an ad/);
+    assert.equal(await p.locator('.obars i').count(), 30); assert.equal(await p.locator('.obars i.none').count(), 17);
+  },
+  'every post box has its picture and all its numbers': async () => {
+    const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-go=social]'); await go(p, '[data-socopen=ig1]');
+    assert.equal(await p.locator('.ptile').count(), 12); await go(p, '[data-postsmore]'); assert.equal(await p.locator('.ptile').count(), 14);
+    const t = await p.locator('.ptile').first().innerText(); for (const n of ['1,20,345', '98,765', '65', '41', '17', '5', '2']) assert.ok(t.includes(n), `${n} missing in ${t}`);
+    const bad = p.locator('.ptile').nth(1); await bad.scrollIntoViewIfNeeded(); await bad.locator('iframe').waitFor({ state: 'attached', timeout: 4000 });
+    assert.equal(await bad.locator('iframe').getAttribute('src'), 'https://www.instagram.com/p/code1/embed/'); assert.equal(await p.locator('.ptile iframe').count(), 1);
+    assert.equal(await p.locator('.peek').count(), 0); assert.deepEqual(p.errs, []);
+  },
+  'posts still load before the picture column exists': async () => {
+    const c = await visit({ oldTable: true }), p = await login(c, 'ann'); await go(p, '[data-go=social]'); assert.equal(await p.locator('.ptile').count(), 3);
+    await go(p, '[data-socopen=ig1]'); assert.equal(await p.locator('.ptile').count(), 12); assert.equal(await p.locator('.ptile img').count(), 0);
   },
   'signing out leaves nothing behind': async () => {
     const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-signout]'); await p.click('dialog button[value=yes]');

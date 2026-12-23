@@ -71,9 +71,3 @@ export function monthRows(rows: { date: string; spend: number; key: string; resu
   return [...m.values()].filter((x) => x.spend > 0 || x.results > 0).sort((a, b) => (a.month < b.month ? 1 : -1))
     .map((x) => ({ month: x.month, spend: x.spend, results: x.results, cost: x.results > 0 ? x.spendMain / x.results : null }))
 }
-
-// How many days of from..to can have been saved when saving began on `first`. null = nothing was ever saved.
-export function savedDays(from: string, to: string, first: string | null): { saved: number; days: number } {
-  const n = (a: string, b: string) => Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 864e5) + 1)
-  return { days: n(from, to), saved: first ? n(first > from ? first : from, to) : 0 }
-}

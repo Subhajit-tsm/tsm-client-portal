@@ -4,17 +4,18 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange, takeSignOutReason,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient, assignOrganic, goneClients,
-  apiOnly, listOrganicTotals, countPosts, firstInstagramDay, latestSync, getDailyAll, listTopPosts, listAccountPosts, listOrganicDaily, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, triggerApiSync,
+  apiOnly, listOrganicTotals, countPosts, countSavedDays, latestSync, getDailyAll, listTopPosts, listAccountPosts, listOrganicDaily, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, triggerApiSync,
   hasDailyData, getDataBounds, getRecentCampaignStatus, resultKind,
 } from './data';
 import { orgBuckets } from './org-buckets';
 import { parseFunds } from './data';
 import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
 
-import { emailScope, mainKind, monthRows, monthStart, monthToDate, savedDays, summaryText, viewsOnly } from './report-rules';
+import { emailScope, mainKind, monthRows, monthStart, monthToDate, summaryText, viewsOnly } from './report-rules';
 import { fromResetLink, googleSignIn, linkExpired } from './supabase';
 import { paySummary } from './balance';
-import { previewSrc, mountPreview } from './post-preview';
+import { mountPictures, pictureSrc, previewSrc } from './post-preview';
+import { ACTS, AD_VIEWS, VIEWS, dayCount, groupCover, postNumbers, stillCounting, sumOf, withoutAds } from './social-rules';
 
 /* ---------- assets & icons ---------- */
 // Every icon in src/icons by file name, bundled with the app so none of them waits for another website.
@@ -168,7 +169,7 @@ const state: any = {
   orgDays: {} as Record<string, any>, orgMetric: '', socMode: 'all' as 'all' | 'facebook' | 'instagram', socSel: null as string | null, orgPosts: {} as Record<string, any>, orgCounts: {} as Record<string, any>,
   menu: null as 'bell' | 'mail' | null, more: false,
   present: false, // staff look at one client's page exactly as the client sees it: no menu, no other client's name
-  monthsErr: {} as Record<string, boolean>, igFirst: undefined as string | null | undefined, igAsked: false, orgLinksErr: false, updating: false, pwCancel: false,
+  monthsErr: {} as Record<string, boolean>, orgCover: {} as Record<string, any>, orgLinksErr: false, updating: false, pwCancel: false,
   apiPay: 'all', apiStatus: 'all', // dropdown filters on the Meta Ads list: payment type and Business Manager status
   socShow: 50, acctPosts: {} as Record<string, any>, // Organic: accounts listed so far, and one account's posts by account and range
   apiFilter: 'all', apiFrom: '', apiTo: '',
@@ -1545,94 +1546,104 @@ function viewApiMeta() {
 
 // Test site only: one Projects entry for Facebook and Instagram (organic data from the API sync).
 const PF_NAME: Record<string, string> = { facebook: 'Facebook', instagram: 'Instagram' };
-const orgHelp = (note = '') => `<details class="how no-print"><summary>What do these numbers mean? ${ph('caret-down')}</summary><div class="gloss">${[['people', 'Followers', 'People who chose to see your posts.'], ['eye', 'Views', 'Times your content was seen. One person can add many.'], ['reach', 'Reach', 'How many different people saw it.'], ['heart', 'Interactions', 'Likes, comments, shares and saves.']].map(([ic, l, x]) => `<div>${i3d(ic, 32)}<span><b>${l}</b>${x}</span></div>`).join('')}</div>${note ? `<p class="note">${note}</p>` : ''}</details>`;
+const orgHelp = (note = '') => `<details class="how no-print"><summary>What do these numbers mean? ${ph('caret-down')}</summary><div class="gloss">${[['people', 'Followers', 'People who chose to see your posts.'], ['eye', 'Views', 'Times your content was seen. One person can add many. Meta used to call this impressions.'], ['reach', 'Reach', 'How many different people saw it.'], ['heart', 'Interactions', 'Likes, comments, shares and saves.']].map(([ic, l, x]) => `<div>${i3d(ic, 32)}<span><b>${l}</b>${x}</span></div>`).join('')}</div><p class="note">The numbers on a post count that post since it was published. The numbers at the top count everything seen in the chosen dates, also older posts and stories. So the posts do not add up to the top number.${note ? ` ${note}` : ''}</p></details>`;
 const postsKey = (o: any, R: any) => `${o.platform}:${o.object_id}|${R.fromS}|${R.toS}`;
 function loadAcctPosts(o: any, more = false) {
   const R = rangeInfo(), k = postsKey(o, R), had = state.acctPosts[k];
   if (had?.busy || (had && !more)) return;
   state.acctPosts[k] = { rows: had?.rows || [], total: had?.total ?? null, busy: true };
   listAccountPosts(o.platform, o.object_id, R.fromS, R.toS, had?.rows.length || 0)
-    .then((r) => { state.acctPosts[k] = { rows: [...(had?.rows || []), ...r.rows], total: r.total, all: more }; })
+    .then((r) => { state.acctPosts[k] = { rows: [...(had?.rows || []), ...r.rows], total: r.total }; })
     .catch(() => { state.acctPosts[k] = { rows: had?.rows || [], total: had?.total ?? null, failed: true }; })
     .finally(() => render());
 }
-// One post's numbers. Facebook and Instagram name them differently; undefined = Meta gave no number for this post.
-function postStats(p: any): (number | undefined)[] {
-  const x = p.metrics || {};
-  return p.platform === 'facebook'
-    ? [x.post_media_view, x.post_total_media_view_unique, (x.reactions || 0) + (x.comments || 0) + (x.shares || 0)]
-    : [x.views, x.reach, x.total_interactions];
+// One post as a box: picture on top, then every number, so nothing has to be opened to compare posts.
+const POST_KIND: Record<string, [string, string]> = { REELS: ['Reel', 'film-strip'], VIDEO: ['Video', 'play'], added_video: ['Video', 'play'], IMAGE: ['Photo', 'image'], added_photos: ['Photo', 'image'], CAROUSEL_ALBUM: ['Carousel', 'cards'] };
+function postTile(p: any, showPlatform = false) {
+  const v = postNumbers(p.platform, p.metrics), [kind, kindIcon] = POST_KIND[p.media_type] || ['Post', 'note'];
+  const link = /^https:/.test(p.permalink || '') ? p.permalink : '', pic = pictureSrc(p.picture), text = esc(p.caption || 'Post without a caption');
+  const val = (n?: number) => (n == null ? '—' : num(n));
+  const small = ([['heart', 'likes', v.likes], ['chat-circle', 'comments', v.comments], ['share-fat', 'shares', v.shares], ...(p.platform === 'facebook' ? [] : [['bookmark-simple', 'saves', v.saves]])] as [string, string, number | undefined][])
+    .map(([ic, l, n]) => `<li title="${l[0].toUpperCase() + l.slice(1)}">${ph(ic)}<span aria-hidden="true">${val(n)}</span><span class="sr">${n == null ? `${l} not given` : `${num(n)} ${l}`}</span></li>`).join('');
+  return `<article class="ptile"><div class="pic"${link && previewSrc(link) ? ` data-link="${esc(link)}"` : ''}>${ph(kindIcon, 'ph-bg')}${pic ? `<img src="${esc(pic)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}<span class="kind" title="${showPlatform ? PF_NAME[p.platform] : kind}">${showPlatform ? ph(p.platform === 'facebook' ? 'facebook-logo' : 'instagram-logo') : ph(kindIcon)}</span></div>
+    <div class="ptile-b">${link ? `<a class="cap" target="_blank" rel="noopener noreferrer" href="${esc(link)}">${text}</a>` : `<span class="cap">${text}</span>`}<span class="muted">${showPlatform ? `${PF_NAME[p.platform]} ` : ''}${showPlatform ? kind.toLowerCase() : kind} · ${fmtD(new Date(p.created_at))}</span>
+    <dl>${([['eye', 'Views', v.views], ['users-three', 'Reach', v.reach], ['hand-tap', 'Interactions', v.interactions]] as const).map(([ic, l, n]) => `<div><dt>${ph(ic)}<span>${l}</span></dt><dd>${val(n)}</dd></div>`).join('')}</dl><ul>${small}</ul></div></article>`;
 }
-const prevAttr = (p: any) => (previewSrc(p.permalink || '') ? ` data-prev="${esc(p.permalink)}"` : '');
 function acctPostsCard(o: any, R: any) {
   const d = state.acctPosts[postsKey(o, R)];
-  const cell = (v: number | undefined) => `<td class="num">${v == null ? '<span class="muted">—</span>' : num(v)}</td>`;
-  const title = (p: any) => { const t = esc(p.caption || 'Post without a caption'); return /^https:/.test(p.permalink || '') ? `<a class="cap" target="_blank" rel="noopener noreferrer" href="${esc(p.permalink)}">${t}</a>` : `<span class="cap">${t}</span>`; };
-  const kind = (p: any) => (({ REELS: 'Reel', IMAGE: 'Photo', CAROUSEL_ALBUM: 'Carousel', VIDEO: 'Video', added_photos: 'Photo', added_video: 'Video' }) as any)[p.media_type] || 'Post';
   const retry = `<p class="note">Could not load the posts. <button class="link press" data-postsmore>Try again</button></p>`;
   const body = !d || (d.busy && !d.rows.length) ? '<p class="muted" role="status">Loading…</p>'
     : !d.rows.length ? (d.failed ? retry : '<p class="muted">No posts were published in these dates. Pick a longer date range at the top.</p>')
-      : `<div class="tbl-wrap post-tbl"><table class="ptable"><thead><tr><th>Post</th><th class="num">Views</th><th class="num">Reach</th><th class="num">Interactions</th></tr></thead><tbody>${d.rows.map((p: any) => `<tr${prevAttr(p)}><td>${title(p)}<span class="muted">${kind(p)} · ${fmtDY(new Date(p.created_at))}</span></td>${postStats(p).map(cell).join('')}</tr>`).join('')}</tbody></table></div><div class="camp-cards">${(d.all ? d.rows : d.rows.slice(0, 5)).map((p: any) => { const v = postStats(p); return `<div class="mcard"><div>${title(p)}<span class="muted">${kind(p)} · ${fmtDY(new Date(p.created_at))}</span></div><div class="mgrid three">${['Views', 'Reach', 'Interactions'].map((l, i) => `<div><span>${l}</span><b>${v[i] == null ? '—' : num(v[i]!)}</b></div>`).join('')}</div></div>`; }).join('')}${!d.all && d.rows.length > 5 ? `<button class="btn btn-ghost press no-print" data-postsall>Show more (${num((d.total ?? d.rows.length) - 5)} left)</button>` : ''}</div>${
-        d.failed ? retry : d.total > d.rows.length ? `<button class="btn press more-btn no-print ${d.all ? '' : 'wide-only'}" data-postsmore ${d.busy ? 'disabled' : ''}>${d.busy ? 'Loading…' : `Show more (${num(d.total - d.rows.length)} left)`}</button>` : ''}`;
+      : `<div class="pgrid">${d.rows.map((p: any) => postTile(p)).join('')}</div>${
+        d.failed ? retry : d.total > d.rows.length ? `<button class="btn press more-btn no-print" data-postsmore ${d.busy ? 'disabled' : ''}>${d.busy ? 'Loading…' : `Show more (${num(d.total - d.rows.length)} left)`}</button>` : ''}`;
   return panelCard('post', 'Posts', `${d?.total != null ? `${num(d.total)} ${pl(d.total, 'post', 'posts')} published in this range, newest first` : 'Published in this range, newest first'}`, body);
 }
 // The account graph: one bar per day, week or month. A day Meta gave no number for stays an empty slot, never a 0.
+// The cards, the headline and the graph all add up the same saved days, so they always agree.
 const ORG_SERIES: Record<string, [string, string][]> = {
-  facebook: [['page_media_view', 'Views'], ['page_post_engagements', 'Interactions'], ['page_video_views', 'Video views']],
-  instagram: [['views', 'Views'], ['total_interactions', 'Interactions'], ['reach', 'Reach']],
+  facebook: [['page_media_view', 'Views'], ['page_post_engagements', 'Interactions'], ['page_video_views', 'Video views'], [AD_VIEWS, 'Views from ads']],
+  instagram: [['views', 'Views'], ['total_interactions', 'Interactions'], ['reach', 'Reach'], [AD_VIEWS, 'Views from ads']],
 };
-const orgMetric = (pf: string) => (ORG_SERIES[pf].some(([k]) => k === state.orgMetric) ? state.orgMetric : ORG_SERIES[pf][0][0]);
-const orgDayKey = (o: any, R: any) => `${o.platform}:${o.object_id}|${R.fromS}|${R.toS}`;
+const orgDayKey = (o: any, from: string, to: string) => `${o.platform}:${o.object_id}|${from}|${to}`;
 const IG_GAP = 'Instagram gives views and interactions one day at a time, so older days can be missing.';
 const igNote = (text: string) => `<p class="note">${text}${isAdmin() && !state.present ? ` <button class="link press" data-orgfetch ${state.apiBusy ? 'disabled' : ''}>${state.apiBusy ? 'Starting…' : 'Read the last 30 days again'}</button>` : ''}</p>`;
-function orgBars(o: any, R: any) {
-  const d = state.orgDays[orgDayKey(o, R)];
-  if (!d) return null;
-  const series = ORG_SERIES[o.platform].map(([k]) => k);
-  return orgBuckets(d.filter((r: any) => series.includes(r.metric)), R.toS);
+// undefined = loading, null = could not be read
+function orgData(o: any, from: string, to: string) {
+  const d = state.orgDays[orgDayKey(o, from, to)];
+  return d && { ...withoutAds(o.platform, d), days: dayCount(from, to) };
 }
-function orgChart(o: any, R: any) {
-  const d = state.orgDays[orgDayKey(o, R)], m = orgMetric(o.platform), name = ORG_SERIES[o.platform].find(([k]) => k === m)![1];
-  if (d === undefined) return '<p class="muted" role="status">Loading the days…</p>';
-  if (d === null) return '<p class="note">Could not load the days. Refresh the page to try again.</p>';
-  const { bars, unit } = orgBars(o, R)!;
+const orgSeries = (o: any, x: any) => ORG_SERIES[o.platform].filter(([k]) => k !== AD_VIEWS || x.split);
+const orgMetric = (o: any, x: any) => (orgSeries(o, x).some(([k]) => k === state.orgMetric) ? state.orgMetric : VIEWS[o.platform]);
+const savedOf = (x: any, m: string) => x.rows.filter((r: any) => r.metric === m).length;
+// The same number for the period before, or undefined when one of the two periods misses days or only one of them has ads taken out.
+const orgBefore = (x: any, p: any, m: string) => (p && x.split === p.split && savedOf(x, m) === x.days && savedOf(p, m) === p.days ? sumOf(p.rows, m) ?? undefined : undefined);
+const orgBars = (x: any, R: any) => orgBuckets(x.rows, R.toS, R.fromS);
+const moreLess = (a: number, b: number) => (a === b ? 'the same as' : `${num(Math.abs(a - b))} ${a > b ? 'more' : 'fewer'} than`);
+function orgChart(o: any, x: any, R: any) {
+  const m = orgMetric(o, x), name = orgSeries(o, x).find(([k]) => k === m)![1];
+  const { bars, unit } = orgBars(x, R);
   const vals = bars.map((b) => b.v[m]), known = vals.filter((v) => v != null) as number[];
+  const open = stillCounting(R.toS, o.synced_at), last = bars.length - 1;
   const max = Math.max(1, ...known), best = known.length ? vals.indexOf(Math.max(...known)) : -1;
-  const saved = d.filter((r: any) => r.metric === m).length, span = daysBetween(parseISO(R.fromS), parseISO(R.toS)) + 1;
-  const gap = saved < span && o.platform === 'instagram' ? igNote(`Instagram ${name.toLowerCase()} are saved for ${num(saved)} of these ${num(span)} days, so the graph has gaps.`) : '';
+  const saved = savedOf(x, m);
+  const gap = saved < x.days && o.platform === 'instagram' ? igNote(`Instagram ${name.toLowerCase()} are saved for ${num(saved)} of these ${num(x.days)} days. Only those days are counted.`) : '';
   if (!known.length) return `<p class="muted">No ${name.toLowerCase()} were saved for these dates.</p>${gap}`;
+  const when = (b: any) => (unit === 'day' ? fmtD(parseISO(b.from)) : `${fmtD(parseISO(b.from))} – ${fmtD(parseISO(b.to))}`);
   return `<div class="ob-read" aria-live="polite"></div>
-    <div class="obars" tabindex="0" role="group" aria-label="${name} per ${unit}. Use the left and right arrow keys to read each ${unit}.">${vals.map((v, i) => `<i class="${v == null ? 'none' : i === best ? 'best' : ''}" style="height:${v == null ? 0 : Math.max(2, (v / max) * 100)}%"></i>`).join('')}</div>
-    <p class="print-in">${name} per ${unit}</p><div class="ob-ax"><span>${fmtDY(parseISO(bars[0].from))}</span><span>The strongest bar is the best ${unit}. Tap a bar to read it.</span><span>${fmtDY(parseISO(bars[bars.length - 1].to))}</span></div>${gap}`;
+    <div class="ob-top"><span>${num(max)}</span></div>
+    <div class="obars" tabindex="0" role="group" aria-label="${name} per ${unit}. Use the left and right arrow keys to read each ${unit}.">${vals.map((v, i) => `<i class="${v == null ? 'none' : i === last && (open || bars[i].short) ? 'open' : i === best ? 'best' : ''}" style="height:${v == null ? 0 : v === 0 ? 1 : Math.max(2, (v / max) * 100)}%"></i>`).join('')}</div>
+    <p class="print-in">${name} per ${unit}</p><div class="ob-ax"><span>${fmtDY(parseISO(bars[0].from))}</span><span>Best ${unit}: ${when(bars[best])}, ${num(max)}</span><span>${fmtDY(parseISO(bars[last].to))}</span></div>${
+      open ? `<p class="muted">Meta is still counting ${fmtD(parseISO(R.toS))}, so its bar can still grow. The full number is here by the evening.</p>` : bars[last].short ? `<p class="muted">The last ${unit} is not over yet, so its bar is lower.</p>` : ''}${gap}`;
 }
 // Moving over the bars changes only the text line and one class, so the page is not drawn again.
 function bindOrg() {
+  mountPictures();
   const box = document.querySelector<HTMLElement>('.obars'), read = document.querySelector<HTMLElement>('.ob-read');
   const o = state.apiAccts?.organic?.find((x: any) => x.object_id === state.socSel);
-  const R = rangeInfo(), g = o && orgBars(o, R);
-  if (!box || !read || !g) return;
-  const { bars, unit } = g, series = ORG_SERIES[o.platform];
+  const R = rangeInfo(), x = o && orgData(o, R.fromS, R.toS);
+  if (!box || !read || !x) return;
+  const { bars, unit } = orgBars(x, R), series = orgSeries(o, x), m = orgMetric(o, x), last = bars.length - 1;
   let at = -1;
   const show = (i: number) => {
     at = i;
     [...box.children].forEach((c, k) => c.classList.toggle('sel', k === i));
-    const b = bars[i];
-    const val = (k: string) => (b ? b.v[k] : bars.some((x) => x.v[k] != null) ? bars.reduce((s, x) => s + (x.v[k] || 0), 0) : undefined);
-    if (!b && bars.some((x) => series.some(([k]) => x.v[k] == null))) { read.innerHTML = `<span class="when">Tap a bar to see its numbers</span>`; return; } // days are missing: a total here would be too low
-    const when = !b ? `All of ${esc(R.label)}` : unit === 'day' ? fmtDY(parseISO(b.from)) : `${fmtD(parseISO(b.from))} – ${fmtDY(parseISO(b.to))}`;
-    read.innerHTML = `<span class="when">${when}</span>${series.map(([k, l]) => `<span><small>${l}</small><b>${val(k) == null ? 'Not saved' : num(val(k)!)}</b></span>`).join('')}`;
+    const b = bars[i], before = bars[i - 1]?.v[m], now = b?.v[m];
+    const val = (k: string) => (b ? b.v[k] : sumOf(x.rows, k));
+    const when = !b ? `Total, ${esc(R.label)}` : unit === 'day' ? fmtDY(parseISO(b.from)) : `${fmtD(parseISO(b.from))} – ${fmtDY(parseISO(b.to))}`;
+    const growing = i === last && (b?.short || stillCounting(R.toS, o.synced_at));
+    const step = !b || now == null || before == null || growing ? '' : `<small>${moreLess(now, before)} the ${unit} before</small>`;
+    read.innerHTML = `<span class="when">${when}${growing ? '<small>Not complete yet</small>' : step}</span>${series.map(([k, l]) => `<span class="${k === m ? 'on' : ''}"><small>${l}</small><b>${val(k) == null ? 'Not saved' : num(val(k)!)}</b></span>`).join('')}`;
   };
-  const pick = (e: PointerEvent) => { const r = box.getBoundingClientRect(); show(Math.max(0, Math.min(bars.length - 1, Math.floor(((e.clientX - r.left) / r.width) * bars.length)))); };
+  const pick = (e: PointerEvent) => { const r = box.getBoundingClientRect(); show(Math.max(0, Math.min(last, Math.floor(((e.clientX - r.left) / r.width) * bars.length)))); };
   box.onpointermove = pick; box.onpointerdown = pick;
   box.onpointerleave = (e) => { if (e.pointerType === 'mouse') show(-1); };
   box.onkeydown = (e) => {
     const n = e.key === 'ArrowRight' ? at + 1 : e.key === 'ArrowLeft' ? (at < 0 ? bars.length : at) - 1 : null;
     if (e.key === 'Escape') show(-1);
-    if (n != null) { e.preventDefault(); show(Math.max(0, Math.min(bars.length - 1, n))); }
+    if (n != null) { e.preventDefault(); show(Math.max(0, Math.min(last, n))); }
   };
   show(-1);
 }
-const ORG_NICE: Record<string, string> = { page_media_view: 'Views', page_post_engagements: 'Engagements', page_video_views: 'Video views', reach: 'Reach', views: 'Views', total_interactions: 'Interactions' };
 const socPlatforms = (): ('facebook' | 'instagram')[] => (state.socMode === 'all' ? ['facebook', 'instagram'] : [state.socMode]);
 // In the client view staff see only the pages linked to that client, exactly like the client's own login.
 const mineOrg = (list: any[]) => (state.present ? list.filter((o: any) => state.orgLinks?.get(`${o.platform}:${o.object_id}`) === state.clientId) : list);
@@ -1654,47 +1665,67 @@ function viewSocial() {
   if (!rows.length) return `<div class="view tight">${head(label)}<section class="card"><p class="empty-note">No ${mode === 'all' ? 'Facebook or Instagram' : label} account is linked yet.${isAdmin() ? '' : ' Your TSM account manager can link it.'}</p></section></div>`;
   const T = (o: any) => totals[pfs.indexOf(o.platform)];
   const m = (o: any, k: string) => T(o)?.byObject[o.object_id]?.[k] ?? 0;
-  // Instagram views and interactions exist only from the day the sync began to save them. A shorter count is said on the card,
-  // and is never compared with a period that has more or fewer days.
-  const igIn = rows.some((o: any) => o.platform === 'instagram');
-  const cov = igIn ? savedDays(R.fromS, R.toS, state.igFirst ?? null) : null, covP = igIn ? savedDays(R.pFromS, R.pToS, state.igFirst ?? null) : null;
-  const partial = !!cov && state.igFirst !== undefined && cov.saved < cov.days, noIg = !!cov && partial && cov.saved === 0;
-  const covHint = !cov || !partial ? '' : noIg ? 'Instagram: not saved for these dates' : `Instagram: ${cov.saved} of ${cov.days} days saved`;
+  // Which days stand behind the views, counted per platform. A short range is said on the card and never compared with a longer one.
+  const cover = (pf: string, i: number, from: string, to: string) => {
+    const c = state.orgCover[`${pf}|${orgScope()}|${from}|${to}`], t = (from === R.fromS ? totals : prevT)[i];
+    const mine = rows.filter((o: any) => o.platform === pf && t?.byObject[o.object_id]?.[VIEWS[pf as 'facebook']] != null).length;
+    return !c || !t ? null : groupCover(c, mine || rows.filter((o: any) => o.platform === pf).length, dayCount(from, to));
+  };
+  const has = (pf: string) => rows.some((o: any) => o.platform === pf);
+  const cov = pfs.map((p, i) => cover(p, i, R.fromS, R.toS)), covP = pfs.map((p, i) => cover(p, i, R.pFromS, R.pToS));
+  const igC = has('instagram') ? cov[pfs.indexOf('instagram')] : null;
+  const partial = !!igC && !igC.full, noIg = partial && igC!.saved === 0;
+  const covHint = !partial ? '' : noIg ? 'Instagram: not saved for these dates' : `Instagram: ${igC!.saved} of ${igC!.days} days saved`;
+  // Ads are taken out only when that is possible for everything in the sum.
+  const known = pfs.every((p, i) => !has(p) || cov[i]), split = known && pfs.every((p, i) => !has(p) || cov[i]!.split || cov[i]!.saved === 0) && cov.some((x) => x?.split);
+  const splitP = pfs.every((p, i) => !has(p) || covP[i]?.split);
   const pm = (o: any, k: string) => prevT[pfs.indexOf(o.platform)]?.byObject[o.object_id]?.[k] ?? 0;
-  const canCompare = (daily: boolean) => prevT.every(Boolean) && (!daily || !igIn || (!partial && !!covP && covP.saved === covP.days));
-  const views = (o: any) => m(o, o.platform === 'facebook' ? 'page_media_view' : 'views');
-  const acts = (o: any) => m(o, o.platform === 'facebook' ? 'page_post_engagements' : 'total_interactions');
-  const pViews = (o: any) => pm(o, o.platform === 'facebook' ? 'page_media_view' : 'views'), pActs = (o: any) => pm(o, o.platform === 'facebook' ? 'page_post_engagements' : 'total_interactions');
+  const canCompare = (daily: boolean) => prevT.every(Boolean) && (!daily || (known && split === splitP && pfs.every((p, i) => !has(p) || (cov[i]!.full && covP[i]?.full))));
+  const net = (get: typeof m, o: any, k: string, off: boolean) => get(o, k) - (off ? get(o, `${k}_ads`) : 0);
+  const views = (o: any) => net(m, o, VIEWS[o.platform as 'facebook'], split), acts = (o: any) => net(m, o, ACTS[o.platform as 'facebook'], split);
+  const pViews = (o: any) => net(pm, o, VIEWS[o.platform as 'facebook'], splitP), pActs = (o: any) => net(pm, o, ACTS[o.platform as 'facebook'], splitP);
+  const adViews = (o: any) => m(o, `${VIEWS[o.platform as 'facebook']}_ads`);
+  const viewsHint = split ? 'Without ads' : known ? 'Ads included' : 'Times your content was seen';
+  const adLine = (n: number | null) => (split && n ? `<p class="adline">Ads added ${num(n)} more</p>` : '');
   const sum = (f: (o: any) => number, list = rows) => list.reduce((s: number, o: any) => s + (f(o) || 0), 0);
   const n = (v: number | undefined | null) => (v == null ? '—' : v.toLocaleString('en-IN'));
   const access = (o: any) => (o.last_error ? `<span class="badge care" title="${esc(o.last_error)}">No access</span>` : '<span class="badge good">OK</span>');
   // prev: the same number for the period before. daily: Instagram saves it day by day, so it can be partial.
-  const card = (tone: string, l: string, icon: string, v: number | null | undefined, hint: string, prev?: number, daily = false) => {
+  const card = (tone: string, l: string, icon: string, v: number | null | undefined, hint: string, prev?: number, daily = false, extra = '') => {
     const none = daily && noIg && rows.every((o: any) => o.platform === 'instagram');
     return kpi({ tone, hero: tone === 'hero', label: l, icon, hint: daily && covHint ? covHint : hint, value: v == null || none ? '—' : num(v),
-      delta: prev == null || none || !canCompare(daily) || !(prev > 0) ? undefined : dlt(v ?? null, prev), was: prev == null ? undefined : num(prev) });
+      delta: prev == null || none || !canCompare(daily) || !(prev > 0) ? undefined : dlt(v ?? null, prev), was: prev == null ? undefined : num(prev), extra });
   };
   const sel = state.socSel ? rows.find((o: any) => o.object_id === state.socSel) : null;
   if (sel) {
-    const fb = sel.platform === 'facebook', V = views(sel), A = acts(sel);
-    const per = A > 0 ? V / A : 0;
-    const say = V <= 0 ? (noIg && !fb ? 'Instagram views are not saved for these dates' : 'No views in these dates') : A <= 0 ? 'No one interacted in these dates yet.' : per < 1.5 ? `About <em>${(A / V).toFixed(1)}</em> interactions for every view` : `<em>1 in every ${num(Math.round(per))}</em> views got a like, comment, share or save`;
-    const story = `<section class="card story"><div class="card-h"><h2>${say}</h2><div class="seg no-print" role="group" aria-label="What the graph shows">${ORG_SERIES[sel.platform].map(([k, l]) => `<button class="press" data-orgmetric="${k}" aria-pressed="${orgMetric(sel.platform) === k}">${l}</button>`).join('')}</div></div>
-      ${orgChart(sel, R)}${fb ? '<p class="muted">Views can include people who saw it as an ad.</p>' : ''}${orgHelp()}</section>`;
-    return `<div class="view tight">${head(esc(sel.name || 'Unnamed'), `<button class="link press no-print" data-socback>← All accounts</button>`)}
+    const fb = sel.platform === 'facebook', x = orgData(sel, R.fromS, R.toS), p = orgData(sel, R.pFromS, R.pToS);
+    const top = head(esc(sel.name || 'Unnamed'), `<button class="link press no-print" data-socback>← All accounts</button>`);
+    if (x === undefined) return `<div class="view tight" data-loading aria-busy="true">${top}<p class="sr" role="status">Loading numbers</p>${skeletonPage()}</div>`;
+    if (x === null) return `<div class="view tight">${top}${notice("Couldn't load the social numbers. The connection may be slow.", 'data-socretry')}</div>`;
+    const vk = VIEWS[sel.platform as 'facebook'], ak = ACTS[sel.platform as 'facebook'];
+    const V = sumOf(x.rows, vk), was = orgBefore(x, p, vk), days = savedOf(x, vk);
+    const say = V == null ? 'Views are not saved for these dates' : `<em>${num(V)}</em> ${pl(V, 'view', 'views')}${x.split ? ' without ads' : ''}${was === undefined ? (days < x.days ? ` in the ${num(days)} saved ${pl(days, 'day', 'days')}` : '') : `, ${moreLess(V, was)} ${esc(vsLine().replace(/^previous/, 'the previous'))}`}`;
+    const one = (tone: string, l: string, icon: string, k: string, hint: string, extra = '') => {
+      const v = sumOf(x.rows, k), b = orgBefore(x, p, k), n = savedOf(x, k);
+      return kpi({ tone, label: l, icon, hint: n && n < x.days ? `${num(n)} of ${num(x.days)} days saved` : hint, value: v == null ? '—' : num(v), delta: v == null || !b ? undefined : dlt(v, b), was: b === undefined ? undefined : num(b), extra });
+    };
+    const ads = sumOf(x.rows, AD_VIEWS), m0 = orgMetric(sel, x);
+    const story = `<section class="card story"><div class="card-h"><h2>${say}</h2><div class="seg no-print" role="group" aria-label="What the graph shows">${orgSeries(sel, x).map(([k, l]) => `<button class="press" data-orgmetric="${k}" aria-pressed="${m0 === k}">${l}</button>`).join('')}</div></div>
+      ${orgChart(sel, x, R)}${x.split || V == null ? '' : '<p class="muted">Views here include people who saw an ad. Meta’s split for these dates is not saved yet.</p>'}${orgHelp()}</section>`;
+    return `<div class="view tight">${top}
     ${isAdmin() && !state.present && sel.last_error ? `<p class="note">Meta did not give full access to this account, so some numbers can be missing. ${esc(sel.last_error)}</p>` : ''}
     ${story}
-    <section class="kpis four">${card('hero', 'Followers', 'people', sel.followers, PF_NAME[sel.platform])}${card('t1', 'Views', 'eye', V, 'Times the content was seen', pViews(sel), true)}${
-      fb ? card('t2', 'Video views', 'chart', m(sel, 'page_video_views'), 'Videos watched', pm(sel, 'page_video_views')) : card('t2', 'Reach', 'reach', m(sel, 'reach'), 'People reached each day, added up', pm(sel, 'reach'))}${card('t3', 'Interactions', 'heart', A, fb ? 'Reactions, comments, shares and clicks' : 'Likes, comments, shares and saves', pActs(sel), true)}</section>${acctPostsCard(sel, R)}</div>`;
+    <section class="kpis four">${card('hero', 'Followers', 'people', sel.followers, PF_NAME[sel.platform])}${one('t1', 'Views', 'eye', vk, x.split ? 'Without ads' : 'Ads included', x.split && ads ? `<p class="adline">Ads added ${num(ads)} more</p>` : '')}${
+      fb ? one('t2', 'Video views', 'chart', 'page_video_views', 'Videos watched, ads included') : one('t2', 'Reach', 'reach', 'reach', 'People reached each day, ads included')}${one('t3', 'Interactions', 'heart', ak, fb ? 'Reactions, comments, shares and clicks, ads included' : x.split ? 'Likes, comments, shares and saves, without ads' : 'Likes, comments, shares and saves, ads included')}</section>${acctPostsCard(sel, R)}</div>`;
   }
   const of = (p: string) => rows.filter((o: any) => o.platform === p);
   const followers = sum((o) => o.followers);
   const posts = state.orgCounts[`${mode}|${orgScope()}|${R.fromS}|${R.toS}`], postsP = state.orgCounts[`${mode}|${orgScope()}|${R.pFromS}|${R.pToS}`];
-  const kpis = `<section class="kpis four">${card('hero', 'Followers', 'people', followers, `Across ${num(rows.length)} ${pl(rows.length, 'account', 'accounts')}`)}${card('t1', 'Views', 'eye', sum(views), 'Times your content was seen', sum(pViews), true)}${
-    mode === 'instagram' ? card('t2', 'Reach', 'reach', sum((o) => m(o, 'reach')), 'People reached each day, added up', sum((o) => pm(o, 'reach'))) + card('t3', 'Interactions', 'heart', sum(acts), 'Likes, comments, shares and saves', sum(pActs), true)
-      : mode === 'facebook' ? card('t2', 'Interactions', 'heart', sum(acts), 'Reactions, comments, shares and clicks', sum(pActs)) + card('t3', 'Video views', 'chart', sum((o) => m(o, 'page_video_views')), 'Videos watched', sum((o) => pm(o, 'page_video_views')))
+  const kpis = `<section class="kpis four">${card('hero', 'Followers', 'people', followers, `Across ${num(rows.length)} ${pl(rows.length, 'account', 'accounts')}`)}${card('t1', 'Views', 'eye', sum(views), viewsHint, sum(pViews), true, adLine(sum(adViews)))}${
+    mode === 'instagram' ? card('t2', 'Reach', 'reach', sum((o) => m(o, 'reach')), 'People reached each day, ads included', sum((o) => pm(o, 'reach'))) + card('t3', 'Interactions', 'heart', sum(acts), 'Likes, comments, shares and saves', sum(pActs), true)
+      : mode === 'facebook' ? card('t2', 'Interactions', 'heart', sum(acts), 'Reactions, comments, shares and clicks, ads included', sum(pActs)) + card('t3', 'Video views', 'chart', sum((o) => m(o, 'page_video_views')), 'Videos watched, ads included', sum((o) => pm(o, 'page_video_views')))
         : card('t2', 'Interactions', 'heart', sum(acts), 'Likes, comments, shares and more', sum(pActs), true) + card('t3', 'Posts published', 'post', posts, 'In these dates', postsP ?? undefined)}</section>`;
-  const split = (f: (o: any) => number): [string, number, string][] => [['Instagram', sum(f, of('instagram')), num(sum(f, of('instagram')))], ['Facebook', sum(f, of('facebook')), num(sum(f, of('facebook')))]];
+  const byPlatform = (f: (o: any) => number): [string, number, string][] => [['Instagram', sum(f, of('instagram')), num(sum(f, of('instagram')))], ['Facebook', sum(f, of('facebook')), num(sum(f, of('facebook')))]];
   const ranked = [...rows].sort((a: any, b: any) => views(b) - views(a));
   const max = Math.max(1, ...ranked.map(views));
   const sq = String(state.socQ || '').trim().toLowerCase();
@@ -1702,15 +1733,14 @@ function viewSocial() {
   const list = panelCard('people', `Accounts (${rows.length})`, 'Most viewed first. Open one to see its numbers and posts.', `${rows.length > 6 ? `<label class="field"><span class="sr">Search accounts</span><input type="search" data-socq placeholder="Search by account name or ID" value="${esc(state.socQ)}"></label>` : ''}<div class="plist">${listed.slice(0, state.socShow).map((o: any) => prow({ title: esc(o.name || 'Unnamed'), sub: `${o.platform === 'facebook' ? 'Facebook' : 'Instagram'} · ${num(views(o))} views · ${o.followers == null ? '—' : num(o.followers)} followers`, bar: (views(o) / max) * 100, lead: monoAv(o.name || '?'), right: isAdmin() && !state.present && o.last_error ? access(o) : ph('caret-right'), attrs: `data-socopen="${esc(o.object_id)}"` })).join('') || '<p class="muted">No account matches.</p>'}</div>${listed.length > state.socShow ? `<button class="btn press more-btn" data-socmore>Show more (${num(listed.length - state.socShow)} left)</button>` : ''}`);
   const top = state.orgPosts[`${mode}|${orgScope()}|${R.fromS}|${R.toS}`];
   const best = panelCard('sparkles', 'Best posts', 'Published in this range, most liked and shared', top === undefined ? '<p class="muted">Loading…</p>' : top && top.length
-    ? `<div class="posts">${top.map((p: any) => { const link = /^https:/.test(p.permalink || ''); return `<${link ? `a class="post press" target="_blank" rel="noopener noreferrer" href="${esc(p.permalink)}"${prevAttr(p)}` : 'div class="post"'}><p>${esc(p.caption || 'Post without a caption')}</p><span>${p.platform === 'facebook' ? 'Facebook' : 'Instagram'} · ${fmtD(new Date(p.created_at))}</span><span>${num(p.score)} likes, comments and shares</span></${link ? 'a' : 'div'}>`; }).join('')}</div>`
+    ? `<div class="pgrid best">${top.map((p: any) => postTile(p, mode === 'all')).join('')}</div>`
     : '<p class="muted">No posts in this range.</p>');
-  const charts = mode === 'all' ? `<section class="grid-2">${panelCard('eye', 'Where people see you', 'Views by platform', donut(split(views), 'Views by platform'))}${panelCard('people', 'Where your followers are', 'Followers by platform', donut(split((o) => o.followers), 'Followers by platform'))}</section>` : '';
+  const charts = mode === 'all' ? `<section class="grid-2">${panelCard('eye', 'Where people see you', 'Views by platform', donut(byPlatform(views), 'Views by platform'))}${panelCard('people', 'Where your followers are', 'Followers by platform', donut(byPlatform((o) => o.followers), 'Followers by platform'))}</section>` : '';
   return `<div class="view tight">${head(label)}${kpis}${partial && isAdmin() && !state.present ? igNote(IG_GAP) : ''}${orgHelp(partial ? IG_GAP : '')}${charts}${best}${list}</div>`;
 }
 function loadSocial() {
   const R = rangeInfo();
   if (state.apiAccts === undefined) listApiAccounts().then((r) => { state.apiAccts = r; if (state.view === 'social') loadSocial(); render(); }).catch(() => { state.apiAccts = null; render(); });
-  if (state.igFirst === undefined && !state.igAsked) { state.igAsked = true; firstInstagramDay().then((d) => { state.igFirst = d; render(); }).catch(() => { state.igAsked = false; }); } // unknown stays unknown: never "not saved" by mistake
   for (const pf of socPlatforms()) {
     for (const [f, t] of [[R.fromS, R.toS], [R.pFromS, R.pToS]]) {
       const key = `${pf}|${f}|${t}`;
@@ -1728,11 +1758,21 @@ function loadSocial() {
     state.orgCounts[key] = undefined;
     countPosts(socPlatforms(), f, t, only).then((n) => { state.orgCounts[key] = n; render(); }).catch(() => { state.orgCounts[key] = null; });
   }
+  if (ready) for (const pf of socPlatforms()) for (const [f, t] of [[R.fromS, R.toS], [R.pFromS, R.pToS]]) {
+    const key = `${pf}|${orgScope()}|${f}|${t}`;
+    if (key in state.orgCover) continue;
+    state.orgCover[key] = undefined;
+    countSavedDays(pf, f, t, only).then((c) => { state.orgCover[key] = c; render(); }).catch(() => { delete state.orgCover[key]; }); // unknown stays unknown: no comparison, no claim
+  }
   const open = state.socSel && state.apiAccts?.organic?.find((o: any) => o.object_id === state.socSel);
   if (open) {
     loadAcctPosts(open);
-    const dk = orgDayKey(open, R);
-    if (state.orgDays[dk] === undefined) listOrganicDaily(open.platform, open.object_id, R.fromS, R.toS).then((r) => { state.orgDays[dk] = r; render(); }).catch(() => { state.orgDays[dk] = null; render(); });
+    for (const [f, t] of [[R.fromS, R.toS], [R.pFromS, R.pToS]]) {
+      const dk = orgDayKey(open, f, t);
+      if (dk in state.orgDays) continue;
+      state.orgDays[dk] = undefined;
+      listOrganicDaily(open.platform, open.object_id, f, t).then((r) => { state.orgDays[dk] = r; render(); }).catch(() => { state.orgDays[dk] = null; render(); });
+    }
   }
   const pkey = `${state.socMode}|${orgScope()}|${R.fromS}|${R.toS}`;
   if (ready && state.orgPosts[pkey] === undefined) listTopPosts(socPlatforms(), R.fromS, R.toS, only).then((r) => { state.orgPosts[pkey] = r; render(); }).catch(() => { state.orgPosts[pkey] = null; render(); });
@@ -2201,7 +2241,7 @@ async function reloadNumbers() {
     const accounts = await listAccounts();
     if (accounts.length) { state.accounts = accounts; state.groupAccts = listGroupAccounts(accounts); }
   } catch { return; } // offline: keep what is on screen
-  rowCache.clear(); state.orgCounts = {}; state.orgTotals = {}; state.orgPosts = {}; state.acctPosts = {}; state.orgDays = {}; state.recent = {}; state.monthsErr = {};
+  rowCache.clear(); state.orgCounts = {}; state.orgCover = {}; state.orgTotals = {}; state.orgPosts = {}; state.acctPosts = {}; state.orgDays = {}; state.recent = {}; state.monthsErr = {};
   if (state.view === 'social') loadSocial();
   await ensureData(true);
 }
@@ -2398,7 +2438,7 @@ function endSession(message = '') {
   rowCache.clear();
   inflight.clear();
   // Nothing from this person may show to the next one who signs in here.
-  state.apiAccts = undefined; state.orgTotals = {}; state.orgPosts = {}; state.acctPosts = {}; state.orgDays = {}; state.orgCounts = {}; state.orgLinks = undefined; state.orgLost = undefined; state.socSel = null;
+  state.apiAccts = undefined; state.orgTotals = {}; state.orgPosts = {}; state.acctPosts = {}; state.orgDays = {}; state.orgCounts = {}; state.orgCover = {}; state.orgLinks = undefined; state.orgLost = undefined; state.socSel = null;
   render();
 }
 // getMe, but a signed-in user with no profile is signed out first, so a reload does not loop on the same error.
@@ -2466,7 +2506,7 @@ document.addEventListener('click', async (e) => {
   if (d.print !== undefined) { window.print(); return; }
   if (d.changepw !== undefined) { state.pwCancel = true; state.authError = ''; state.screen = 'setpw'; render('#np1'); return; }
   if (d.pwcancel !== undefined) { state.pwCancel = false; state.authError = ''; state.screen = 'app'; render('[data-changepw]'); return; }
-  if (d.socretry !== undefined) { if (state.orgLinksErr) { state.orgLinksErr = false; state.orgLinks = undefined; loadOrgAdmin(); } for (const k of Object.keys(state.orgTotals)) if (state.orgTotals[k] === null) delete state.orgTotals[k]; if (state.apiAccts === null) state.apiAccts = undefined; if (state.view === 'social') loadSocial(); render(); if (state.view !== 'social') afterNavigate(); return; }
+  if (d.socretry !== undefined) { if (state.orgLinksErr) { state.orgLinksErr = false; state.orgLinks = undefined; loadOrgAdmin(); } for (const k of Object.keys(state.orgTotals)) if (state.orgTotals[k] === null) delete state.orgTotals[k]; for (const k of Object.keys(state.orgDays)) if (state.orgDays[k] === null) delete state.orgDays[k]; if (state.apiAccts === null) state.apiAccts = undefined; if (state.view === 'social') loadSocial(); render(); if (state.view !== 'social') afterNavigate(); return; }
   if (d.signout !== undefined) { if (!(await ask({ title: 'Sign out on this device?', yes: 'Sign out', text: 'You will need your email and password to come back.' }))) return; signOut().then(() => endSession()).catch((err) => toast(errMsg(err) || 'Could not sign out. Try again.', 'error')); return; }
   if (d.retryBoot !== undefined) { if (state.me && !state.bootRetrying) { sessionFor = null; sessionP = null; state.bootRetrying = true; render(); startSession(state.me).finally(() => { state.bootRetrying = false; render(); }); } return; }
   if (d.google !== undefined) { handleGoogle(); return; }
@@ -2691,7 +2731,6 @@ document.addEventListener('click', async (e) => {
   }
   if (d.socopen) { state.socSel = d.socopen; loadSocial(); render(); toTop(); return; }
   if (d.socmore !== undefined) { state.socShow += 50; render('[data-socmore]'); return; }
-  if (d.postsall !== undefined) { const o = state.apiAccts?.organic?.find((x: any) => x.object_id === state.socSel); const k = o && postsKey(o, rangeInfo()); if (k && state.acctPosts[k]) { state.acctPosts[k].all = true; render(); } return; }
   if (d.postsmore !== undefined) { const o = state.apiAccts?.organic?.find((x: any) => x.object_id === state.socSel); if (o) { loadAcctPosts(o, true); render(); } return; }
   if (d.socback !== undefined) { state.socSel = null; render(); toTop(); return; }
   if (d.delgroup) {
@@ -2904,7 +2943,6 @@ document.addEventListener('input', (e) => {
   }
 });
 
-mountPreview();
 
 // A popover closes when the keyboard moves out of it, so it never covers what the person is reading.
 document.addEventListener('focusin', (e) => {
