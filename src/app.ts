@@ -4,7 +4,7 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange, takeSignOutReason,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient, assignOrganic, goneClients,
-  apiOnly, listPostTotals, latestSync, getDailyAll, listTopPosts, listAccountPosts, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, triggerApiSync,
+  apiOnly, listPostTotals, latestSync, getDailyAll, listTopPosts, listAccountPosts, listComments, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, triggerApiSync,
   hasDailyData, getDataBounds, getRecentCampaignStatus, resultKind,
 } from './data';
 import { orgBuckets } from './org-buckets';
@@ -1582,10 +1582,26 @@ function postTile(p: any, showPlatform = false) {
   const val = (n?: number) => (n == null ? '—' : num(n));
   const why = v.blank === 'boosted' ? 'This post was also run as an ad. Meta does not split this number.' : v.blank ? 'Not checked for ads yet' : 'Meta gave no number';
   const small = ([['heart', 'likes', v.likes], ['chat-circle', 'comments', v.comments], ['share-fat', 'shares', v.shares], ...(p.platform === 'facebook' ? [] : [['bookmark-simple', 'saves', v.saves]])] as [string, string, number | undefined][])
-    .map(([ic, l, n]) => `<li title="${n == null ? why : l[0].toUpperCase() + l.slice(1)}">${ph(ic)}<span aria-hidden="true">${val(n)}</span><span class="sr">${n == null ? `${l} not given` : `${num(n)} ${l}`}</span></li>`).join('');
+    .map(([ic, l, n]) => (l === 'comments' && n ? `<li><button class="talk-b press" data-comments="${esc(p.post_id)}" data-pf="${esc(p.platform)}" data-n="${n}" title="Read the comments">${ph(ic)}<span aria-hidden="true">${val(n)}</span><span class="sr">Read ${num(n)} ${pl(n, 'comment', 'comments')}</span></button></li>` : `<li title="${n == null ? why : l[0].toUpperCase() + l.slice(1)}">${ph(ic)}<span aria-hidden="true">${val(n)}</span><span class="sr">${n == null ? `${l} not given` : `${num(n)} ${l}`}</span></li>`)).join('');
   return `<article class="ptile"><div class="pic"${link && previewSrc(link) ? ` data-link="${esc(link)}"` : ''}>${ph(kindIcon, 'ph-bg')}${pic ? `<img src="${esc(pic)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}<span class="kind">${showPlatform ? ph(p.platform === 'facebook' ? 'facebook-logo' : 'instagram-logo') : ph(kindIcon)}<span>${kind} · ${fmtD(new Date(p.created_at))}</span></span></div>
     <div class="ptile-b">${link ? `<a class="cap" target="_blank" rel="noopener noreferrer" href="${esc(link)}">${text}</a>` : `<span class="cap">${text}</span>`}
     <dl>${([['Views', v.views], ['Reach', v.reach], ['Interactions', v.interactions]] as const).map(([l, n]) => `<div${n == null ? ` title="${why}"` : ''}><dt>${l}</dt><dd>${val(n)}</dd></div>`).join('')}</dl><ul>${small}</ul></div></article>`;
+}
+// The comments under one post, in the middle of the screen. Read only when someone opens them.
+function showComments(platform: string, id: string, n: number) {
+  const dlg = document.createElement('dialog');
+  dlg.className = 'ask talk'; dlg.setAttribute('aria-labelledby', 'talkT');
+  dlg.innerHTML = `<h2 id="talkT">${num(n)} ${pl(n, 'comment', 'comments')}</h2><div class="talk-l" tabindex="0" aria-live="polite"><p>Loading…</p></div><div class="ask-f"><button class="btn btn-dark press" autofocus>Close</button></div>`;
+  const body = dlg.querySelector('.talk-l') as HTMLElement;
+  for (const ev of ['click', 'keydown']) dlg.addEventListener(ev, (e) => e.stopPropagation());
+  dlg.addEventListener('click', (e) => { if (e.target === dlg || (e.target as HTMLElement).closest('.ask-f button')) dlg.close(); });
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg); dlg.showModal();
+  listComments(platform, id).then((l) => {
+    body.innerHTML = !l ? '<p>The comments of this post have not been read yet. They come with one of the next syncs.</p>'
+      : !l.length ? '<p>Meta did not share what was written. Open the post to read the comments.</p>'
+        : `<ul>${l.map((c) => `<li><b dir="auto">${esc(c.by || (platform === 'facebook' ? 'Facebook user' : 'Instagram user'))}</b>${c.at ? `<small>${fmtD(new Date(c.at))}</small>` : ''}<p dir="auto">${esc(c.text || 'Sticker or picture')}</p></li>`).join('')}</ul>${l.length < n ? `<p>Showing ${num(l.length)} of ${num(n)}. Replies and older comments are only on ${PF_NAME[platform]}.</p>` : ''}`;
+  }).catch(() => { body.innerHTML = '<p>Could not load the comments. Close this and try again.</p>'; });
 }
 function acctPostsCard(o: any, R: any) {
   const d = state.acctPosts[postsKey(o, R)];
@@ -2795,6 +2811,7 @@ document.addEventListener('click', async (e) => {
   }
   if (d.socopen) { state.socSel = d.socopen; loadSocial(); render(); toTop(); return; }
   if (d.socmore !== undefined) { state.socShow += 50; render('[data-socmore]'); return; }
+  if (d.comments !== undefined) { showComments(d.pf!, d.comments, Number(d.n)); return; }
   if (d.postsmore !== undefined) { const o = state.apiAccts?.organic?.find((x: any) => x.object_id === state.socSel); if (o) { loadAcctPosts(o, true); render(); } return; }
   if (d.socback !== undefined) { state.socSel = null; render(); toTop(); return; }
   if (d.delgroup) {

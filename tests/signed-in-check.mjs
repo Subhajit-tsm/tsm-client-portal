@@ -101,6 +101,11 @@ function fakeServer(world) {
       const o = +(S.get('offset') || 0), pg = x.slice(o, o + Math.min(1000, +(S.get('limit') || 1000)));
       return send(pg, { 'content-range': `${o}-${o + pg.length}/${x.length}` });
     }
+    if (t === 'api_organic_posts' && S.get('select') === 'comment_list') {
+      if (world.oldTable) return send({ code: '42703', message: 'column api_organic_posts.comment_list does not exist' }, {}, 400);
+      const x = OPOSTS.find((y) => mine(y) && S.get('platform') === `eq.${y.platform}` && S.get('post_id') === `eq.${y.post_id}`);
+      return send(x ? [{ comment_list: [{ text: 'Nice <img src=x onerror=alert(1)>', by: 'asha', at: x.created_at }, { text: '', by: null, at: null }] }] : []);
+    }
     if (t === 'api_organic_posts') {
       const cols = (S.get('select') || '').split(',');
       if (world.oldTable && cols.includes('picture')) return send({ code: '42703', message: 'column api_organic_posts.picture does not exist' }, {}, 400);
@@ -146,8 +151,7 @@ const TESTS = {
     assert.match(await text(p), /Camp a1/);
     const q = await c.newPage(); const s = session('ben');
     await q.goto(`https://app.test/#access_token=${s.access_token}&refresh_token=r&expires_in=36000&expires_at=${s.expires_at}&token_type=bearer&type=recovery`);
-    await q.waitForSelector('#np1'); await p.bringToFront();
-    await wake(p, 0).catch((e) => { if (!/context was destroyed/.test(e.message)) throw e; }); // the page may already be reloading itself for the new login
+    await q.waitForSelector('#np1'); await p.bringToFront(); await wake(p, 0).catch((e) => { if (!/context was destroyed/.test(e.message)) throw e; }); // the portal reloads on purpose when the login changes
     await p.waitForFunction(() => /User ben/.test(document.body.innerText) && document.querySelector('main .kpis'), null, { timeout: 15000 });
     assert.doesNotMatch(await text(p, 'body'), /Alpha|Beta|Camp a1|Camp b1/);
   },
@@ -207,6 +211,15 @@ const TESTS = {
     for (const [n, v] of [[2, /16,84,830/], [3, /13,82,710/], [4, /910/]]) assert.match(await text(p, `.kpis .kpi:nth-child(${n})`), v);
     assert.match(await text(p, '.ob-read'), /16,84,830/); assert.equal(await p.locator('.obars i').count(), 30); assert.equal(await p.locator('.obars i.none').count(), 16);
     await go(p, '[data-orgmetric=reach]'); assert.match(await text(p, '.ob-ax'), /98,765/); assert.deepEqual(p.errs, []);
+  },
+  'comments open from a post as plain text, and say so when they were not read yet': async () => {
+    for (const oldTable of [false, true]) {
+      const p = await login(await visit({ oldTable }), 'ann'); await go(p, '[data-go=social]'); await go(p, '[data-socopen=ig1]');
+      await p.locator('[data-comments=p0]').click(); await p.waitForTimeout(400); const t = await p.locator('dialog.talk').innerText();
+      if (oldTable) assert.match(t, /have not been read yet/);
+      else { assert.match(t, /asha/); assert.ok(t.includes('Nice <img src=x onerror=alert(1)>')); assert.match(t, /Instagram user/); assert.match(t, /Sticker or picture/); assert.equal(await p.locator('dialog.talk img').count(), 0); }
+      await p.getByRole('button', { name: 'Close' }).click(); assert.equal(await p.locator('dialog.talk').count(), 0);
+    }
   },
   'a boosted Facebook post shows its views without the ad, and an unchecked one nothing': async () => {
     const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-go=social]'); await go(p, '[data-socopen=fb1]');

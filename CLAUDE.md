@@ -72,7 +72,7 @@ How the dashboard picks numbers (`src/data.ts`):
 - Owner-only SQL override (SQL editor only): `begin; set local tsm.client_admin = 'on'; ... ; commit;`
 
 - **Database changes:** write them as a new numbered file in `supabase/migrations/`
-  (the next one is `0032_...sql`). Show the SQL and get a yes before applying it to the live project.
+  (the next one is `0033_...sql`). Show the SQL and get a yes before applying it to the live project.
   Never write to `meta_daily_insights` directly; the guard trigger rejects it anyway.
 - **Read-only checks:** SELECT queries through the Supabase MCP are fine without asking.
 - **Secrets:** only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` go in `.env.local`.
@@ -137,6 +137,9 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Done
 
+- 23 Dec 2026 (branch `feat/post-comments`, on `dev` and the test site): click the comment count on a post to read the comments. `saveComments` in `sync/organic.mjs` saves the newest 50 per post, without replies, in `api_organic_posts.comment_list`.
+  Migration `0032_post_comments.sql` is NOT APPLIED; without it the portal says the comments were not read yet. The token needs `instagram_manage_comments` and `pages_read_user_content`; a refusal never fails the run. 0031 is taken by the Google Ads branch.
+  `dev` was merged into `main` on 23 Dec 2026 (d8904d9), so the schedule now runs the new sync. The live site was not deployed.
 - 23 Dec 2026 (branch `feat/organic-posts-only`): Organic shows ONLY posts, by owner decision: Views, Reach and Interactions are the sum of the posts published in the chosen dates, without ads. This replaces the daily account numbers and the "Ads included" wording described below; the sync still saves those, the portal no longer reads them.
   Rules in `src/social-rules.ts` and migration `0030_post_totals.sql` (function `api_organic_post_totals`): keep both the same. Instagram post numbers never include ads (Meta docs). Facebook post views do: the sync saves the ad part as `metrics.post_media_view_ads`.
   Meta gives no ad part for a Facebook post's reach, likes, comments and shares, so a boosted post shows "—" there. A post without `post_media_view_ads` was never checked and counts nowhere. The old sync on `main` rewrites the last 30 days without that field, so Facebook goes blank again until `main` has this sync.
