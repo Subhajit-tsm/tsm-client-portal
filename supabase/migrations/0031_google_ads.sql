@@ -1,4 +1,4 @@
--- 0031_google_ads.sql   NOT APPLIED. Show it to the owner and get a yes first.
+-- 0031_google_ads.sql   APPLIED to the live database 23 Dec 2026 (Sam approved).
 -- Google Ads: its own tables beside the Meta ones. Only adds; changes no existing table or row.
 -- Writes: the sync only (service role). Reads: super admin everything; an admin or a client only accounts linked to a client they may see.
 

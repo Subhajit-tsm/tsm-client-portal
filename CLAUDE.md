@@ -88,7 +88,7 @@ How the dashboard picks numbers (`src/data.ts`):
 
 0000. **Google Ads (branch `feat/google-ads`).** Phase 1: `sync/google-ads-check.mjs` (workflow `google-ads-check`) reads Google and saves nothing. Its log is public: codes and counts only.
    Needs only the secret `GOOGLE_ADS_SA_KEY`; the script finds the manager account itself. No developer token: Google ended them in September 2026, access belongs to the Cloud project.
-   Migration `0031_google_ads.sql` (tables `google_*`) is NOT APPLIED. Reach can never be added across days, so it is saved per fixed range. Next: the sync, then the portal page.
+   Migration `0031_google_ads.sql` (tables `google_*`) APPLIED 23 Dec 2026 (Sam approved); the tables are empty. The service account is not yet a user in the Google Ads manager account (`NOT_ADS_USER`); only a Google Ads Admin can add it. Reach can never be added across days, so it is saved per fixed range. Next: the sync, then the portal page.
 
 000. **Phase 1 fast sync + organic: MERGED to `main` 18 Dec 2026 (PR 9 into dev, PR 8 into main); the 12 am / 12 pm IST schedule is now active. Full handoff: `HANDOFF-2026-12-18-meta-api-sync.md`.** Sync fetches every ad account in the
    Business Manager except accounts of clients marked lost (Clients & access, super admin). The Fetch / Skip choice was removed 22 Dec 2026 on `dev`; column `sync_choice` is unused.
