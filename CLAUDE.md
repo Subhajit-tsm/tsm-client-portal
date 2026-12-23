@@ -20,49 +20,11 @@ client. Phase 1 covers Meta Ads only. See `README.md`, `PLAN.md` and `DEPLOY.md`
 
 ## Where the data comes from
 
-1. A Claude Managed Agent (deployment `depl_01KrEMenWk7UQPycoAuvLm7Z`) reads each ad account
-   through the Meta Ads MCP on a schedule (about 12:00 AM and 12:00 PM IST). Admins can also start
-   a run with the Refresh button, which calls the `trigger-sync` Edge Function.
-   Its instructions are `supabase/AGENT-SYSTEM-PROMPT-v15.md` (latest) and `supabase/AGENT-WRITE-CONTRACT.md`.
-2. The agent writes to Supabase:
-   - `sync_runs`: one row per run per client (status success / partial / failed, flags, notes).
-   - `meta_daily_insights`: one row per client, day and campaign. Primary key
-     `(client_id, date, campaign_id)`. Every row also carries `meta_ad_account_id` (migration 0007),
-     with a foreign key on `(client_id, meta_ad_account_id)` to `clients`, so a row can't sit under the
-     wrong client. The portal reads daily rows filtered by both IDs. Writes go only through `select public.sync_write_window(...)`;
-     direct writes are blocked by a trigger. Every update or delete is copied to
-     `meta_daily_insights_history`.
-   - `account_metrics` and `campaign_metrics`: period-total snapshots (mostly `last_28d`) per run.
-3. Views `v_latest_account` and `v_latest_campaigns` give the newest snapshot per client and preset.
-4. The portal reads with the anon key. RLS lets `tsm_admin` profiles read everything. A client user
-   reads only clients linked to them in `client_users`.
-
-`clients` is the master list: one client = one Meta ad account (`meta_ad_account_id`, unique).
-Only clients with `portal_enabled = true` appear in the portal.
-
-How the dashboard picks numbers (`src/data.ts`):
-- If a client has rows in `meta_daily_insights`, every date range is a real sum of those rows,
-  read 1,000 rows at a time (PostgREST caps responses at 1,000 rows).
-- Otherwise it falls back to the `last_28d` snapshot, and only offers that range.
-- The `leads` column holds Meta "Results". What it counts depends on `result_action`
-  (lead, messaging, call, reach, profile visit and so on). `resultKind()` keeps non-outcome kinds,
-  such as reach and link clicks, out of the headline total.
-
-## State of the data (checked 7 Dec 2026)
-
-| Client | Daily rows | Last day with data | Notes |
-|---|---|---|---|
-| Manikaran Group | ~17,000 | 7 Dec 2026 | Biggest account. About ₹2.0 L in the last 30 days, ₹46.7 L lifetime. Runs are often `partial` (results_mismatch). |
-| Overbooked Academy | 180 | 15 Oct 2026 | ₹40.6 L, mostly Jul–Aug 2026. Campaigns are named "SOS", which is a programme run from this account, not Sales On Steroid's account. |
-| Think Surf Media (Ads) | 560 | 30 Jun 2026 | |
-| Priya Agarwal Ad account | 1,108 | 6 Dec 2026 | No spend in the last 28 days. |
-| Pawan Jaiswal Ads account | 115 | 28 Nov 2026 | Meta reports the account as UNSETTLED (likely billing), so recent syncs fail. |
-| Leadgridd | 4 | 13 Oct 2026 | |
-| Sales On Steroid | 0 | none | Meta disabled the account (flagged for unusual activity). The Ads MCP is not enabled for it. Every sync fails with `no_access`. |
-
-- `client_users` is empty and the only profile is one `tsm_admin`. Client logins therefore see
-  nothing until they are invited and linked.
-- No campaign ID appears under two clients. The data is stored per client correctly.
+1. `sync/meta-api-sync.mjs` and `sync/organic.mjs` read Meta's API from GitHub Actions (`meta-sync.yml`) and write the `api_*` tables. The Refresh button starts the same workflow through `trigger-api-sync`.
+2. The portal reads with the anon key; row policies decide who sees what: super admin all, admin the assigned clients, client the linked ones (`client_users`, `organic_links`).
+3. `clients` is the master list: one client = one Meta ad account (`meta_ad_account_id`, unique). Only `portal_enabled = true` appears.
+4. `leads` holds Meta "Results"; what it counts depends on `result_action`. Every date range is a real sum of `api_daily_insights` rows (PostgREST returns at most 1,000 rows at a time).
+5. The old Claude agent (MCP) and its tables are gone since 23 Dec 2026 (`0034_drop_unused.sql`). Anything below about `meta_daily_insights`, `sync_runs`, `campaign_status` or `sync_write_window` is history.
 
 ## Rules for working here
 
@@ -72,15 +34,14 @@ How the dashboard picks numbers (`src/data.ts`):
 - Owner-only SQL override (SQL editor only): `begin; set local tsm.client_admin = 'on'; ... ; commit;`
 
 - **Database changes:** write them as a new numbered file in `supabase/migrations/`
-  (the next one is `0034_...sql`). Show the SQL and get a yes before applying it to the live project.
-  Never write to `meta_daily_insights` directly; the guard trigger rejects it anyway.
+  (the next one is `0035_...sql`). Show the SQL and get a yes before applying it to the live project.
 - **Read-only checks:** SELECT queries through the Supabase MCP are fine without asking.
 - **Secrets:** only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` go in `.env.local`.
   Never put the service-role key or the Anthropic API key in the front end or in git.
 - **Git:** work on a branch, never directly on `main`. Open a pull request for review.
 - **Before calling something done:** run `npm run build` (it type-checks), then open
   `http://localhost:5173/?demo=1` to check nothing broke. For real-data checks, compare the
-  dashboard's numbers with a SQL sum over `meta_daily_insights` for the same client and dates.
+  dashboard's numbers with a SQL sum over `api_daily_insights` for the same client and dates.
 - **Dates:** all dates are IST (the ad accounts' timezone). "Last N days" ends yesterday, the same
   as Meta Ads Manager.
 
@@ -147,8 +108,11 @@ How the dashboard picks numbers (`src/data.ts`):
 - 23 Dec 2026 (branch `fix/form-leads-only`, NOT merged): Meta's `onsite_conversion.lead_grouped` holds instant form leads AND leads given in the Page chat; Ads Manager's "Leads (Form)" counts only the forms.
   When every ad set of a campaign has `destination_type` ON_AD, the sync now takes off `onsite_conversion.lead` (`resultOf` in `sync/lib.mjs`). Meta sends no `results` field for these campaigns. `onsite_web_lead` is NOT a website lead by itself.
   Checked read-only on 103 accounts, 90 days: 56 chat leads in 13 accounts. Saved days change only after a re-fetch. To see Meta's split: `action_breakdowns=action_type,action_destination` (it prints Page names: never in the public log).
+- 23 Dec 2026: migration `0034_drop_unused.sql` APPLIED (Sam approved): `initial_credentials`, the unused `sync_choice*`, `first_seen_at`, `first_spend_date` columns, and the old agent's 7 empty tables with their views and functions.
+  First passwords are no longer stored; `storeCredential` only logs a warning. `reveal-password` and `clear-password` have nothing left to do.
+  Still to remove: `api_organic_daily` (226 of 437 MB; the free limit is 500). The new Social page does not read it, but the live and read-only sites (old code) and the sync do. Update those first, and save a copy: Meta does not give all of it again.
 - 23 Dec 2026: Social shows only the NUMBER of comments on a post. Reading comments was built and removed the same day by owner decision (privacy): do not save or show what people wrote, or who wrote it.
-  Migration `0032_post_comments.sql` added the column, `0033_drop_post_comments.sql` drops it with everything saved (NOT APPLIED yet).
+  Migration `0032_post_comments.sql` added the column, `0033_drop_post_comments.sql` dropped it with everything saved (APPLIED 23 Dec 2026, Sam approved).
   `dev` was merged into `main` on 23 Dec 2026 (d8904d9), so the schedule now runs the new sync. The live site was not deployed.
 - 23 Dec 2026 (branch `feat/organic-posts-only`): Organic shows ONLY posts, by owner decision: Views, Reach and Interactions are the sum of the posts published in the chosen dates, without ads. This replaces the daily account numbers and the "Ads included" wording described below; the sync still saves those, the portal no longer reads them.
   Rules in `src/social-rules.ts` and migration `0030_post_totals.sql` (function `api_organic_post_totals`): keep both the same. Instagram post numbers never include ads (Meta docs). Facebook post views do: the sync saves the ad part as `metrics.post_media_view_ads`.
