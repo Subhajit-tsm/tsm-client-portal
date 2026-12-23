@@ -101,6 +101,9 @@ client. Phase 1 covers Meta Ads only. See `README.md`, `PLAN.md` and `DEPLOY.md`
 
 ## Done
 
+- 23 Dec 2026 (branch `fix/form-leads-only`, NOT merged): Meta's `onsite_conversion.lead_grouped` holds instant form leads AND leads given in the Page chat; Ads Manager's "Leads (Form)" counts only the forms.
+  When every ad set of a campaign has `destination_type` ON_AD, the sync now takes off `onsite_conversion.lead` (`resultOf` in `sync/lib.mjs`). Meta sends no `results` field for these campaigns. `onsite_web_lead` is NOT a website lead by itself.
+  Checked read-only on 103 accounts, 90 days: 56 chat leads in 13 accounts. Saved days change only after a re-fetch. To see Meta's split: `action_breakdowns=action_type,action_destination` (it prints Page names: never in the public log).
 - 23 Dec 2026: migration `0034_drop_unused.sql` APPLIED (Sam approved): `initial_credentials`, the unused `sync_choice*`, `first_seen_at`, `first_spend_date` columns, and the old agent's 7 empty tables with their views and functions.
   First passwords are no longer stored; `storeCredential` only logs a warning. `reveal-password` and `clear-password` have nothing left to do.
   Still to remove: `api_organic_daily` (226 of 437 MB; the free limit is 500). The new Social page does not read it, but the live and read-only sites (old code) and the sync do. Update those first, and save a copy: Meta does not give all of it again.

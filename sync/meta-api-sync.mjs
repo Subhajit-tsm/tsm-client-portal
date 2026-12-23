@@ -10,7 +10,7 @@
 // every response's usage headers set the pause before the next call, so we slow down before Meta blocks us.
 // Secrets (env only, never in git): META_SYSTEM_TOKEN, META_BUSINESS_ID, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 import { createClient } from '@supabase/supabase-js';
-import { addDays, chunks, dayIn, GOAL_FIELDS, logId, pickResult, pool, rangeFor, spendIn, throttleDelay, toRow, windows } from './lib.mjs';
+import { addDays, chatLeads, chunks, dayIn, GOAL_FIELDS, logId, pickResult, pool, rangeFor, resultOf, spendIn, throttleDelay, toRow, windows } from './lib.mjs';
 import { syncOrganic } from './organic.mjs';
 
 const {
@@ -177,7 +177,8 @@ async function syncAccount(a) {
 
   const flags = [];
   let notes = '';
-  let start, stop = yesterday, written = 0, retyped = 0; // retyped: campaign days where Meta's result differs from the old guess
+  let start, stop = yesterday, written = 0, retyped = 0, chatOff = 0; // retyped: campaign days where Meta's result differs from the old guess
+  const formOnly = new Map(); // campaign id -> every ad set uses an instant form (asked only for campaigns with chat leads)
   let status = new Map(); // campaign id -> effective_status, read by write()
   try {
     if (MODE === 'backfill') {
@@ -245,7 +246,19 @@ async function syncAccount(a) {
   }
 
   async function write(s, e, raw, expected) {
-    const rows = raw.map((r) => toRow(r, status, a.currency));
+    for (const cid of new Set(raw.filter(chatLeads).map((r) => r.campaign_id))) {
+      if (formOnly.has(cid)) continue;
+      try {
+        const sets = await graph(`${cid}/adsets`, { fields: 'destination_type' });
+        formOnly.set(cid, sets.length > 0 && sets.every((x) => x.destination_type === 'ON_AD'));
+      } catch (e) { // spend must still arrive; the flag says the lead count may include chat leads
+        formOnly.set(cid, false);
+        flags.push('lead_place_unread');
+        notes += `campaign ${cid}: ${e.message}\n`;
+      }
+    }
+    const rows = raw.map((r) => toRow(r, status, a.currency, formOnly.get(r.campaign_id)));
+    raw.forEach((r, i) => { chatOff += resultOf(r).leads - rows[i].leads; });
     raw.forEach((r, i) => { if (pickResult(r.actions).result_action !== rows[i].result_action) retyped++; });
     if (db) {
       const save = () => db.rpc('api_write_window', {
@@ -259,7 +272,7 @@ async function syncAccount(a) {
   }
   async function finish(statusText) {
     const secs = Math.round((Date.now() - t0) / 1000);
-    console.log(`ads ${logId(id)}: ${statusText}, ${written} rows, ${retyped} with a corrected result type, ${start ?? '-'}..${stop ?? '-'}, ${secs} s${flags.length ? ' [' + flags.join(',') + ']' : ''}`);
+    console.log(`ads ${logId(id)}: ${statusText}, ${written} rows, ${retyped} with a corrected result type, ${chatOff} chat leads left out, ${start ?? '-'}..${stop ?? '-'}, ${secs} s${flags.length ? ' [' + flags.join(',') + ']' : ''}`);
     if (!db) return;
     await db.from('api_sync_runs').update({
       status: statusText, flags: [...new Set(flags)], notes: notes || `${written} rows`, finished_at: new Date().toISOString(),
