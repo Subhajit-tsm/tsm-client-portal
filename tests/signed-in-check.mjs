@@ -99,6 +99,7 @@ const browser = await chromium.launch({ channel: 'chrome' });
 async function visit(world = {}) {
   const c = await browser.newContext({ viewport: { width: 1300, height: 900 }, reducedMotion: 'reduce' });
   await c.route('https://mock.supabase.co/**', fakeServer(world));
+  await c.route('https://mock.supabase.co/functions/v1/trigger-api-sync', (r) => { if (r.request().method() === 'POST') world.sync = JSON.parse(r.request().postData()); return r.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: '{"ok":true,"message":"Sync started"}' }); });
   await c.route('https://scontent.cdninstagram.com/**', (r) => (r.request().url().includes('dead') ? r.fulfill({ status: 403, body: '' }) : r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500"><rect width="400" height="500" fill="#2a7d57"/><circle cx="200" cy="230" r="90" fill="#ffd27a"/></svg>' })));
   await c.route('https://www.instagram.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p style="margin-top:200px">made-up embed</p>' }));
   await c.route('https://app.test/**', (r) => { const f = new URL(r.request().url()).pathname, p = path.join(DIST, f === '/' ? 'index.html' : f); return fs.existsSync(p) ? r.fulfill({ path: p }) : r.fulfill({ status: 404, body: '' }); });
@@ -191,7 +192,8 @@ const TESTS = {
     assert.match(await text(p, '.kpis .kpi:nth-child(3)'), /From 1 of 3 posts/);
     assert.deepEqual(await p.locator('.ptile').evaluateAll((l) => l.map((e) => [...e.querySelectorAll('dd')].map((x) => x.innerText).join(' '))), ['1,000 700 36', '100 — —', '— — —']);
     const note = await text(p, '.story'); assert.match(note, /1 Facebook post is not counted yet/); assert.match(note, /1 Facebook post was also run as an ad/); assert.doesNotMatch(note, /Check now/);
-    const b = await login(await visit(), 'boss'); await go(b, '[data-go=social]'); assert.match(await text(b), /Check now/);
+    const w = {}, b = await login(await visit(w), 'boss'); await go(b, '[data-go=social]'); await b.getByRole('button', { name: 'Check now' }).click(); await b.waitForTimeout(500);
+    assert.deepEqual(w.sync, { mode: 'manual', range: 'last_30', scope: 'organic' }); assert.match(await text(b, 'body'), /Sync started/);
   },
   'dates without posts say so instead of showing old numbers': async () => {
     const c = await visit(), p = await login(c, 'ben'); await go(p, '[data-go=social]'); assert.match(await text(p, '.kpis .kpi:nth-child(2)'), /No posts in these dates/);
