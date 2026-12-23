@@ -86,6 +86,9 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Open work
 
+0000. **Google Ads + Google Analytics: PLAN ONLY (23 Dec 2026), waiting for the owner's approval.** `docs/GOOGLE-ADS-ANALYTICS-PLAN.md`. Direct APIs, one service account, own workflow and `google_*` / `ga4_*` tables.
+   Google Ads developer tokens were retired 9 Sep 2026: never ask for one; access is set on the Google Cloud project (Explorer level is enough). Linked accounts stay hidden from the client until a super admin switches them on.
+
 000. **Phase 1 fast sync + organic: MERGED to `main` 18 Dec 2026 (PR 9 into dev, PR 8 into main); the 12 am / 12 pm IST schedule is now active. Full handoff: `HANDOFF-2026-12-18-meta-api-sync.md`.** Sync fetches every ad account in the
    Business Manager except accounts of clients marked lost (Clients & access, super admin). The Fetch / Skip choice was removed 22 Dec 2026 on `dev`; column `sync_choice` is unused.
    The scheduled run uses the sync code on `main`, which ignores the lost marking until `dev` is merged.
