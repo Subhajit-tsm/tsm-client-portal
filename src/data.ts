@@ -1,8 +1,9 @@
-import type { AdAccount, Client, DailyRow, Me, Person, ResultType, Role, RoleSettings, SyncRun } from './types'
+import type { AdAccount, Client, DailyRow, GAccount, Me, Person, ResultType, Role, RoleSettings, SyncRun } from './types'
 import { supabase, supabaseConfigured } from './supabase'
 import * as demo from './demo'
 import { fillKinds } from './fill-kinds'
 import { POST_KEYS, postNumbers, type Platform, type PostSum } from './social-rules'
+import type { GConv, GReach, GRow } from './google-rules'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const ACCOUNT_ID = /^act_\d+$/
@@ -1377,4 +1378,55 @@ export async function triggerApiSync(mode: 'manual' | 'backfill', range?: string
   const { data, error } = await callFunction<{ ok?: boolean; message?: string }>('trigger-api-sync', { body: { mode, range, scope } })
   if (error) return { ok: false, message: await functionErrorMessage(error) }
   return { ok: data?.ok ?? true, message: data?.message ?? 'API sync requested.' }
+}
+
+// ---------- Google Ads (tables google_*, migration 0031). RLS: a super admin sees every account, others only linked ones. ----------
+export async function listGoogle(): Promise<{ accounts: GAccount[]; first: string | null; last: string | null }> {
+  if (isDemo()) { const r = demo.googleRows('0000', '9999').rows; return { accounts: demo.googleAccounts(), first: r[0]?.date ?? null, last: r[r.length - 1]?.date ?? null } }
+  const edge = (up: boolean) => db().from('google_daily').select('date').order('date', { ascending: up }).limit(1)
+  const [acc, links, runs, a, b] = await Promise.all([
+    db().from('google_ad_accounts').select('customer_id, name, currency, status').order('name'),
+    db().from('google_links').select('customer_id, client_id'),
+    db().from('google_sync_runs').select('customer_id, finished_at, status').neq('status', 'running').order('started_at', { ascending: false }).limit(1000),
+    edge(true), edge(false),
+  ])
+  for (const r of [acc, links, runs, a, b]) if (r.error) fail('Could not load the Google Ads accounts', r.error)
+  const owner = new Map((links.data ?? []).map((l) => [l.customer_id, l.client_id]))
+  return { first: a.data?.[0]?.date ?? null, last: b.data?.[0]?.date ?? null, accounts: (acc.data ?? []).map((x) => {
+    const run = (runs.data ?? []).find((r) => r.customer_id === x.customer_id)
+    return { id: x.customer_id, name: x.name || x.customer_id, currency: x.currency || 'INR', status: x.status ?? '', client_id: owner.get(x.customer_id) ?? null, at: run?.finished_at ?? null, ok: run ? run.status === 'success' : null }
+  }) }
+}
+// Daily rows for a range: every account, or one account with its conversion types and reach as well.
+export async function getGoogle(from: string, to: string, id?: string): Promise<{ rows: GRow[]; kinds: GConv[]; reach: GReach[] }> {
+  if (isDemo()) return demo.googleRows(from, to, id)
+  const all = async (table: string, cols: string, order: string[]): Promise<Record<string, any>[]> => {
+    const out: Record<string, any>[] = []
+    for (;;) {
+      let q = db().from(table).select(cols, { count: 'exact' }).gte('date', from).lte('date', to)
+      if (id) q = q.eq('customer_id', id)
+      for (const o of order) q = q.order(o)
+      const { data, error, count } = await q.range(out.length, out.length + DAILY_PAGE - 1)
+      if (error) fail('Could not load the Google Ads numbers', error)
+      out.push(...((data ?? []) as Record<string, any>[]))
+      if (out.length >= (count ?? 0)) return out
+      if (!data?.length) throw new Error('Some Google Ads rows did not load. Try again.')
+    }
+  }
+  const key = ['customer_id', 'date', 'campaign_id']
+  const [rows, kinds, reach] = await Promise.all([
+    all('google_daily', 'customer_id,date,campaign_id,campaign_name,campaign_status,channel_type,spend,impressions,clicks,conversions,conversions_value,video_views', key),
+    id ? all('google_conversions_daily', 'action_id,action_name,category,conversions,conversions_value', [...key, 'action_id']) : [],
+    id ? db().from('google_reach').select('date_start,date_stop,unique_users,frequency').eq('customer_id', id) : { data: [], error: null },
+  ])
+  if (reach.error) fail('Could not load reach', reach.error)
+  return { rows: rows as GRow[], kinds: kinds as GConv[], reach: (reach.data ?? []) as GReach[] }
+}
+export async function setGoogleLink(id: string, clientId: string | null): Promise<void> {
+  if (isDemo()) throw demo.readOnlyError('Linking an account')
+  const { data } = await db().auth.getSession()
+  const { error } = clientId
+    ? await db().from('google_links').upsert({ customer_id: id, client_id: clientId, linked_by: data.session?.user.id ?? null, linked_at: new Date().toISOString() }, { onConflict: 'customer_id' })
+    : await db().from('google_links').delete().eq('customer_id', id)
+  if (error) fail('Could not save the link', error)
 }
