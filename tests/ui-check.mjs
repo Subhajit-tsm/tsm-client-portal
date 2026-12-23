@@ -30,6 +30,26 @@ add('staff pages do not run off the side', ['phone 360', 'iPad 768', 'iPad sidew
     assert.ok(w[0] <= w[1], `${page} is ${w[0]} wide on a ${w[1]} screen`);
   }
 });
+add('each kind of result stands on its own, and the list and the graph follow the one picked', ALL, 'client', async (p) => {
+  assert.deepEqual(await p.locator('.stage h3').allInnerTexts(), ['Saw your ads', 'Showed interest', 'Contacted you or bought']);
+  const card = await p.locator('.stages').innerText();
+  for (const w of [/people reached/, /website visits/, /profile visits/, /Facebook Page visits/, /leads/]) assert.match(card, w);
+  await p.locator('[data-campgoal]').selectOption('page_view'); await p.waitForTimeout(250);
+  const rows = p.locator('.camp-tbl tbody tr:visible, .camp-cards .mcard:visible');
+  assert.equal(await rows.count(), 1); assert.match(await rows.first().innerText(), /Website visitors[^]*website visits/);
+  await p.locator('[data-graphkind]').selectOption('profile_visit'); await p.waitForTimeout(250);
+  assert.equal(await p.locator('[data-metric=leads]').innerText(), 'Profile visits');
+  const days = (await p.locator('.trend .sr td:last-child').allTextContents()).map((x) => Number(x.replace(/\D/g, '')));
+  assert.equal(days.reduce((a, b) => a + b, 0), Number(card.match(/([\d,]+)\s+profile visits/)[1].replace(/,/g, '')), 'the graph and the card differ');
+  await tap(p, '[data-metric=spend]');
+  const paid = (await p.locator('.trend .sr td:last-child').allTextContents()).reduce((a, x) => a + Number(x.replace(/\D/g, '')), 0);
+  const own = Number(card.match(/profile visits\s+₹([\d,]+) spent/)[1].replace(/,/g, ''));
+  assert.ok(Math.abs(paid - own) <= 31, `the graph shows ₹${paid}, the card ₹${own}`); // each day is rounded to a rupee
+  await p.locator('[data-graphkind]').selectOption('reach'); await tap(p, '[data-metric=cpl]');
+  const axis = await p.locator('.trend svg .axis[text-anchor=end]').allTextContents();
+  assert.equal(new Set(axis.slice(0, 3)).size, 3, `the scale repeats: ${axis}`);
+  assert.match(await p.locator('main .kpi').first().innerText(), /Leads/, 'the first card changed with the graph');
+});
 add('Google Ads: the cards, graph and campaigns work', ['phone 390', 'iPad 768', 'laptop'], 'client', async (p) => {
   await p.evaluate(() => document.querySelector('[data-go=google]').click()); await p.waitForTimeout(400);
   assert.equal(await p.locator('main .kpi').count(), 8); assert.ok(await p.locator('.trend svg').isVisible());
@@ -83,8 +103,9 @@ add('a tapped day stays readable on the graph', TOUCH, 'client', async (p) => {
   assert.ok(await p.locator('.trend .tip.show').isVisible());
 });
 add('a page keeps its place when something is pressed', ['phone 390', 'iPad 820', 'desktop'], 'client', async (p) => {
-  await p.evaluate(() => scrollTo(0, 500)); await tap(p, '[data-metric=spend]');
-  assert.ok(Math.abs(await p.evaluate(() => scrollY) - 500) < 260, 'the page jumped');
+  await p.evaluate(() => document.querySelector('[data-metric=spend]').scrollIntoView({ block: 'center' })); await p.waitForTimeout(200);
+  const before = await p.evaluate(() => scrollY); assert.ok(before > 0); await tap(p, '[data-metric=spend]');
+  const moved = Math.abs(await p.evaluate(() => scrollY) - before); assert.ok(moved < 5, `the page jumped ${moved}px`);
   assert.equal(await p.evaluate(() => document.activeElement?.dataset.metric), 'spend', 'focus was lost');
 });
 add('posts are boxes side by side, two on a phone, three on an iPad, four on a laptop', ALL, 'client', async (p, n) => {

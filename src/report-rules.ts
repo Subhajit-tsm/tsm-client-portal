@@ -29,6 +29,20 @@ export interface KindTotal { key: string; label: string; plural: string; isOutco
 export const mainKind = <K extends KindTotal>(kinds: K[]): K | null =>
   kinds.filter((k) => k.isOutcome).sort((a, b) => b.spend - a.spend || b.results - a.results)[0] ?? null
 
+// The results in the order people meet the ads. Stages without campaigns are left out. It says what each campaign was bought
+// for, never that the same person went from one stage to the next: Meta does not tell us that.
+const STAGES: [string, string, string[]][] = [
+  ['saw', 'Saw your ads', ['reach', 'video_view', 'engagement']],
+  ['interest', 'Showed interest', ['page_view', 'link_click', 'profile_visit', 'fb_visit']],
+]
+export function stagesOf<K extends KindTotal>(kinds: K[]): { key: string; title: string; kinds: K[] }[] {
+  const by = (keep: (k: K) => boolean) => kinds.filter(keep).sort((a, b) => b.spend - a.spend || b.results - a.results)
+  return [
+    ...STAGES.map(([key, title, keys]) => ({ key, title, kinds: by((k) => keys.includes(k.key)) })),
+    { key: 'contact', title: 'Contacted you or bought', kinds: by((k) => k.isOutcome) },
+  ].filter((s) => s.kinds.length)
+}
+
 const pctText = (d: number) => `${Math.max(1, Math.round(Math.abs(d) * 100))}%`
 const same = (d: number) => Math.abs(d) < 0.05
 const list = (x: string[]) => (x.length < 2 ? x.join('') : `${x.slice(0, -1).join(', ')} and ${x[x.length - 1]}`)

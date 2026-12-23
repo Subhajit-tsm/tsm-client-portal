@@ -13,7 +13,7 @@ import { addUpG, googleCampaigns, googleDays, googleKinds, plain, reachFor } fro
 import { parseFunds } from './data';
 import type { Me, AdAccount, Client, GAccount, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
 
-import { emailScope, mainKind, monthRows, monthStart, monthToDate, summaryText, viewsOnly } from './report-rules';
+import { emailScope, mainKind, monthRows, monthStart, monthToDate, stagesOf, summaryText, viewsOnly } from './report-rules';
 import { fromResetLink, googleSignIn, linkExpired } from './supabase';
 import { paySummary } from './balance';
 import { mountPictures, pictureSrc, previewSrc } from './post-preview';
@@ -117,7 +117,7 @@ const compact = (n: number) => (n >= 1e7 ? (n / 1e7).toFixed(2) + ' Cr' : n >= 1
 // Singular or plural by count: "1 lead", "2 leads".
 const pl = (n: number, one: string, many: string) => (n === 1 ? one : many);
 // Word for a result kind after a count. Reach counts people, so one reach is one person reached.
-const kindWord = (k: any, n: number) => (n === 1 ? (k.key === 'reach' ? 'person reached' : k.label.toLowerCase()) : k.plural);
+const kindWord = (k: any, n: number) => (n === 1 ? (k.key === 'reach' ? 'person reached' : k.key === 'fb_visit' ? k.label : k.label.toLowerCase()) : k.plural);
 const initials = (s: string) => String(s || '?').replace(/^Dr\.\s*/, '').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 const firstName = (s: string) => String(s || '').trim().split(/\s+/)[0] || 'there';
 const shortName = (a: AdAccount) => (a.name.split('· ')[1] || a.name).trim();
@@ -155,6 +155,7 @@ const state: any = {
   metric: 'leads',
   q: '',
   filter: 'all',
+  campGoal: 'all', graphKind: '', // result type chosen for the campaign list and for the graph; ignored when the account has none of it
   campFilter: 'all', // campaign status filter on a client page: all | active | paused | notactive | archived | deleted
   projOpen: true,
   metaOpen: true,
@@ -414,9 +415,10 @@ function kindsOf(rows: DailyRow[] = [], keep: (r: DailyRow) => boolean = () => t
     if (!keep(r)) continue;
     const k = resultKind(r.result_action);
     let x = m.get(k.key);
-    if (!x) { x = { ...k, results: 0, spend: 0, rows: 0 }; m.set(k.key, x); }
+    if (!x) { x = { ...k, results: 0, spend: 0, impr: 0, rows: 0 }; m.set(k.key, x); }
     x.results += Number(r.results) || 0;
     x.spend += Number(r.spend) || 0;
+    x.impr += Number(r.impressions) || 0;
     x.rows++;
   }
   // A type with no results and no spend in the range (idle campaigns) is noise, not a "0 conversations" line.
@@ -447,7 +449,7 @@ const KIND_ICON: Record<string, string> = { lead: 'lead', registration: 'lead', 
 function nounFor(kinds: any[]) {
   if (kinds.length === 1) {
     const k = kinds[0];
-    return { s: k.label.toLowerCase(), p: k.plural, P: cap(k.plural), icon: KIND_ICON[k.key] || 'chart' };
+    return { s: kindWord(k, 1), p: k.plural, P: cap(k.plural), icon: KIND_ICON[k.key] || 'chart' };
   }
   return { s: 'result', p: 'results', P: 'Results', icon: 'chart' };
 }
@@ -540,7 +542,7 @@ function campaignsOf(rows: DailyRow[] = []) {
     .map((x) => {
       const kinds = [...x.kinds.values()].sort((a: any, b: any) => b.results - a.results);
       const main: any = mainKind(kinds) || kinds[0];
-      return { id: x.id, name: x.name, account: x.account, status: x.status, spend: x.spend, clicks: x.clicks, lclicks: x.lclicks, impr: x.impr, main, results: main.results, cost: main.results > 0 ? main.spend / main.results : null,
+      return { id: x.id, name: x.name, account: x.account, goals: kinds.filter((k: any) => k.results > 0 || k.spend > 0).map((k: any) => k.key), status: x.status, spend: x.spend, clicks: x.clicks, lclicks: x.lclicks, impr: x.impr, main, results: main.results, cost: main.results > 0 ? main.spend / main.results : null,
         more: kinds.filter((k: any) => k !== main && k.isOutcome && k.results > 0).map((k: any) => `${num(k.results)} ${kindWord(k, k.results)}`).join(', ') };
     })
     .sort((a, b) => b.spend - a.spend);
@@ -1134,20 +1136,28 @@ function viewClient() {
   const status = clientBanner(a, own) || (admin ? { icon: 'done', html: a.last_sync_at ? `<b>Updated ${fmtDT(a.last_sync_at)}.</b>${knownLast ? ` Last day with ads: ${fmtDY(parseISO(knownLast))}.` : ''}` : '<b>No update recorded yet</b> for this account.' } : null);
 
   const allCamps = campaignsOf(d.cur);
-  const bucketCount: Record<string, number> = { all: allCamps.length, active: 0, paused: 0, archived: 0, deleted: 0, notactive: 0 };
-  for (const x of allCamps) { const b = campaignBucket(a.id, x); bucketCount[b === 'other' ? 'notactive' : b]++; if (b !== 'active' && b !== 'other') bucketCount.notactive++; }
+  const goal = kindRows.some((k: any) => k.key === state.campGoal) ? state.campGoal : 'all';
+  const goalCamps = goal === 'all' ? allCamps : allCamps.filter((x: any) => x.goals.includes(goal));
+  const bucketCount: Record<string, number> = { all: goalCamps.length, active: 0, paused: 0, archived: 0, deleted: 0, notactive: 0 };
+  for (const x of goalCamps) { const b = campaignBucket(a.id, x); bucketCount[b === 'other' ? 'notactive' : b]++; if (b !== 'active' && b !== 'other') bucketCount.notactive++; }
   const CAMP_TONE: Record<string, string> = { active: 'good', paused: 'care', archived: 'bad', deleted: 'bad' };
-  const chips = CAMP_FILTERS.filter(([k]) => k === 'all' || k === state.campFilter || (bucketCount[k] && bucketCount[k] < allCamps.length) || (k !== 'notactive' && bucketCount[k]));
+  const chips = CAMP_FILTERS.filter(([k]) => k === 'all' || k === state.campFilter || (bucketCount[k] && bucketCount[k] < goalCamps.length) || (k !== 'notactive' && bucketCount[k]));
   const campSel = chips.length > 1 ? `<div class="st-chips no-print" role="group" aria-label="Filter campaigns by status">${chips.map(([k, l]) => `<button class="press ${CAMP_TONE[k] || ''}" data-campfilter="${k}" aria-pressed="${state.campFilter === k}">${k === 'all' ? '' : '<i aria-hidden="true"></i>'}${l}<b>${bucketCount[k]}</b></button>`).join('')}</div>` : '';
-  const camps = allCamps.filter((x: any) => campMatches(state.campFilter, campaignBucket(a.id, x)));
+  const campCount = (key: string) => allCamps.filter((x: any) => x.goals.includes(key)).length;
+  const goalSel = kindRows.length > 1 ? `<label class="acct-select no-print"><span class="sr">Show campaigns by result</span><select data-campgoal><option value="all">All results (${allCamps.length})</option>${kindRows.map((k: any) => `<option value="${k.key}" ${goal === k.key ? 'selected' : ''}>${k.key === 'result' ? 'Other ads' : esc(cap(k.plural))} (${campCount(k.key)})</option>`).join('')}</select>${ph('caret-down')}</label>` : '';
+  const camps = goalCamps.filter((x: any) => campMatches(state.campFilter, campaignBucket(a.id, x)));
   const campRows = state.more ? camps : camps.slice(0, 5); // short page first, the rest on request
-  const typeCard = kindRows.length > 1 ? `<section class="card types"><h2>Everything your ads brought in</h2><div>${[main, ...kindRows.filter((k: any) => k !== main)].filter(Boolean).filter((k: any) => k.key !== 'result' || k.spend > 0).map((k: any) => {
-    const p = prevKinds.find((q: any) => q.key === k.key);
-    return `<div class="tline"><b>${k.nonAdditive ? '≈ ' : ''}${k.key === 'result' ? '—' : num(k.results)}</b><span>${k.key === 'result' ? 'Other ads' : esc(cap(k.plural))}</span><small>${inr(k.spend, cur)} spent${k.results > 0 && k.isOutcome ? ` · ${inr2(k.spend / k.results, cur)} each` : ''}${k.isOutcome && p?.results > 0 ? ` · was ${num(p.results)}` : ''}</small></div>`;
-  }).join('')}</div>${kindRows.some((k: any) => k.nonAdditive) ? '<p class="note">≈ People reached is added up day by day, so the same person can count more than once.</p>' : ''}</section>` : '';
+  // One line per result type. Results of different types are never added together, and each campaign counts only for its own goal.
+  const typeLine = (k: any) => {
+    const p = prevKinds.find((q: any) => q.key === k.key), cn = campCount(k.key);
+    const each = k.nonAdditive ? (k.impr > 0 ? ` · ${inr2(k.spend / k.impr * 1000, cur)} per 1,000 views` : '') : k.results > 0 ? ` · ${inr2(k.spend / k.results, cur)} each` : '';
+    return `<div class="tline"><b>${k.nonAdditive ? '≈ ' : ''}${num(k.results)}</b> <span>${esc(kindWord(k, k.results))}</span><small>${inr(k.spend, cur)} spent${each}</small><small>${cn} ${pl(cn, 'campaign', 'campaigns')}${p?.results > 0 ? ` · was ${num(p.results)}` : ''}</small></div>`;
+  };
+  const stages = stagesOf(kindRows), untyped = kindRows.find((k: any) => k.key === 'result');
+  const typeCard = stages.length && (kindRows.length > 1 || views) ? `<section class="card types"><h2>What your ads brought in</h2><div class="stages">${stages.map((s) => `<div class="stage"><h3>${s.title}</h3>${s.kinds.map(typeLine).join('')}</div>`).join('')}</div>${untyped ? `<p class="note">Other ads: ${inr(untyped.spend, cur)} spent. Meta gave no result for them.</p>` : ''}${kindRows.some((k: any) => k.nonAdditive) ? '<p class="note">≈ People reached is added up day by day, so the same person can count more than once.</p>' : ''}</section>` : '';
   const lc = (x: any) => x.lclicks; // never all clicks under the name "link clicks": unknown shows as a dash
   const ctr = (x: any) => pct(x.impr > 0 && x.lclicks != null ? x.lclicks / x.impr : null);
-  const campSection = `<section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Your ads, one by one</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}${state.campFilter !== 'all' ? ` of ${allCamps.length}` : ''}, most money first</p></div></div>${campSel}</div>
+  const campSection = `<section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Your ads, one by one</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}${camps.length < allCamps.length ? ` of ${allCamps.length}` : ''}, most money first</p></div></div>${goalSel || campSel ? `<div class="camp-tools">${goalSel}${campSel}</div>` : ''}</div>
     ${camps.length ? `<div class="tbl-wrap camp-tbl"><table><thead><tr><th>Campaign</th><th>Spent</th><th>Result</th><th>Cost of each</th><th class="wide">Link clicks</th>${admin ? '<th class="wide"><abbr title="Times the ads were shown on a screen">Impressions</abbr></th><th class="wide"><abbr title="Link clicks out of every 100 times shown">Link CTR</abbr></th>' : ''}</tr></thead>
     <tbody>${campRows.map((x: any) => `<tr><td><b style="font-weight:500">${esc(x.name)}</b>${stateBadge(a.id, x)}${acctTag(a, x)}</td><td>${inr(x.spend, cur)}</td><td>${resultLabel(x)}</td><td>${costLabel(x, cur)}</td><td class="wide">${num(lc(x))}</td>${admin ? `<td class="wide">${num(x.impr)}</td><td class="wide">${ctr(x)}</td>` : ''}</tr>`).join('')}</tbody></table></div>
     <div class="camp-cards">${campRows.map((x: any) => `<div class="mcard"><div class="mh"><b>${esc(x.name)}${acctTag(a, x)}</b>${stateBadge(a.id, x)}</div><div class="mgrid three">
@@ -1162,11 +1172,13 @@ function viewClient() {
   const data = daysFor(d.cur);
   const series = trendOf(data);
   const late = data.length && data[0].date > R.fromS ? `Data starts ${fmtD(data[0].d)}` : esc(R.label);
-  const trend = `<section class="card"><div class="card-h"><div class="ttl"><div><h2>${series.weekly ? 'Week by week' : 'Day by day'}<span class="print-in">: ${esc(state.metric === 'spend' ? 'money spent' : state.metric === 'cpl' ? `cost per ${n.s}` : n.p)}</span></h2><p>${late}<span class="touch-only">. Tap the graph to read a day</span></p></div></div>
+  const onGraph = kindRows.filter((k: any) => k.key !== 'result' && k.results > 0);
+  const graphSel = onGraph.length > 1 || (views && onGraph.length) ? `<label class="acct-select no-print"><span class="sr">Result on the graph</span><select data-graphkind><option value="">All ads</option>${onGraph.map((k: any) => `<option value="${k.key}" ${state.graphKind === k.key ? 'selected' : ''}>${esc(cap(k.plural))}</option>`).join('')}</select>${ph('caret-down')}</label>` : '';
+  const trend = `<section class="card"><div class="card-h"><div class="ttl"><div><h2>${series.weekly ? 'Week by week' : 'Day by day'}<span class="print-in">: ${esc(state.metric === 'spend' ? 'money spent' : state.metric === 'cpl' ? `cost per ${n.s}` : n.p)}</span></h2><p>${late}${series.weekly && graphKindOf(kindRows)?.nonAdditive ? '. Reach is added up day by day' : ''}<span class="touch-only">. Tap the graph to read a day</span></p></div></div>${graphSel}
       <div class="seg no-print" role="group" aria-label="What the graph shows">${[['leads', n.P], ['spend', 'Spent'], ['cpl', 'Cost per ' + n.s]].map(([k, l]) => `<button class="press" data-metric="${k}" aria-pressed="${state.metric === k}">${l}</button>`).join('')}</div></div>
       ${!isDemo() && !dailyMode() && data.length <= 1 ? '<p class="empty-note">The graph appears once daily data is synced</p>' : series.rows.length ? `<div class="trend">${trendSVG(series, cur, n)}</div>` : `<p class="empty-note">No ${esc(n.p)} on these days yet, so there is no cost to show.</p>`}</section>`;
   const got = views
-    ? kpi({ hero: 1, label: 'Times your ads were shown', hint: 'Bought for views, not leads', icon: 'chart', value: num(t.impr), delta: dlt(t.impr, pv.impr), was: num(pv.impr) })
+    ? kpi({ hero: 1, label: 'Times your ads were shown', hint: 'No campaign was bought for leads', icon: 'chart', value: num(t.impr), delta: dlt(t.impr, pv.impr), was: num(pv.impr) })
     : main ? kpi({ hero: 1, label: cap(main.plural), hint: others.length ? `Also ${others.map((k: any) => `${num(k.results)} ${kindWord(k, k.results)}`).join(', ')}` : 'What your ads brought in', icon: KIND_ICON[main.key] || 'chart', value: num(main.results), delta: change, was: was ? num(was.results) : undefined })
       : kpi({ hero: 1, label: 'Results', hint: 'No leads or chats in these dates', icon: 'c2l', value: empty ? '—' : '0' });
   const cost = views
@@ -1212,16 +1224,30 @@ function smooth(p: number[][]) {
   return d;
 }
 // Drawn at the card's real width in pixels, so text and line keep their size on any screen.
-const TG = { H: 200, L: 48, R: 14, T: 22, B: 26 };
+const TG = { H: 200, L: 56, R: 14, T: 22, B: 26 };
 let trendW = 640;
 const perMille = (t: any) => (t.impr > 0 ? t.spend / t.impr * 1000 : null);
 // What the client page counts: leads, chats and so on, or views when no campaign was bought for those.
-const nounOf = (rows: DailyRow[]) => { const ks = kindsOf(rows), m = mainKind(ks); return viewsOnly(ks) ? { s: '1,000 views', p: 'views', P: 'Views', icon: 'chart' } : nounFor(m ? [m] : []); };
+const nounOf = (rows: DailyRow[]) => { const ks = kindsOf(rows), m = graphKindOf(ks); return !m && viewsOnly(ks) ? { s: '1,000 views', p: 'views', P: 'Views', icon: 'chart' } : { ...nounFor(m ? [m] : []), ...(m?.nonAdditive ? { s: '1,000 views' } : {}) }; };
+// The result on the graph: the one picked in the menu, else the main one.
+const graphKindOf = (ks: any[]) => ks.find((k) => k.key === state.graphKind && k.results > 0) ?? mainKind(ks);
 function daysFor(rows: DailyRow[]) {
-  const days = dayAgg(rows), ks = kindsOf(rows), m = mainKind(ks);
-  if (m) { // the graph shows the same result as the first card, with all money spent
-    const main = new Map(dayAgg(rows.filter((x) => resultKind(x.result_action).key === m.key)).map((x) => [x.date, x]));
-    return days.map((x) => { const y: any = main.get(x.date); return { ...x, results: y?.results ?? 0, spendR: y?.spend ?? 0, cpr: y?.results > 0 ? y.spend / y.results : null }; });
+  const days = dayAgg(rows), ks = kindsOf(rows), m = graphKindOf(ks);
+  if (m) {
+    const own = new Map<string, any>(); // summed here, because dayAgg leaves out visits, reach and views
+    for (const r of rows) {
+      if (resultKind(r.result_action).key !== m.key) continue;
+      const y = own.get(r.date) ?? { results: 0, spend: 0, impr: 0 };
+      y.results += Number(r.results) || 0; y.spend += Number(r.spend) || 0; y.impr += Number(r.impressions) || 0;
+      own.set(r.date, y);
+    }
+    const all = m.key !== state.graphKind || !m.results; // "All ads": the main result with all money spent, as on the cards
+    return days.map((x) => {
+      const y = own.get(x.date) ?? { results: 0, spend: 0, impr: 0 };
+      // One person reached costs a few paise, so reach shows the cost per 1,000 views, as everywhere else on the page.
+      const spendR = m.nonAdditive ? y.spend * 1000 : y.spend, per = m.nonAdditive ? y.impr : y.results;
+      return { ...x, spend: all ? x.spend : y.spend, results: y.results, spendR, per, cpr: per > 0 ? spendR / per : null };
+    });
   }
   return viewsOnly(ks) ? days.map((x) => ({ ...x, results: x.impr, spendR: x.spend * 1000, cpr: x.impr > 0 ? x.spend * 1000 / x.impr : null })) : days;
 }
@@ -1234,17 +1260,17 @@ function trendOf(data: any[]) {
     const m = new Map<number, any>();
     for (const x of data) {
       const k = Math.floor(daysBetween(x.d, last) / 7);
-      const w = m.get(k) || { d: addDays(last, -7 * k), spend: 0, results: 0, spendR: 0 };
-      w.spend += x.spend; w.results += x.results; w.spendR += x.spendR; m.set(k, w);
+      const w = m.get(k) || { d: addDays(last, -7 * k), spend: 0, results: 0, spendR: 0, per: 0 };
+      w.spend += x.spend; w.results += x.results; w.spendR += x.spendR; w.per += x.per ?? x.results; m.set(k, w);
     }
     const full = Math.floor((daysBetween(data[0].d, last) + 1) / 7);
-    rows = [...m.entries()].filter(([k]) => k < full).sort((a, b) => b[0] - a[0]).map(([, w]) => ({ ...w, cpr: w.results > 0 ? w.spendR / w.results : null }));
+    rows = [...m.entries()].filter(([k]) => k < full).sort((a, b) => b[0] - a[0]).map(([, w]) => ({ ...w, cpr: w.per > 0 ? w.spendR / w.per : null }));
   }
   return { weekly, rows: state.metric === 'cpl' ? rows.filter((x) => x.cpr != null) : rows };
 }
 // Round axis top: 1, 2, 2.5 or 5 times a power of ten, split in two.
 function niceTop(v: number, whole: boolean) {
-  const half = Math.max(v / 2, whole ? 1 : 0.5), p = 10 ** Math.floor(Math.log10(half));
+  const half = Math.max(v / 2, whole ? 1 : 0.01), p = 10 ** Math.floor(Math.log10(half));
   const unit = [1, 2, 2.5, 5, 10].map((k) => k * p).find((u) => u >= half && (!whole || Number.isInteger(u)))!;
   return unit * 2;
 }
@@ -1258,7 +1284,7 @@ function trendGeo(rows: any[]) {
   return { W, vals, top, pts };
 }
 const trendVals = (data: any[], m: string) => data.map((x) => (m === 'spend' ? x.spend : m === 'cpl' ? x.cpr : x.results));
-const axisLabel = (v: number, m: string, cur: string) => (m === 'leads' ? (v >= 10000 ? compact(v) : num(v)) : cur === 'INR' ? '₹' + compact(v) : cur + ' ' + compact(v));
+const axisLabel = (v: number, m: string, cur: string) => (m === 'leads' ? (v >= 10000 ? compact(v) : num(v)) : (cur === 'INR' ? '₹' : cur + ' ') + (v < 10 ? +v.toFixed(3) : compact(v)));
 // One point's value as the tooltip and the text table show it.
 const trendValue = (v: number, m: string, cur: string, n: any) => (m === 'leads' ? (n.dec ? cnt(v) : num(v)) + ' ' + n.p : m === 'cpl' ? inr2(v, cur) : inr(v, cur));
 function trendSVG({ rows, weekly }: { rows: any[]; weekly: boolean }, cur: string, n: any) {
@@ -2930,6 +2956,8 @@ document.addEventListener('change', async (e) => {
     if (state.apiFrom <= state.apiTo) { state.orgTotals = {}; loadSocial(); render(); }
     return;
   }
+  if (t.matches('[data-campgoal]')) { state.campGoal = (t as HTMLSelectElement).value; state.campFilter = 'all'; render('[data-campgoal]'); return; }
+  if (t.matches('[data-graphkind]')) { state.graphKind = (t as HTMLSelectElement).value; render('[data-graphkind]'); return; }
   if (t.matches('[data-acctsel]')) {
     setAccount((t as HTMLSelectElement).value);
     if (state.present) try { sessionStorage.setItem('tsm.present', JSON.stringify([state.clientId, state.accountId])); } catch { /* private mode */ }

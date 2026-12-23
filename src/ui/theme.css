@@ -191,9 +191,12 @@ details.all > summary{cursor:pointer;min-height:44px;display:flex;align-items:ce
 .duo .donut{gap:18px;min-height:180px}
 .duo .legend div{display:grid;grid-template-columns:12px minmax(0,1fr);gap:0 10px;padding:5px 0}
 .duo .legend b{grid-column:2;font-size:12.5px;font-weight:500;color:var(--ink-2)}
-.types{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center}
-.types>div{display:flex;flex-wrap:wrap;gap:10px 28px}
-.types h2,.types .note{margin:0}
+.types{display:grid;gap:14px}
+.types h2,.types h3,.types .note{margin:0}
+.stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+.stage{display:grid;gap:12px;align-content:start;padding:14px 16px;border-radius:18px;background:var(--sunk)}
+.stage h3{font-size:14px;font-weight:600;color:var(--ink-2)}
+.camp-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .tline{line-height:1.5}
 .tline b{font-size:18px;margin-right:6px}.tline small{display:block;font-size:13px;color:var(--ink-3)}.tline em{font-style:normal;font-size:11.5px;color:var(--ink-3)}
 @media (max-width:959px){.duo{grid-template-columns:minmax(0,1fr)}}
