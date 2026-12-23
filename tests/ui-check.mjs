@@ -153,7 +153,7 @@ add('comments of a post open, scroll and close', ['phone 360', 'phone sideways',
   await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(400);
   await tap(p, '[data-comments]'); await p.waitForTimeout(300);
   assert.ok(await p.locator('dialog.talk li').count() > 0); await inside(p, 'dialog.talk .ask-f button');
-  await tap(p, 'dialog.talk .ask-f button'); assert.equal(await p.locator('dialog.talk').count(), 0);
+  await tap(p, 'dialog.talk .ask-f button'); await p.locator('dialog.talk').waitFor({ state: 'detached', timeout: 3000 });
 });
 add('sign out asks first', ['iPad 820'], 'client', async (p) => {
   await tap(p, '#side [data-signout]');
