@@ -8,7 +8,7 @@ import {
   hasDailyData, getDataBounds, getRecentCampaignStatus, resultKind,
 } from './data';
 import { orgBuckets } from './org-buckets';
-import { listGoogle, getGoogle, setGoogleLink } from './data';
+import { googleOn, listGoogle, getGoogle, setGoogleLink } from './data';
 import { addUpG, googleCampaigns, googleDays, googleKinds, plain, reachFor } from './google-rules';
 import { parseFunds } from './data';
 import type { Me, AdAccount, Client, GAccount, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
@@ -1383,7 +1383,7 @@ function cliKindSeg() {
   loadOrgAdmin();
   const n = (p: string) => state.apiAccts?.organic?.filter((o: any) => o.platform === p).length;
   const b = (k: string, label: string, c?: number) => `<button class="press" data-clikind="${k}" aria-pressed="${state.cliKind === k}">${label}${c != null ? ` (${c})` : ''}</button>`;
-  return `<div class="seg" role="group" aria-label="Account type" style="margin-bottom:12px">${b('meta', 'Meta Ads', state.apiAccts?.accounts.filter((a: ApiAcct) => a.bm_status !== null).length)}${b('facebook', 'Facebook', n('facebook'))}${b('instagram', 'Instagram', n('instagram'))}${isSuper() ? b('google', 'Google Ads', state.gAccts?.accounts.length) : ''}</div>`;
+  return `<div class="seg" role="group" aria-label="Account type" style="margin-bottom:12px">${b('meta', 'Meta Ads', state.apiAccts?.accounts.filter((a: ApiAcct) => a.bm_status !== null).length)}${b('facebook', 'Facebook', n('facebook'))}${b('instagram', 'Instagram', n('instagram'))}${isSuper() && googleOn ? b('google', 'Google Ads', state.gAccts?.accounts.length) : ''}</div>`;
 }
 const normName = (s: string) => String(s || '').toLowerCase().replace(/^@/, '').replace(/\b(ads?|ad account|account|pvt|ltd|llp|private|limited)\b/g, '').replace(/[^a-z0-9]/g, '');
 // Best guess for which client owns a Page: the client whose name equals or sits inside the Page name (or the other way round).
@@ -1741,12 +1741,13 @@ const googleSel = (): GAccount | null => { const l = googleScope(); return l.fin
 const googleKey = (from: string, to: string) => `${googleSel()?.id ?? 'all'}|${from}|${to}`;
 // Clients without a Google account keep the "Soon" entry.
 function googleNav() {
-  const show = isAdmin() || state.gAccts === null || googleScope().length > 0;
+  const show = googleOn && (isAdmin() || state.gAccts === null || googleScope().length > 0);
   return show ? `<button class="nav-item press ${state.view === 'google' ? 'active' : ''}" data-go="google" title="Google Ads">${brand('googleAds')}<span class="lbl">Google Ads</span>${isAdmin() ? `<span class="count">${state.gAccts?.accounts.length ?? ''}</span>` : ''}</button>`
     : `<span class="nav-item is-soon" title="Google Ads, coming soon">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>`;
 }
 let gLoading = false;
 function loadGoogle() {
+  if (!googleOn) return;
   if (state.gAccts === undefined && !gLoading) {
     gLoading = true;
     listGoogle().then((r) => { state.gAccts = r; }).catch(() => { state.gAccts = null; }).finally(() => { gLoading = false; if (state.view === 'google') loadGoogle(); render(); });
@@ -2117,6 +2118,7 @@ function render(keepFocus?: string) {
   if (state.screen === 'boot') { root.innerHTML = splash(); return; }
   if (state.screen === 'setpw') { root.innerHTML = viewSetPw(); restoreFocus(keepFocus); return; }
   if (state.screen === 'login') { document.title = 'Sign in · TSM'; root.innerHTML = viewLogin(); bindParallax(); restoreFocus(keepFocus); return; }
+  if (state.view === 'google' && !googleOn) state.view = 'home';
   if (!isAdmin() && !['client', 'settings', ...(apiOnly ? ['social', 'google'] : [])].includes(state.view)) state.view = 'client';
   if (state.present && !['client', 'social', 'google'].includes(state.view)) state.present = false;
   const samePage = navKey;

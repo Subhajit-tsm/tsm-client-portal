@@ -10,7 +10,9 @@ import os from 'node:os';
 
 const DIST = fs.mkdtempSync(path.join(os.tmpdir(), 'portal-test-'));
 Object.assign(process.env, { VITE_API_ONLY: 'true', VITE_SUPABASE_URL: 'https://mock.supabase.co', VITE_SUPABASE_ANON_KEY: 'public-test-key' });
-await build({ configFile: false, logLevel: 'error', build: { outDir: DIST, emptyOutDir: true, target: 'es2020' } });
+const LIVE = path.join(DIST, 'live');
+await build({ configFile: false, mode: 'staging', logLevel: 'error', build: { outDir: DIST, emptyOutDir: true, target: 'es2020' } });
+await build({ configFile: false, mode: 'production', logLevel: 'error', build: { outDir: LIVE, target: 'es2020' } }); // the live site: no Google Ads
 
 const day = (n) => new Date(Date.now() + 330 * 6e4 - n * 864e5).toISOString().slice(0, 10);
 const CHAT = 'onsite_conversion.messaging_conversation_started_7d';
@@ -128,7 +130,7 @@ async function visit(world = {}) {
   await c.route('https://mock.supabase.co/functions/v1/trigger-api-sync', (r) => { if (r.request().method() === 'POST') world.sync = JSON.parse(r.request().postData()); return r.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: '{"ok":true,"message":"Sync started"}' }); });
   await c.route('https://scontent.cdninstagram.com/**', (r) => (r.request().url().includes('dead') ? r.fulfill({ status: 403, body: '' }) : r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500"><rect width="400" height="500" fill="#2a7d57"/><circle cx="200" cy="230" r="90" fill="#ffd27a"/></svg>' })));
   await c.route('https://www.instagram.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p style="margin-top:200px">made-up embed</p>' }));
-  await c.route('https://app.test/**', (r) => { const f = new URL(r.request().url()).pathname, p = path.join(DIST, f === '/' ? 'index.html' : f); return fs.existsSync(p) ? r.fulfill({ path: p }) : r.fulfill({ status: 404, body: '' }); });
+  await c.route('https://app.test/**', (r) => { const f = new URL(r.request().url()).pathname, p = path.join(world.live ? LIVE : DIST, f === '/' ? 'index.html' : f); return fs.existsSync(p) ? r.fulfill({ path: p }) : r.fulfill({ status: 404, body: '' }); });
   return c;
 }
 async function login(c, who) {
@@ -253,7 +255,7 @@ const TESTS = {
     assert.doesNotMatch(await text(p, 'body'), /Echo|Loose/); assert.deepEqual(p.errs, []);
   },
   'Google Ads: the client view hides other clients, and a client without an account has no page': async () => {
-    const p = await login(await visit(), 'boss'); await go(p, '[data-go=google]'); assert.equal(await p.locator('[data-gopen]').count(), 3); assert.match(await text(p), /₹12,210/);
+    const p = await login(await visit(), 'boss'); await go(p, '[data-go=google]'); await p.waitForSelector('[data-gopen]'); assert.equal(await p.locator('[data-gopen]').count(), 3); assert.match(await text(p), /₹12,210/);
     await go(p, '[data-go=home]'); await go(p, '[data-open=c1]'); await go(p, '.head-actions [data-present]'); await go(p, '.present-bar [data-go=google]');
     assert.match(await text(p), /₹12,000/); assert.doesNotMatch(await text(p, 'body'), /Echo|Loose|Updated/); assert.deepEqual(p.errs, []);
     const q = await login(await visit(), 'idle'); assert.equal(await q.locator('[data-go=google]').count(), 0); assert.deepEqual(q.errs, []);
@@ -263,6 +265,14 @@ const TESTS = {
     await p.locator('[data-glink=g9]').selectOption('c2'); await p.waitForTimeout(500); assert.equal(w.glink.customer_id, 'g9'); assert.equal(w.glink.client_id, 'c2');
     w.fail = 'google_daily'; await go(p, '[data-go=google]'); await p.waitForSelector('main [data-gretry]', { timeout: 15000 }); w.fail = null;
     await go(p, 'main [data-gretry]'); await p.waitForTimeout(600); assert.match(await text(p), /₹12,210/);
+  },
+  'Google Ads: the live site never shows it or asks for it': async () => {
+    for (const who of ['boss', 'ann']) {
+      const c = await visit({ live: true }), asked = []; c.on('request', (r) => { if (/\/google_/.test(r.url())) asked.push(r.url()); });
+      const p = await login(c, who); assert.equal(await p.locator('[data-go=google]').count(), 0); assert.match(await text(p, '#side'), /Google Ads[^]*Soon/);
+      if (who === 'boss') { await go(p, '[data-go=access]'); await go(p, '[data-tab=clients]'); assert.equal(await p.locator('[data-clikind=facebook]').count(), 1); assert.equal(await p.locator('[data-clikind=google]').count(), 0); }
+      assert.deepEqual(asked, []); assert.deepEqual(p.errs, []);
+    }
   },
   'signing out leaves nothing behind': async () => {
     const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-signout]'); await p.click('dialog button[value=yes]');

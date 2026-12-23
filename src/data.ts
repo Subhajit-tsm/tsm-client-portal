@@ -45,6 +45,8 @@ interface CampaignRow {
 // ---------- helpers ----------
 
 // Every number comes from the Meta API sync tables (api_*). The old MCP agent's tables are empty since migration 0026.
+// Google Ads shows only on the test site (and on this computer), by owner decision. The live and read-only sites keep "Soon".
+export const googleOn = ['staging', 'development'].includes(import.meta.env.MODE)
 export const apiOnly = true
 // Rows are keyed by Meta ad account id only.
 const DAILY_TABLE = 'api_daily_insights'
