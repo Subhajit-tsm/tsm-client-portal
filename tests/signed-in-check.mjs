@@ -218,7 +218,7 @@ const TESTS = {
       await p.locator('[data-comments=p0]').click(); await p.waitForTimeout(400); const t = await p.locator('dialog.talk').innerText();
       if (oldTable) assert.match(t, /have not been read yet/);
       else { assert.match(t, /asha/); assert.ok(t.includes('Nice <img src=x onerror=alert(1)>')); assert.match(t, /Instagram user/); assert.match(t, /Sticker or picture/); assert.equal(await p.locator('dialog.talk img').count(), 0); }
-      await p.getByRole('button', { name: 'Close' }).click(); assert.equal(await p.locator('dialog.talk').count(), 0);
+      await p.getByRole('button', { name: 'Close' }).click(); await p.locator('dialog.talk').waitFor({ state: 'detached', timeout: 3000 }); // the close event comes a moment after the click
     }
   },
   'a boosted Facebook post shows its views without the ad, and an unchecked one nothing': async () => {
