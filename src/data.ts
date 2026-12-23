@@ -304,11 +304,12 @@ async function fetchDailyRows(cid: string, from: string, to: string): Promise<Da
   const out: DailyRow[] = []
   const acct = await accountOf(cid)
   // Advance by the rows actually returned, not the requested page size: if the API caps a page below
-  // DAILY_PAGE, a fixed step would skip rows. Stops on the first empty page.
-  for (let offset = 0; ; ) {
-    const { data, error } = await db()
+  // DAILY_PAGE, a fixed step would skip rows. The first page also brings the total, so no extra empty page is asked for.
+  let total = Infinity
+  for (let offset = 0; offset < total; ) {
+    const { data, error, count } = await db()
       .from(DAILY_TABLE)
-      .select('date,campaign_id,campaign_name,campaign_status,spend,leads,clicks,impressions,result_action')
+      .select('date,campaign_id,campaign_name,campaign_status,spend,leads,clicks,link_clicks,impressions,result_action', offset ? {} : { count: 'exact' })
       .eq('meta_ad_account_id', acct)
       .gte('date', from)
       .lte('date', to)
@@ -316,7 +317,8 @@ async function fetchDailyRows(cid: string, from: string, to: string): Promise<Da
       .order('campaign_id', { ascending: true })
       .range(offset, offset + DAILY_PAGE - 1)
     if (error) fail('Could not load daily campaign data', error)
-    const rows = (data ?? []) as (CampaignRow & { date: string; leads: number | string | null; result_action?: string | null; campaign_status?: string | null })[]
+    if (!offset) total = count ?? Infinity
+    const rows = (data ?? []) as (CampaignRow & { date: string; leads: number | string | null; link_clicks?: number | null; result_action?: string | null; campaign_status?: string | null })[]
     if (rows.length === 0) break
     offset += rows.length
     for (const r of rows) {
@@ -328,6 +330,7 @@ async function fetchDailyRows(cid: string, from: string, to: string): Promise<Da
         results: num(r.leads),
         result_action: r.result_action ?? null,
         clicks: num(r.clicks),
+        link_clicks: num(r.link_clicks),
         impressions: num(r.impressions),
         campaign_status: r.campaign_status ?? null,
       })
@@ -341,7 +344,7 @@ const withKinds = (rows: DailyRow[]) => fillKinds(rows, (a) => resultKind(a).isO
 export async function getDailyAll(from: string, to: string): Promise<Map<string, DailyRow[]>> {
   const page = async (off: number, count: boolean) => {
     const res = await db().from(DAILY_TABLE)
-      .select('meta_ad_account_id,date,campaign_id,campaign_name,campaign_status,spend,leads,clicks,impressions,result_action', count ? { count: 'exact' } : {})
+      .select('meta_ad_account_id,date,campaign_id,campaign_name,campaign_status,spend,leads,clicks,link_clicks,impressions,result_action', count ? { count: 'exact' } : {})
       .gte('date', from).lte('date', to)
       .order('meta_ad_account_id').order('date').order('campaign_id').range(off, off + DAILY_PAGE - 1)
     if (res.error) fail('Could not load daily campaign data', res.error)
@@ -351,7 +354,10 @@ export async function getDailyAll(from: string, to: string): Promise<Map<string,
   const step = first.data?.length ?? 0 // the server may cap a page below DAILY_PAGE
   const offs: number[] = []
   if (step) for (let o = step; o < (first.count ?? 0); o += step) offs.push(o)
-  const rows = [first, ...await Promise.all(offs.map((o) => page(o, false)))].flatMap((r) => (r.data ?? []) as Record<string, any>[])
+  // Four pages at a time: 'Lifetime' is about 36 pages, and asking for all of them at once slows the database for everyone.
+  const rest: Awaited<ReturnType<typeof page>>[] = []
+  for (let i = 0; i < offs.length; i += 4) rest.push(...await Promise.all(offs.slice(i, i + 4).map((o) => page(o, false))))
+  const rows = [first, ...rest].flatMap((r) => (r.data ?? []) as Record<string, any>[])
   if (rows.length < (first.count ?? 0)) throw new Error('Some daily rows did not load. Try again.')
   const out = new Map<string, DailyRow[]>()
   for (const r of rows) {
@@ -359,7 +365,7 @@ export async function getDailyAll(from: string, to: string): Promise<Map<string,
     if (!out.has(id)) out.set(id, [])
     out.get(id)!.push({
       date: String(r.date), campaign_id: String(r.campaign_id), campaign_name: r.campaign_name ?? '', spend: num(r.spend), results: num(r.leads),
-      result_action: r.result_action ?? null, clicks: num(r.clicks), impressions: num(r.impressions), campaign_status: r.campaign_status ?? null,
+      result_action: r.result_action ?? null, clicks: num(r.clicks), link_clicks: num(r.link_clicks), impressions: num(r.impressions), campaign_status: r.campaign_status ?? null,
     })
   }
   for (const [id, list] of out) out.set(id, withKinds(list))
@@ -503,12 +509,17 @@ export function onAuthChange(cb: (me: Me | null) => void): void {
     cb(demo.getDemoMe())
     return
   }
-  db().auth.onAuthStateChange(() => {
+  // Supabase reports SIGNED_IN again every time the tab comes back into view. For the same person nothing has changed. A profile
+  // that cannot be read (weak Wi-Fi) is not a sign-out either: only a missing session or profile is.
+  let known: string | null = null
+  db().auth.onAuthStateChange((_event, session) => {
+    const id = session?.user.id ?? null
+    if (id && id === known) return
     // Defer: calling Supabase from inside the auth callback can deadlock.
     setTimeout(() => {
-      getMe().then(cb, (err: unknown) => {
+      getMe().then((me) => { known = me?.id ?? null; cb(me) }, (err: unknown) => {
         console.error(err)
-        cb(null)
+        if (!id || err instanceof NoProfileError) cb(null)
       })
     }, 0)
   })
@@ -537,7 +548,7 @@ export async function listClients(): Promise<Client[]> {
 // recorded per row in result_action. Only some kinds are outcomes (leads, sales, conversations...).
 // Reach, profile visits, link clicks and video views are not outcomes: they are shown on their own
 // and never added into the headline total.
-export type ResultKey = 'lead' | 'registration' | 'purchase' | 'custom' | 'conversation' | 'call' | 'profile_visit' | 'reach' | 'link_click' | 'video_view' | 'engagement' | 'page_view' | 'result'
+export type ResultKey = 'lead' | 'registration' | 'purchase' | 'custom' | 'conversation' | 'call' | 'profile_visit' | 'reach' | 'link_click' | 'video_view' | 'engagement' | 'page_view' | 'other' | 'result'
 export interface ResultKind {
   key: ResultKey
   label: string // singular, e.g. 'Registration'
@@ -549,8 +560,8 @@ const RESULT_KINDS: Record<ResultKey, ResultKind> = {
   lead: { key: 'lead', label: 'Lead', plural: 'leads', isOutcome: true, nonAdditive: false },
   registration: { key: 'registration', label: 'Registration', plural: 'registrations', isOutcome: true, nonAdditive: false },
   purchase: { key: 'purchase', label: 'Purchase', plural: 'purchases', isOutcome: true, nonAdditive: false },
-  custom: { key: 'custom', label: 'Custom conversion', plural: 'custom conversions', isOutcome: true, nonAdditive: false },
-  conversation: { key: 'conversation', label: 'Conversation', plural: 'conversations', isOutcome: true, nonAdditive: false },
+  custom: { key: 'custom', label: 'Conversion', plural: 'conversions', isOutcome: true, nonAdditive: false },
+  conversation: { key: 'conversation', label: 'Chat', plural: 'chats', isOutcome: true, nonAdditive: false },
   call: { key: 'call', label: 'Call', plural: 'calls', isOutcome: true, nonAdditive: false },
   profile_visit: { key: 'profile_visit', label: 'Profile visit', plural: 'profile visits', isOutcome: false, nonAdditive: false },
   reach: { key: 'reach', label: 'Reach', plural: 'people reached', isOutcome: false, nonAdditive: true },
@@ -558,6 +569,7 @@ const RESULT_KINDS: Record<ResultKey, ResultKind> = {
   video_view: { key: 'video_view', label: 'Video view', plural: 'video views', isOutcome: false, nonAdditive: false },
   engagement: { key: 'engagement', label: 'Engagement', plural: 'engagements', isOutcome: false, nonAdditive: false },
   page_view: { key: 'page_view', label: 'Page view', plural: 'page views', isOutcome: false, nonAdditive: false },
+  other: { key: 'other', label: 'Result', plural: 'results', isOutcome: true, nonAdditive: false }, // a goal Meta counts that has no name of its own here
   result: { key: 'result', label: 'Result', plural: 'results', isOutcome: false, nonAdditive: false },
 }
 
@@ -570,13 +582,17 @@ export function resultKind(action: string | null | undefined): ResultKind {
   if (a.startsWith('video_view') || a.startsWith('video_thruplay') || a.startsWith('video_p')) return RESULT_KINDS.video_view
   if (a === 'post_engagement' || a === 'post_interaction_gross' || a === 'like' || a === 'page_engagement') return RESULT_KINDS.engagement
   if (a === 'omni_landing_page_view' || a === 'landing_page_view' || a === 'page_visit_view') return RESULT_KINDS.page_view
+  // Meta's combined types end in '..._calls' or '..._meta_leads' whatever they count, so read how they start.
+  if (a.startsWith('offsite_lead_add')) return RESULT_KINDS.lead
+  if (a.startsWith('offsite_complete_registration_add')) return RESULT_KINDS.registration
   if (a.includes('messaging')) return RESULT_KINDS.conversation
   if (a.includes('call')) return RESULT_KINDS.call
   if (a.startsWith('offsite_conversion.custom.')) return RESULT_KINDS.custom
   if (a.includes('registration')) return RESULT_KINDS.registration
   if (a.includes('purchase')) return RESULT_KINDS.purchase
   if (a.includes('lead')) return RESULT_KINDS.lead
-  return RESULT_KINDS.result
+  if (a && a !== 'mixed') return RESULT_KINDS.other // Meta counts it as this campaign's result, so it is one
+  return RESULT_KINDS.result // no type at all
 }
 
 // ---------- result type per account ----------
@@ -650,6 +666,8 @@ export async function listAccounts(): Promise<AdAccount[]> {
   if (isDemo()) {
     const list = await demo.listAccounts()
     groupMembers.clear()
+    acctNames.clear()
+    for (const a of list) acctNames.set(a.id, a.name)
     registerMine(list)
     return list
   }
@@ -696,8 +714,13 @@ export async function listAccounts(): Promise<AdAccount[]> {
 
   // Prepaid balance as Meta words it (migration 0023). Card and postpaid accounts have none.
   if (fundsRes?.data) {
-    const funds = new Map((fundsRes.data as { meta_ad_account_id: string; funding_text: string }[]).map((x) => [x.meta_ad_account_id, x.funding_text]))
-    for (const a of list) { a.balance = parseFunds(funds.get(a.id) ?? null) ?? a.balance; a.card = parseCard(funds.get(a.id)) }
+    const funds = new Map((fundsRes.data as { meta_ad_account_id: string; funding_text: string | null; account_status?: number | null }[]).map((x) => [x.meta_ad_account_id, x]))
+    for (const a of list) {
+      const f = funds.get(a.id)
+      a.balance = parseFunds(f?.funding_text) ?? a.balance
+      a.card = parseCard(f?.funding_text)
+      a.meta_status = f?.account_status ?? null
+    }
   }
 
   groupMembers.clear()
@@ -706,6 +729,14 @@ export async function listAccounts(): Promise<AdAccount[]> {
     if (!a.group_id) continue
     groupMembers.set(a.group_id, [...(groupMembers.get(a.group_id) ?? []), a.id])
     groupNames.set(a.group_id, gnames.get(a.group_id) ?? 'Group')
+  }
+  // Dollars and rupees cannot be added: a combined view holds only the accounts in its most common currency.
+  for (const [gid, ids] of groupMembers) {
+    const members = list.filter((a) => ids.includes(a.id))
+    const cur = topCurrency(members)
+    if (members.every((a) => a.currency === cur)) continue
+    groupMembers.set(gid, members.filter((a) => a.currency === cur).map((a) => a.id))
+    groupNames.set(gid, `${groupNames.get(gid)}, ${cur} accounts only`)
   }
   acctNames.clear()
   for (const a of list) acctNames.set(a.id, a.client_name)
@@ -717,16 +748,19 @@ export async function listAccounts(): Promise<AdAccount[]> {
 // A client login with several clients gets one combined "All accounts" view of everything it can see.
 // Only accounts in the most common currency are added together; the label says so when others exist.
 let mineMode = false
+function topCurrency(list: AdAccount[]): string {
+  const cnt = new Map<string, number>()
+  for (const a of list) cnt.set(a.currency, (cnt.get(a.currency) ?? 0) + 1)
+  return [...cnt].sort((x, y) => y[1] - x[1])[0][0]
+}
 export const setMineMode = (on: boolean) => { mineMode = on }
 function registerMine(list: AdAccount[]) {
   if (!mineMode || list.length < 2) return
-  const cnt = new Map<string, number>()
-  for (const a of list) cnt.set(a.currency, (cnt.get(a.currency) ?? 0) + 1)
-  const cur = [...cnt.entries()].sort((x, y) => y[1] - x[1])[0][0]
+  const cur = topCurrency(list)
   const same = list.filter((a) => a.currency === cur)
   if (same.length < 2) return
   groupMembers.set('mine', same.map((a) => a.id))
-  groupNames.set('mine', cnt.size > 1 ? `${cur} accounts only, other currencies are not added` : 'all your accounts')
+  groupNames.set('mine', same.length < list.length ? `${cur} accounts only, other currencies are not added` : 'all your accounts')
 }
 
 export function listGroupAccounts(accounts: AdAccount[]): AdAccount[] {
@@ -1225,12 +1259,16 @@ function demoOrgDays(platform: 'facebook' | 'instagram', from: string, to: strin
 }
 export interface TopPost { platform: string; post_id: string; object_id: string; caption: string | null; permalink: string | null; created_at: string; score: number }
 // The three most liked and shared posts published in [from, to]. RLS limits a client to their own pages.
-export async function listTopPosts(platforms: string[], from: string, to: string): Promise<TopPost[] | null> {
+// `only`: page ids to look at. Used when staff show one client their own pages.
+export async function listTopPosts(platforms: string[], from: string, to: string, only?: string[]): Promise<TopPost[] | null> {
   if (isDemo()) return DEMO_POSTS.filter((p) => platforms.includes(p.platform))
   // The database sorts by the main reaction count first, so an old post with many likes is not missed.
-  const found = await Promise.all(platforms.map((p) => db().from('api_organic_posts').select('platform,post_id,object_id,caption,permalink,created_at,metrics')
-    .eq('platform', p).gte('created_at', `${from}T00:00:00+05:30`).lte('created_at', `${to}T23:59:59+05:30`)
-    .order(p === 'facebook' ? 'metrics->reactions' : 'metrics->likes', { ascending: false, nullsFirst: false }).limit(50)))
+  const found = await Promise.all(platforms.map((p) => {
+    let q = db().from('api_organic_posts').select('platform,post_id,object_id,caption,permalink,created_at,metrics')
+      .eq('platform', p).gte('created_at', `${from}T00:00:00+05:30`).lte('created_at', `${to}T23:59:59+05:30`)
+    if (only) q = q.in('object_id', only)
+    return q.order(p === 'facebook' ? 'metrics->reactions' : 'metrics->likes', { ascending: false, nullsFirst: false }).limit(50)
+  }))
   if (found.some((r) => r.error)) return null
   const data = found.flatMap((r) => r.data ?? [])
   return (data as (Omit<TopPost, 'score'> & { metrics: Record<string, unknown> | null })[])
@@ -1253,8 +1291,8 @@ const DEMO_ACCT_POSTS = (platform: string): AcctPost[] => Array.from({ length: 2
   return { platform, post_id: `d${i}`, caption: `DEMO post ${i + 1}`, permalink: null, created_at: new Date(Date.UTC(2026, 11, 20 - i, 6)).toISOString(), media_type: reel ? 'REELS' : 'IMAGE',
     metrics: platform === 'facebook' ? { post_media_view: n * 12, post_total_media_view_unique: n * 9, reactions: n, comments: i, shares: 2 } : { views: n * 12, reach: n * 9, total_interactions: n + i } }
 })
-const demoAd = (id: string, name: string, bm_status: number, funding_text: string | null): ApiAcct => ({ id, name, bm_status, currency: 'INR', client_id: null, portal: false, balance: 1200, amount_spent: 54000, spend_cap: null, funding_text })
-const DEMO_ADS = [demoAd('d1', 'DEMO Account A1', 1, 'Available balance (₹4,200.00 INR)'), demoAd('d2', 'DEMO Account B1', 1, 'Visa ending 0000'), demoAd('d3', 'DEMO Account C1', 3, 'Visa ending 0000'), demoAd('d4', 'DEMO Account D1', 2, null)]
+const demoAd = (id: string, name: string, bm_status: number, funding_text: string | null): ApiAcct => ({ id, name, bm_status, currency: 'INR', client_id: `demo-client-${name.slice(-2, -1).toLowerCase()}`, portal: true, balance: 1200, amount_spent: 54000, spend_cap: null, funding_text })
+const DEMO_ADS = [demoAd('act_900000001', 'DEMO Account A1', 1, 'Available balance (₹4,200.00 INR)'), demoAd('act_900000003', 'DEMO Account B1', 1, 'Visa ending 0000'), demoAd('act_900000004', 'DEMO Account C1', 3, 'Visa ending 0000'), demoAd('act_900000005', 'DEMO Account D1', 2, null)]
 const DEMO_ORG = [
   { platform: 'instagram', object_id: 'demo-ig', name: 'DEMO Instagram', followers: 5640, last_error: null, synced_at: '2026-12-21T00:00:00Z' },
   { platform: 'facebook', object_id: 'demo-fb', name: 'DEMO Facebook Page', followers: 2600, last_error: null, synced_at: '2026-12-21T00:00:00Z' },
@@ -1279,7 +1317,9 @@ export async function listOrganicTotals(platform: 'facebook' | 'instagram', from
     for (const x of (sums.data ?? []) as { object_id: string; metric: string; total: number | string }[]) (byObject[x.object_id] ??= {})[x.metric] = Number(x.total)
     return { metrics, byObject, posts: null }
   }
-  // If the function fails: add the daily rows up here, pages in parallel.
+  // Only when the function is not there: add the daily rows up here. After a timeout this would send hundreds of
+  // heavier requests to a database that is already too busy, so the page shows its error instead.
+  if (sums.error.code !== 'PGRST202') return null
   const page = (off: number, count: boolean) => sb.from('api_organic_daily').select('object_id,metric,value', count ? { count: 'exact' } : {}).eq('platform', platform).in('metric', metrics)
     .gte('date', from).lte('date', to).order('object_id').order('metric').order('date').range(off, off + 999)
   const first = await page(0, true)
@@ -1290,11 +1330,34 @@ export async function listOrganicTotals(platform: 'facebook' | 'instagram', from
   for (const r of pages) for (const x of r.data ?? []) { const o = (byObject[x.object_id] ??= {}); o[x.metric] = (o[x.metric] ?? 0) + Number(x.value) }
   return { metrics, byObject, posts: null }
 }
-// Posts saved per account. Loaded on its own: counting every post can be slow, and the page must not wait for it.
-export async function listOrganicPostCounts(platform: 'facebook' | 'instagram'): Promise<Record<string, number> | null> {
+// Posts published in [from, to]. Counts by date index, so it stays fast however many posts are saved.
+export async function countPosts(platforms: string[], from: string, to: string, only?: string[]): Promise<number | null> {
+  if (isDemo()) return platforms.reduce((s, p) => s + (p === 'facebook' ? 9 : 13), 0)
+  const res = await Promise.all(platforms.map((p) => {
+    let q = db().from('api_organic_posts').select('post_id', { count: 'exact', head: true })
+      .eq('platform', p).gte('created_at', `${from}T00:00:00+05:30`).lte('created_at', `${to}T23:59:59+05:30`)
+    if (only) q = q.in('object_id', only)
+    return q
+  }))
+  return res.some((r) => r.error) ? null : res.reduce((s, r) => s + (r.count ?? 0), 0)
+}
+// First day Instagram views were saved. Before it there is nothing to add up, so a range that starts earlier has a partial total.
+let igFirst: Promise<string | null> | null = null
+export function firstInstagramDay(): Promise<string | null> {
+  if (isDemo()) return Promise.resolve('2026-12-10')
+  igFirst ??= (async () => {
+    const { data, error } = await db().from('api_organic_daily').select('date').eq('platform', 'instagram').eq('metric', 'views').order('date').limit(1)
+    if (error) { igFirst = null; throw new Error(error.message) }
+    return (data?.[0] as { date: string } | undefined)?.date ?? null
+  })()
+  return igFirst
+}
+// Newest finished sync over all accounts the caller sees: tells an open page that new numbers have arrived.
+export async function latestSync(): Promise<string | null> {
   if (isDemo()) return null
-  const { data, error } = await db().rpc('api_organic_post_counts', { p_platform: platform })
-  return error ? null : Object.fromEntries(((data ?? []) as { object_id: string; n: number | string }[]).map((x) => [x.object_id, Number(x.n)]))
+  const { data, error } = await db().rpc('portal_sync_status').limit(5000)
+  if (error) return null
+  return ((data ?? []) as { synced_at: string | null }[]).map((r) => r.synced_at).filter((x): x is string => !!x).sort().pop() ?? null
 }
 // Test site: every ad account the API sync knows plus every portal client, without totals (the dashboards hold the numbers).
 // balance, amount_spent and spend_cap are Meta's own ad account fields, already in major units (null = Meta gave none).

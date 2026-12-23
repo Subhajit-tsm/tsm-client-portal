@@ -39,6 +39,16 @@ npm run deploy:staging
 This builds in `staging` mode and deploys the `tsm-client-portal-staging` Worker. The first run
 creates the Worker. The live Worker is not touched.
 
+## Read-only test server
+
+https://tsm-client-portal-preview.subhajit-ghosh.workers.dev shows any branch with live data and cannot change anything:
+`src/read-only.ts` stops every write, email and sync before it leaves the browser.
+
+1. Put the same two public values in `.env.preview` (or set them as environment variables).
+2. Run `npm run deploy:preview`.
+
+Sign in with a normal portal login, or add `?demo=1` for invented data.
+
 ## Branch preview links
 
 ```powershell

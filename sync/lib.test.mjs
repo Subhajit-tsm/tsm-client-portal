@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickResult, windows, addDays, dayIn, toRow, rangeFor, pool, throttleDelay, chunks, spendIn, flattenDaily, totalValues, lifetimeValues } from './lib.mjs';
+import { daysToRead, pickResult, resultOf, logId, windows, addDays, dayIn, toRow, rangeFor, pool, throttleDelay, chunks, spendIn, flattenDaily, totalValues, lifetimeValues } from './lib.mjs';
 
 test('rangeFor matches the dashboard presets and never passes yesterday', () => {
   const y = '2026-12-16';
@@ -22,6 +22,35 @@ test('pickResult follows priority and never adds action types', () => {
   assert.deepEqual(r, { leads: 5, result_action: 'onsite_conversion.lead_grouped' });
   assert.deepEqual(pickResult(undefined), { leads: 0, result_action: null });
 });
+
+const act = (o) => Object.entries(o).map(([action_type, value]) => ({ action_type, value: String(value) }));
+const res = (indicator, value) => [{ indicator, ...(value == null ? {} : { values: [{ value: String(value), attribution_windows: ['default'] }] }) }];
+const CHAT = 'onsite_conversion.messaging_conversation_started_7d';
+
+test('an awareness campaign counts reach, never the stray chat or lead it happened to bring', () => {
+  const actions = act({ [CHAT]: 2, lead: 1 });
+  assert.deepEqual(resultOf({ objective: 'OUTCOME_AWARENESS', results: res('reach', 5211), actions }), { leads: 5211, result_action: 'reach' });
+  assert.deepEqual(resultOf({ objective: 'OUTCOME_AWARENESS', reach: '900', actions }), { leads: 900, result_action: 'reach' });
+});
+test('one stray form lead does not hide a day of registrations', () => {
+  const type = 'offsite_conversion.fb_pixel_complete_registration';
+  const actions = act({ 'onsite_conversion.lead_grouped': 1, [type]: 146 });
+  assert.equal(pickResult(actions).leads, 1); // the old rule
+  assert.deepEqual(resultOf({ objective: 'OUTCOME_LEADS', results: res(`actions:${type}`, 146), actions }), { leads: 146, result_action: type });
+});
+test('a day without results keeps the campaign type, so its spend counts', () => {
+  assert.deepEqual(resultOf({ results: res(`actions:${CHAT}`), actions: act({ link_click: 9 }) }), { leads: 0, result_action: CHAT });
+});
+test('custom conversions keep their type; unknown or several goals fall back to the old rule', () => {
+  assert.equal(resultOf({ results: res('conversions:offsite_conversion.fb_pixel_custom.QualifiedLead', 66) }).result_action, 'offsite_conversion.fb_pixel_custom.QualifiedLead');
+  assert.deepEqual(resultOf({ objective: 'OUTCOME_LEADS', actions: act({ lead: 3 }) }), { leads: 3, result_action: 'lead' });
+  assert.deepEqual(resultOf({ results: [...res('actions:lead', 1), ...res('reach', 5)], actions: act({ lead: 1 }) }), { leads: 1, result_action: 'lead' });
+});
+test('the default attribution window is read, wherever it stands', () => {
+  const values = [{ value: '9', attribution_windows: ['1d_click'] }, { value: '4', attribution_windows: ['default'] }];
+  assert.equal(resultOf({ results: [{ indicator: 'actions:lead', values }] }).leads, 4);
+});
+test('logs show only the end of an id', () => assert.equal(logId('1234567890'), '…7890'));
 
 test('windows are contiguous, at most 31 days, and cover the range', () => {
   const w = windows('2026-01-01', '2026-03-10');
@@ -81,9 +110,15 @@ test('chunks cover a 3-year range in yearly pieces; spendIn sums one window', ()
   assert.equal(spendIn(t, '2026-01-01', '2026-01-31'), 15.15);
 });
 
+test('a gap in the middle is read again, saved older days are not', () => {
+  const stored = new Set(['2026-12-01', '2026-12-02', '2026-12-05', '2026-12-10']);
+  assert.deepEqual(daysToRead('2026-12-01', '2026-12-10', stored, 3), ['2026-12-03', '2026-12-04', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10']);
+});
 test('organic flatteners: end_time is the next day; total and lifetime values', () => {
   const daily = flattenDaily([{ name: 'reach', values: [{ value: 12, end_time: '2026-12-16T08:00:00+0000' }, { value: 'x', end_time: '2026-12-17T08:00:00+0000' }] }]);
   assert.deepEqual(daily, [{ date: '2026-12-15', metric: 'reach', value: 12 }]);
+  const ig = flattenDaily([{ name: 'reach', values: [{ value: 12, end_time: '2026-12-16T08:00:00+0000' }] }], 0);
+  assert.equal(ig[0].date, '2026-12-16'); // Instagram marks the day itself
   assert.deepEqual(totalValues([{ name: 'views', total_value: { value: 40 } }, { name: 'likes' }]), { views: 40 });
   assert.deepEqual(lifetimeValues([{ name: 'reach', values: [{ value: 7 }] }, { name: 'saved', total_value: { value: 2 } }]), { reach: 7, saved: 2 });
 });

@@ -12,6 +12,11 @@
     "deploy:live": "npm run build:live && wrangler deploy",
     "build:staging": "tsc --noEmit && vite build --mode staging",
     "deploy:staging": "npm run build:staging && wrangler deploy --env staging",
+    "build:preview": "tsc --noEmit && vite build --mode preview",
+    "deploy:preview": "npm run build:preview && wrangler deploy --env preview",
+    "test": "node --test \"sync/*.test.mjs\" \"src/*.test.mjs\"",
+    "test:ui": "node tests/ui-check.mjs",
+    "test:signed-in": "node tests/signed-in-check.mjs",
     "preview:upload": "npm run build:staging && wrangler versions upload --env staging"
   },
   "dependencies": {
@@ -19,6 +24,10 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.72.0",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@phosphor-icons/web": "^2.1.2",
+    "playwright-core": "^1.66.1",
     "typescript": "^5.9",
     "vite": "^6.4",
     "wrangler": "^4.171.0"

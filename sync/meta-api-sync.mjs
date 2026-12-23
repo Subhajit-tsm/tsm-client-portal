@@ -2,7 +2,7 @@
 //   MODE=schedule|manual : last 7 days through yesterday (or RANGE), every account not marked lost
 //   MODE=backfill        : walk back in time, BACKFILL_DAYS (default 366) per account per run
 //   SCOPE=ads|organic|both (default both)   ACCOUNT=<digits> : one ad account   DRY_RUN=1 : read Meta only
-//   CONCURRENCY (default 4): accounts synced at the same time
+//   REREAD=1 : organic days already stored are read again   CONCURRENCY (default 4): accounts synced at the same time
 // Which accounts: every ad account the Business Manager can see, except ones whose
 // client is marked lost in the portal (client_status). A new account is fetched from the first run that sees it.
 // Speed: accounts run in parallel; the account total and campaign rows are fetched together; ranges longer
@@ -10,14 +10,14 @@
 // every response's usage headers set the pause before the next call, so we slow down before Meta blocks us.
 // Secrets (env only, never in git): META_SYSTEM_TOKEN, META_BUSINESS_ID, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 import { createClient } from '@supabase/supabase-js';
-import { addDays, chunks, dayIn, pool, rangeFor, spendIn, throttleDelay, toRow, windows } from './lib.mjs';
+import { addDays, chunks, dayIn, GOAL_FIELDS, logId, pickResult, pool, rangeFor, spendIn, throttleDelay, toRow, windows } from './lib.mjs';
 import { syncOrganic } from './organic.mjs';
 
 const {
   META_SYSTEM_TOKEN: TOKEN, META_BUSINESS_ID: BM, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
   META_API_VERSION: VERSION = 'v23.0', MODE = 'schedule', SCOPE = 'both', ACCOUNT, DRY_RUN,
   BACKFILL_DAYS = '366', RECENT_DAYS = '7', RANGE = '', FROM = '', TO = '',
-  CONCURRENCY = '4', ASYNC_OVER_DAYS = '93',
+  REREAD = '', CONCURRENCY = '4', ASYNC_OVER_DAYS = '93',
 } = process.env;
 for (const [k, v] of Object.entries({ META_SYSTEM_TOKEN: TOKEN, META_BUSINESS_ID: BM }))
   if (!v) throw new Error(`${k} is not set`);
@@ -90,6 +90,17 @@ async function asyncInsights(acct, params) {
 const major = (v) => (v == null ? null : Number(v) / 100); // Meta money fields are minor units (paise)
 const CAMPAIGN_FIELDS = 'campaign_id,campaign_name,spend,impressions,clicks,inline_link_clicks,actions';
 
+// Campaign rows with Meta's own result per campaign. If this API version refuses those fields (error 100), the rows are read
+// without them, so spend still arrives; the run is flagged because results then follow the old guess.
+async function campaignRows(read, flags) {
+  try { return await read(`${CAMPAIGN_FIELDS},${GOAL_FIELDS}`); }
+  catch (e) {
+    if (e.code !== 100) throw e;
+    flags.push('goal_fields_refused');
+    return read(CAMPAIGN_FIELDS);
+  }
+}
+
 async function discoverAccounts() {
   const fields = 'account_id,name,account_status,disable_reason,currency,timezone_name,balance,amount_spent,spend_cap,is_prepay_account,funding_source_details';
   const [owned, shared] = await Promise.all([
@@ -117,7 +128,7 @@ async function main() {
   const t0 = Date.now();
   let failed = 0;
   if (SCOPE !== 'organic') failed += await syncAds();
-  if (SCOPE !== 'ads') failed += await syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONCURRENCY: Number(CONCURRENCY), RANGE: MODE === 'manual' ? RANGE : '' });
+  if (SCOPE !== 'ads') failed += await syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONCURRENCY: Number(CONCURRENCY), RANGE: MODE === 'manual' ? RANGE : '', REREAD: !!REREAD });
   console.log(`done in ${Math.round((Date.now() - t0) / 1000)} s, ${stats.calls} Meta calls, paused ${Math.round(stats.pausedMs / 1000)} s for rate limits`);
   if (failed) process.exitCode = 1;
 }
@@ -146,7 +157,8 @@ async function syncAds() {
 
   const results = await pool(todo, Number(CONCURRENCY), (a) => syncAccount(a));
   let failed = 0;
-  results.forEach((r, i) => { if (!r.ok) { failed++; console.error(`account ${todo[i].account_id}: ${r.error.message}`); } });
+  // 'partial' (the database refused some days) counts as failed too, so the run turns red and someone looks.
+  results.forEach((r, i) => { if (r.ok && r.value === 'partial') failed++; if (!r.ok) { failed++; console.error(`account ${logId(todo[i].account_id)}: ${r.error.message}`); } });
   return failed;
 }
 
@@ -165,7 +177,7 @@ async function syncAccount(a) {
 
   const flags = [];
   let notes = '';
-  let start, stop = yesterday, written = 0;
+  let start, stop = yesterday, written = 0, retyped = 0; // retyped: campaign days where Meta's result differs from the old guess
   let status = new Map(); // campaign id -> effective_status, read by write()
   try {
     if (MODE === 'backfill') {
@@ -195,7 +207,7 @@ async function syncAccount(a) {
         try {
           [totals, rowsRaw] = await Promise.all([
             asyncInsights(id, { level: 'account', time_increment: '1', time_range: range, fields: 'spend' }),
-            asyncInsights(id, { level: 'campaign', time_increment: '1', time_range: range, fields: CAMPAIGN_FIELDS }),
+            campaignRows((fields) => asyncInsights(id, { level: 'campaign', time_increment: '1', time_range: range, fields }), flags),
           ]);
         } catch (e) {
           flags.push('async_fallback');
@@ -213,7 +225,9 @@ async function syncAccount(a) {
     }
     if (db && MODE === 'backfill' && !flags.includes('write_rejected'))
       await db.from('api_ad_accounts').update({ backfilled_to: start }).eq('meta_ad_account_id', id);
-    await finish(flags.includes('write_rejected') ? 'partial' : 'success');
+    const end = flags.includes('write_rejected') ? 'partial' : 'success';
+    await finish(end);
+    return end;
   } catch (e) {
     flags.push('fetch_failed');
     notes += e.message;
@@ -225,24 +239,27 @@ async function syncAccount(a) {
     const range = JSON.stringify({ since: s, until: e });
     const [total, rows] = await Promise.all([
       graph(`act_${id}/insights`, { fields: 'spend', time_range: range }),
-      graph(`act_${id}/insights`, { level: 'campaign', time_increment: '1', time_range: range, fields: CAMPAIGN_FIELDS }),
+      campaignRows((fields) => graph(`act_${id}/insights`, { level: 'campaign', time_increment: '1', time_range: range, fields }), flags),
     ]);
     await write(s, e, rows, Number(total[0]?.spend ?? 0));
   }
 
   async function write(s, e, raw, expected) {
     const rows = raw.map((r) => toRow(r, status, a.currency));
+    raw.forEach((r, i) => { if (pickResult(r.actions).result_action !== rows[i].result_action) retyped++; });
     if (db) {
-      const { error } = await db.rpc('api_write_window', {
+      const save = () => db.rpc('api_write_window', {
         p_account: id, p_start: s, p_stop: e, p_rows: rows, p_expected_spend: expected, p_sync_run_id: runId,
       });
+      let { error } = await save();
+      if (error?.code === '23505') { await sleep(2_000); ({ error } = await save()); } // another run wrote the same days just now
       if (error) { flags.push('write_rejected'); notes += `${s}..${e}: ${error.message}\n`; return; }
     }
     written += rows.length;
   }
   async function finish(statusText) {
     const secs = Math.round((Date.now() - t0) / 1000);
-    console.log(`${a.name || id}: ${statusText}, ${written} rows, ${start ?? '-'}..${stop ?? '-'}, ${secs} s${flags.length ? ' [' + flags.join(',') + ']' : ''}`);
+    console.log(`ads ${logId(id)}: ${statusText}, ${written} rows, ${retyped} with a corrected result type, ${start ?? '-'}..${stop ?? '-'}, ${secs} s${flags.length ? ' [' + flags.join(',') + ']' : ''}`);
     if (!db) return;
     await db.from('api_sync_runs').update({
       status: statusText, flags: [...new Set(flags)], notes: notes || `${written} rows`, finished_at: new Date().toISOString(),

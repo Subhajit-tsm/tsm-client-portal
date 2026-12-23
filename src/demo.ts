@@ -15,13 +15,15 @@ const A2 = 'act_900000002'
 const B1 = 'act_900000003'
 const C1 = 'act_900000004'
 const D1 = 'act_900000005'
-const ALL_ACCOUNT_IDS = [A1, A2, B1, C1, D1]
+const E1 = 'act_900000006'
+const ALL_ACCOUNT_IDS = [A1, A2, B1, C1, D1, E1]
 
 const CLIENTS: Client[] = [
   { id: 'demo-client-a', name: 'Demo Client A', industry: 'Demo · Real estate', status: 'active' },
   { id: 'demo-client-b', name: 'Demo Client B', industry: 'Demo · Education', status: 'active' },
   { id: 'demo-client-c', name: 'Demo Client C', industry: 'Demo · Healthcare', status: 'active' },
   { id: 'demo-client-d', name: 'Demo Client D', industry: 'Demo · Retail', status: 'paused' },
+  { id: 'demo-client-e', name: 'Demo Client E', industry: 'Demo · Building materials', status: 'active' },
 ]
 
 const SYNC_OK_AT = '2026-12-03T06:30:00.000Z'
@@ -53,6 +55,11 @@ const ACCOUNTS: AdAccount[] = [
     industry: 'Demo · Retail', result_type: 'messages', currency: 'INR', status: 'paused',
     balance: null, last_sync_at: '2026-11-28T18:30:00.000Z', last_sync_ok: false,
   },
+  {
+    id: E1, name: 'DEMO Account E1 (awareness)', client_id: 'demo-client-e', client_name: 'Demo Client E',
+    industry: 'Demo · Building materials', result_type: 'results', currency: 'INR', status: 'active',
+    balance: 9000, last_sync_at: SYNC_OK_AT, last_sync_ok: true,
+  },
 ]
 
 // Generator knobs per account. All values are invented for the demo.
@@ -61,6 +68,7 @@ const PROFILE: Record<string, { campaigns: number; baseSpend: number; costPerRes
   [A2]: { campaigns: 3, baseSpend: 600, costPerResult: 95, cpm: 90, ctr: 0.012 },
   [B1]: { campaigns: 5, baseSpend: 700, costPerResult: 650, cpm: 130, ctr: 0.011 },
   [C1]: { campaigns: 3, baseSpend: 1200, costPerResult: 380, cpm: 150, ctr: 0.021 },
+  [E1]: { campaigns: 2, baseSpend: 500, costPerResult: 0.05, cpm: 30, ctr: 0.004 }, // results = people reached per day
   [D1]: { campaigns: 4, baseSpend: 400, costPerResult: 140, cpm: 100, ctr: 0.009 },
 }
 
@@ -71,6 +79,8 @@ const CAMPAIGN_NAMES = [
   'Seasonal offer',
   'Brand reach',
 ]
+// One real-life name without spaces, so the screen tests notice when it pushes a page off the side.
+const LONG_NAME = 'LeadGen_Plywood_Dealers_WestBengal_Nov2026_V2'
 const CAMPAIGN_WEIGHT = [1.0, 0.7, 1.3, 0.5, 0.9]
 
 const PEOPLE: Person[] = [
@@ -168,6 +178,7 @@ const DEMO_ACTION: Record<string, string> = {
   leads: 'lead',
   messages: 'onsite_conversion.messaging_conversation_started_7d',
   calls: 'click_to_call_native_call_placed',
+  results: 'reach',
 }
 
 let dailyCache: DailyRow[] | null = null
@@ -179,7 +190,7 @@ function allDailyRows(): DailyRow[] {
     const p = PROFILE[acct.id]
     for (let c = 0; c < p.campaigns; c++) {
       const campaignId = `${acct.id}-camp-${c + 1}`
-      const campaignName = `DEMO · ${CAMPAIGN_NAMES[c]}`
+      const campaignName = acct.id === A1 && c === 1 ? LONG_NAME : `DEMO · ${CAMPAIGN_NAMES[c]}`
       const weight = CAMPAIGN_WEIGHT[c % CAMPAIGN_WEIGHT.length]
       for (let d = 0; d < DEMO_DAYS; d++) {
         const date = addDays(DEMO_END, d - (DEMO_DAYS - 1))
@@ -191,7 +202,7 @@ function allDailyRows(): DailyRow[] {
         const results = Math.round(spend / costPerResult)
         const impressions = Math.round((spend / p.cpm) * 1000 * (0.9 + rand() * 0.2))
         const clicks = Math.round(impressions * p.ctr * (0.85 + rand() * 0.3))
-        out.push({ date, campaign_id: campaignId, campaign_name: campaignName, spend, results, result_action: DEMO_ACTION[acct.result_type] ?? 'lead', clicks, impressions })
+        out.push({ date, campaign_id: campaignId, campaign_name: campaignName, spend, results, result_action: DEMO_ACTION[acct.result_type] ?? 'lead', clicks, link_clicks: Math.round(clicks * 0.6), impressions })
       }
     }
   }

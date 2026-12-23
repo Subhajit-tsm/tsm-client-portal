@@ -1,7 +1,8 @@
 // Pure helpers for the Meta API sync (no network, no database): easy to test.
 
 // Result action types, in the order Ads Manager's "Results" usually follows. First one present wins.
-// shortcut: per-row pick, not per-campaign optimization goal; compare with the MCP data and refine.
+// Fallback only: resultOf() below uses Meta's own result first. Picking per row counts a stray lead or chat as the
+// result of an awareness campaign, and hides a day's real results behind one action of a higher-ranked type.
 export const RESULT_PRIORITY = [
   'onsite_conversion.lead_grouped',
   'lead',
@@ -19,6 +20,28 @@ export function pickResult(actions) {
   }
   return { leads: 0, result_action: null };
 }
+
+// Extra insights fields that carry Meta's own answer to "what was this campaign bought for, and how much of it came in".
+export const GOAL_FIELDS = 'objective,results,reach';
+const AWARENESS = new Set(['OUTCOME_AWARENESS', 'BRAND_AWARENESS', 'REACH']);
+
+// The result Ads Manager shows for this campaign and day. Meta sends results: [{ indicator: 'actions:<type>', values: [{ value,
+// attribution_windows }] }]; the indicator is there on a day without results too, so that day keeps its type and its spend counts.
+export function resultOf(r) {
+  const list = Array.isArray(r.results) ? r.results : [];
+  const type = list.length === 1 ? String(list[0].indicator ?? '').replace(/^(actions|conversions):/, '') : '';
+  if (type && type !== 'mixed') {
+    const values = list[0].values ?? [];
+    const v = values.find((x) => (x.attribution_windows ?? ['default']).includes('default')) ?? values[0];
+    return { leads: Math.round(Number(v?.value) || 0), result_action: type };
+  }
+  // No usable answer: an awareness campaign still never counts leads or chats.
+  if (AWARENESS.has(r.objective)) return { leads: Math.round(Number(r.reach) || 0), result_action: 'reach' };
+  return pickResult(r.actions);
+}
+
+// Sync logs are public with the repo: name an account by the end of its id, never by the client's name.
+export const logId = (id) => `…${String(id ?? '').slice(-4)}`;
 
 // "YYYY-MM-DD" for a Date in an IANA timezone (the ad account's own timezone).
 export function dayIn(tz, date = new Date()) {
@@ -65,7 +88,7 @@ export function windows(start, stop, size = 31) {
 
 // One Meta insights row -> one api_daily_insights row.
 export function toRow(r, status, currency) {
-  const { leads, result_action } = pickResult(r.actions);
+  const { leads, result_action } = resultOf(r);
   return {
     date: r.date_start,
     campaign_id: r.campaign_id,
@@ -138,14 +161,22 @@ export function spendIn(dailyTotals, s, e) {
 
 // Page / IG "day" insights response -> flat rows {date, metric, value}. end_time is the END of the day
 // (next midnight in the page's timezone), so the day it describes is the previous date.
-export function flattenDaily(data) {
+// `shift` is that step back in days.
+export function flattenDaily(data, shift = -1) {
   const out = [];
   for (const m of data ?? []) {
     for (const v of m.values ?? []) {
       if (!v.end_time || typeof v.value !== 'number') continue;
-      out.push({ date: addDays(v.end_time.slice(0, 10), -1), metric: m.name, value: v.value });
+      out.push({ date: addDays(v.end_time.slice(0, 10), shift), metric: m.name, value: v.value });
     }
   }
+  return out;
+}
+
+// Days of start..stop that still have to be read: every day not stored yet, plus the last `redo` days, which Meta still revises.
+export function daysToRead(start, stop, stored, redo = 7) {
+  const out = [], from = addDays(stop, -(redo - 1));
+  for (let d = start; d <= stop; d = addDays(d, 1)) if (d >= from || !stored.has(d)) out.push(d);
   return out;
 }
 
