@@ -1,3 +1,4 @@
+import type { AcctPay } from './balance'
 // Shared data contract for the TSM client portal.
 // Owned by the DATA agent. Other modules import these shapes; change them only together with every consumer.
 
@@ -31,6 +32,8 @@ export interface AdAccount {
   status: 'active' | 'paused'
   balance: number | null
   card?: string | null // 'Visa card' when Meta charges a card (postpaid): there is no balance then
+  parts?: AcctPay[] // "All accounts" only: how each account in it is paid
+  meta_status?: number | null // Meta's account code: 1 active, 2 disabled, 3 payment due. Known to clients after migration 0028
   last_sync_at: string | null
   last_sync_ok: boolean | null
   group_id?: string | null // set when the account belongs to a client group
@@ -46,6 +49,7 @@ export interface DailyRow {
   result_action: string | null // Meta action the results were counted from; null for old rows
   clicks: number
   impressions: number
+  link_clicks?: number // clicks that opened the website, form or chat; undefined in demo data
   campaign_status?: string | null // Meta status when the row was last written (ACTIVE, PAUSED, ARCHIVED, DELETED)
   account_name?: string // set only on rows of a combined "All accounts" view: which account the campaign belongs to
 }

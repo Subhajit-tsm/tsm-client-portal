@@ -3,7 +3,7 @@
 // business account. Everything is fetched except accounts marked lost (directly or through a lost client).
 // Meta keeps renaming and retiring organic metrics, so metrics are asked for in one call and, if Meta rejects
 // the list, one at a time: a retired metric is skipped and logged instead of failing the whole account.
-import { addDays, dayIn, flattenDaily, lifetimeValues, pool, rangeFor, totalValues, windows } from './lib.mjs';
+import { addDays, dayIn, daysToRead, flattenDaily, igAdValues, igPicture, lifetimeValues, pageAdDays, pool, postAdViews, rangeFor, totalValues, windows, logId } from './lib.mjs';
 
 const PAGE_DAILY = [
   'page_follows', 'page_daily_follows_unique', 'page_daily_unfollows_unique',
@@ -13,6 +13,8 @@ const PAGE_DAILY = [
 const IG_SERIES = ['reach', 'follower_count'];                       // period=day time series
 const IG_TOTALS = ['views', 'accounts_engaged', 'total_interactions', 'likes', 'comments', 'shares', 'saves',
   'profile_views', 'profile_links_taps', 'website_clicks'];          // metric_type=total_value, one day at a time
+// Meta counts ads in these totals. The ad part is saved beside each one as '<metric>_ads', so the portal can show organic alone.
+const IG_WITH_ADS = ['views', 'total_interactions'];
 const FB_POST = ['post_impressions_unique', 'post_media_view', 'post_total_media_view_unique', 'post_clicks',
   'post_reactions_by_type_total', 'post_video_views'];
 const IG_MEDIA = ['reach', 'views', 'likes', 'comments', 'shares', 'saved', 'total_interactions'];
@@ -33,7 +35,7 @@ const markBad = (scope, m, sticky, msg = '') => {
   if (n >= FAIL_LIMIT) bad.add(`${scope}:${m}`);
 };
 
-export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONCURRENCY, RANGE = '' }) {
+export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONCURRENCY, RANGE = '', REREAD = false }) {
   const yesterday = addDays(dayIn(TZ), -1);
   const backfill = MODE === 'backfill';
   // Window: backfill and a manual run's chosen range (the same presets as ads) both reach back; a normal run keeps 7 days.
@@ -49,11 +51,13 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   const longRange = backfill || (Date.parse(dStop) - Date.parse(dStart)) / 864e5 > 31; // IG per-day totals only for short ranges
 
   // 1. Discover Pages and their Instagram accounts. Page tokens come from the system user's own access.
+  let listErrors = 0;
   const [owned, client] = await Promise.all([
-    graph(`${BM}/owned_pages`, { fields: 'id,name' }).catch((e) => { console.error(`owned_pages: ${e.message}`); return []; }),
-    graph(`${BM}/client_pages`, { fields: 'id,name' }).catch((e) => { console.error(`client_pages: ${e.message}`); return []; }),
+    graph(`${BM}/owned_pages`, { fields: 'id,name' }).catch((e) => { listErrors++; console.error(`owned_pages: ${e.message}`); return []; }),
+    graph(`${BM}/client_pages`, { fields: 'id,name' }).catch((e) => { listErrors++; console.error(`client_pages: ${e.message}`); return []; }),
   ]);
   const pages = [...new Map([...owned, ...client].map((p) => [p.id, p])).values()];
+  if (!pages.length || listErrors === 2) { console.error('organic: Meta gave no Page list, nothing was read'); return 1; } // never a green run that read nothing
   const detail = await pool(pages, CONCURRENCY, (p) => graphOne(p.id, {
     fields: 'id,name,access_token,followers_count,instagram_business_account{id,username,followers_count}',
   }));
@@ -108,7 +112,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     return { from: lo.data?.[0]?.date ?? null, to: hi.data?.[0]?.date ?? null };
   };
   const missing = (start, stop, cov) => {
-    if (!cov.from) return [[start, stop]];
+    if (!cov.from || REREAD) return [[start, stop]]; // REREAD: replace what is stored, e.g. after a date fix
     const out = [];
     if (start < cov.from) out.push([start, addDays(cov.from, -1) < stop ? addDays(cov.from, -1) : stop]);
     const s2 = addDays(cov.to, -6) > start ? addDays(cov.to, -6) : start;
@@ -116,6 +120,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     return out;
   };
   // Posts already stored with their insights, older than 30 days, are not read again (their numbers no longer move).
+  // A Facebook post without its ad part is read again when it is inside the chosen range, because the portal shows posts without ads.
   const INSIGHT_KEYS = ['reach', 'views', 'post_media_view', 'post_impressions_unique'];
   const storedDone = async (o) => {
     const done = new Set();
@@ -124,7 +129,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     for (let from = 0; ; from += 1000) {
       const { data, error } = await db.from('api_organic_posts').select('post_id,created_at,metrics').eq('platform', o.platform).eq('object_id', o.object_id).range(from, from + 999);
       if (error || !data?.length) break;
-      for (const r of data) if (r.created_at < cutoff && INSIGHT_KEYS.some((k) => r.metrics && k in r.metrics)) done.add(r.post_id);
+      for (const r of data) if (r.created_at < cutoff && INSIGHT_KEYS.some((k) => r.metrics && k in r.metrics) && !('post_media_view' in r.metrics && !('post_media_view_ads' in r.metrics))) done.add(r.post_id);
       if (data.length < 1000) break;
     }
     return done;
@@ -132,13 +137,18 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
 
   // 3. Fetch each account.
   const postsDenied = [];
+  const igMarks = new Map(); // dry run only: what the date on an Instagram value means
+  const seen = new Map(); // dry run only: checks counted over all accounts, never names or numbers of one account
+  const note = (k) => { if (DRY_RUN) seen.set(k, (seen.get(k) ?? 0) + 1); };
+  // Post pictures need migration 0029. Before it, posts are saved without them.
+  const pictures = !db || !(await db.from('api_organic_posts').select('picture').limit(1)).error;
   const results = await pool(todo, CONCURRENCY, async (o) => {
     const t0 = Date.now();
     const daily = [];
     for (const [s, e] of missing(dStart, dStop, await coverage(o))) {
-      const long = backfill || (Date.parse(e) - Date.parse(s)) / 864e5 > 31;
-      daily.push(...(o.platform === 'facebook' ? await pageDaily(o, s, e) : await igDaily(o, s, e, long)));
+      daily.push(...(o.platform === 'facebook' ? await pageDaily(o, s, e) : await igDaily(o, s, e)));
     }
+    if (o.platform === 'instagram' && !longRange) daily.push(...await igTotalDays(o, dStart, dStop));
     const done = await storedDone(o);
     const since = postsSince; // post metrics still grow for ~30 days, so a normal run re-reads the last 30
     // Posts need extra permission (pages_read_user_content). Without it, keep the daily metrics and skip posts.
@@ -146,7 +156,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     try { posts = o.platform === 'facebook' ? await fbPosts(o, since, done) : await igMedia(o, since, done); }
     catch (e) {
       if (!(e.code === 10 || (e.code >= 200 && e.code < 300))) throw e;
-      postsDenied.push(`${o.platform} ${o.name}`);
+      postsDenied.push(`${o.platform} ${logId(o.object_id)}`);
       if (db) await db.from('api_organic_accounts').update({ last_error: `posts: ${e.message}` }).eq('platform', o.platform).eq('object_id', o.object_id);
     }
     const uniq = (rows, k) => [...new Map(rows.map((r) => [k(r), r])).values()];
@@ -162,7 +172,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
         if (error) throw error;
       }
     }
-    console.log(`${o.platform} ${o.name}: ${daily.length} daily values, ${posts.length} posts, ${Math.round((Date.now() - t0) / 1000)} s`);
+    console.log(`${o.platform} ${logId(o.object_id)}: ${daily.length} daily values, ${posts.length} posts, ${Math.round((Date.now() - t0) / 1000)} s`);
   });
   // No permission on one account (Meta 10 / 200-299) is that account's state, not a failed run.
   let failed = 0, noAccess = 0;
@@ -170,9 +180,11 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     if (r.ok) continue;
     const o = todo[i], perm = r.error.code === 10 || (r.error.code >= 200 && r.error.code < 300);
     if (perm) noAccess++; else failed++;
-    console.error(`${o.platform} ${o.name}: ${perm ? 'no access: ' : ''}${r.error.message}`);
+    console.error(`${o.platform} ${logId(o.object_id)}: ${perm ? 'no access: ' : ''}${r.error.message}`);
     if (db) await db.from('api_organic_accounts').update({ last_error: r.error.message }).eq('platform', o.platform).eq('object_id', o.object_id);
   }
+  for (const [k, n] of igMarks) console.log(`  instagram date check: ${k}: ${n} account(s)`);
+  for (const [k, n] of [...seen].sort()) console.log(`  check: ${k}: ${n}`);
   if (noAccess) console.log(`organic: ${noAccess} account(s) without permission (shown as No access in the portal)`);
   if (postsDenied.length) console.log(`organic: posts skipped for ${postsDenied.length} account(s), token lacks pages_read_user_content: ${postsDenied.join(', ')}`);
   if (bad.size) console.log(`organic metrics Meta rejected (retired or not valid here): ${[...bad].join(', ')}`);
@@ -203,11 +215,19 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     for (const [s, e] of windows(start, stop, 90)) { // Page insights allow at most 93 days per call
       const data = await insights('page', o.object_id, PAGE_DAILY, { period: 'day', since: s, until: addDays(e, 1) }, o.token);
       for (const r of flattenDaily(data)) if (r.date >= s && r.date <= e) out.push({ platform: 'facebook', object_id: o.object_id, ...r });
+      const split = await insights('page_ads', o.object_id, ['page_media_view'], { period: 'day', breakdown: 'is_from_ads', since: s, until: addDays(e, 1) }, o.token, false);
+      const ads = new Map(pageAdDays(split).map((r) => [r.date, r.value]));
+      for (const r of out.filter((x) => x.metric === 'page_media_view' && x.date >= s && x.date <= e)) {
+        const v = ads.get(r.date) ?? (r.value === 0 ? 0 : undefined);
+        note(`page day, ad part ${v === undefined ? 'unknown' : v > r.value ? 'ABOVE the total' : 'inside the total'}`);
+        if (v !== undefined) out.push({ platform: 'facebook', object_id: o.object_id, date: r.date, metric: 'page_media_view_ads', value: Math.min(v, r.value) });
+      }
+      if (DRY_RUN) for (const m of split) for (const v of (m.values ?? []).slice(0, 1)) note(`page split keys ${Object.keys(v).sort().join('+')}, value is ${typeof v.value}`);
     }
     return out;
   }
 
-  async function igDaily(o, start, stop, isBackfill) {
+  async function igDaily(o, start, stop) {
     const out = [];
     const floor = addDays(yesterday, -700); // Meta: IG metrics data is available for the last 2 years only
     if (start < floor) start = floor;
@@ -215,13 +235,42 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
       // follower_count is only served for the last 30 days, so older windows ask for reach alone.
       const series = e >= addDays(yesterday, -29) ? IG_SERIES : IG_SERIES.filter((m) => m !== 'follower_count');
       const data = await insights('ig', o.object_id, series, { period: 'day', since: s, until: addDays(e, 1) }, o.token, false);
-      for (const r of flattenDaily(data)) if (r.date >= s && r.date <= e) out.push({ platform: 'instagram', object_id: o.object_id, ...r });
+      // Dry run: which day does a mark mean? Ask Meta for the reach of one single day, and see which mark carries that number.
+      if (DRY_RUN) {
+        const D = addDays(e, -3), marks = new Map((data.find((m) => m.name === 'reach')?.values ?? []).map((v) => [v.end_time?.slice(0, 10), v.value]));
+        const one = totalValues(await insights('ig', o.object_id, ['reach'], { period: 'day', metric_type: 'total_value', since: D, until: addDays(D, 1) }, o.token, false)).reach;
+        const same = marks.get(D), next = marks.get(addDays(D, 1));
+        const k = !one || same === next ? 'cannot tell' : one === same ? 'the mark is the day itself' : one === next ? 'the mark is the day after' : 'neither';
+        igMarks.set(k, (igMarks.get(k) ?? 0) + 1);
+      }
+      // Instagram marks a value with its own day, unlike Pages, which mark the day after. Proven by the dry run of 22 Dec 2026:
+      // the reach Meta gives for one single day carried that day's mark on all 64 accounts that could be compared, none disagreed.
+      // Stepping back a day stored reach early and lost every 30th day.
+      for (const r of flattenDaily(data, 0)) if (r.date >= s && r.date <= e) out.push({ platform: 'instagram', object_id: o.object_id, ...r });
     }
-    // total_value metrics are one number per span: ask one day at a time (recent days only, not in backfill).
-    if (!isBackfill) {
-      for (let d = start; d <= stop; d = addDays(d, 1)) {
-        const vals = totalValues(await insights('ig', o.object_id, IG_TOTALS, { period: 'day', metric_type: 'total_value', since: d, until: addDays(d, 1) }, o.token, false));
-        for (const [metric, value] of Object.entries(vals)) out.push({ platform: 'instagram', object_id: o.object_id, date: d, metric, value });
+    return out;
+  }
+
+  // Views and interactions come as one number per call, so one call per day. Missing days are looked up for these numbers
+  // on their own: reach goes back two years, and going by reach left every older gap here unfilled.
+  async function igTotalDays(o, start, stop) {
+    let stored = new Set();
+    if (db) {
+      const { data, error } = await db.from('api_organic_daily').select('date').eq('platform', 'instagram').eq('object_id', o.object_id)
+        .eq('metric', `${IG_WITH_ADS[0]}_ads`).gte('date', start).lte('date', stop).limit(1000);
+      if (error) throw error;
+      stored = new Set((data ?? []).map((r) => r.date));
+    }
+    const out = [];
+    for (const d of DRY_RUN ? [stop] : daysToRead(start, stop, stored)) {
+      const vals = totalValues(await insights('ig', o.object_id, IG_TOTALS, { period: 'day', metric_type: 'total_value', since: d, until: addDays(d, 1) }, o.token, false));
+      for (const [metric, value] of Object.entries(vals)) out.push({ platform: 'instagram', object_id: o.object_id, date: d, metric, value });
+      const split = await insights('ig_ads', o.object_id, IG_WITH_ADS, { period: 'day', metric_type: 'total_value', breakdown: 'media_product_type', since: d, until: addDays(d, 1) }, o.token, false);
+      const ads = igAdValues(split);
+      for (const m of IG_WITH_ADS) {
+        if (vals[m] === undefined) continue;
+        note(`instagram ${m}, ad part ${ads[m] === undefined ? 'unknown' : ads[m] > vals[m] ? 'ABOVE the total' : ads[m] > 0 ? 'inside the total' : 'zero'}`);
+        if (ads[m] !== undefined) out.push({ platform: 'instagram', object_id: o.object_id, date: d, metric: `${m}_ads`, value: Math.min(ads[m], vals[m]) });
       }
     }
     return out;
@@ -242,34 +291,70 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     return out;
   }
 
+  // Meta's picture addresses stop working after some days, so every run that lists a post saves its new address,
+  // also for older posts whose numbers are not read again.
+  async function savePictures(o, list) {
+    const rows = list.filter(([, , picture]) => picture).map(([post_id, created_at, picture]) => ({ platform: o.platform, post_id, object_id: o.object_id, created_at, picture }));
+    if (!db || !pictures) return;
+    for (let i = 0; i < rows.length; i += 500) {
+      const { error } = await db.from('api_organic_posts').upsert(rows.slice(i, i + 500), { onConflict: 'platform,post_id' });
+      if (error) throw error;
+    }
+  }
+
+  // Dry run only: would a browser on the portal be allowed to show these pictures?
+  async function checkPictures(platform, urls) {
+    if (!DRY_RUN) return;
+    for (const u of urls) note(`${platform} post ${u ? 'has a picture' : 'without a picture'}`);
+    const u = urls.find(Boolean);
+    if (!u) return;
+    const r = await fetch(u, { headers: { Referer: 'https://tsm-client-portal.subhajit-ghosh.workers.dev/' } }).catch(() => null);
+    const left = parseInt(new URL(u).searchParams.get('oe') ?? '', 16) - Date.now() / 1000;
+    note(`${platform} picture answers ${r?.status ?? 'nothing'}, ${r?.headers.get('content-type')}, resource policy ${r?.headers.get('cross-origin-resource-policy')}, works for ${left > 0 ? `${Math.floor(left / 86400)} more days` : 'an unknown time'}`);
+  }
+
   async function fbPosts(o, since, done = new Set()) {
-    const posts = (await pagedGraph(`${o.object_id}/posts`, {
-      fields: 'id,created_time,message,permalink_url,status_type,shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)',
+    const all = (await pagedGraph(`${o.object_id}/posts`, {
+      fields: 'id,created_time,message,permalink_url,full_picture,status_type,shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)',
       since, access_token: o.token, // Page posts allow at most 100 per page of results
-    })).filter((p) => !done.has(p.id));
+    }));
+    await savePictures(o, all.filter((p) => done.has(p.id)).map((p) => [p.id, p.created_time, p.full_picture]));
+    const posts = all.filter((p) => !done.has(p.id));
+    await checkPictures('facebook', posts.map((p) => p.full_picture));
     const rows = await pool(posts, 4, async (p) => {
       const m = lifetimeValues(await insights('fbpost', p.id, FB_POST, { period: 'lifetime' }, o.token));
+      // Facebook counts boosts in a post's views. The ad part is saved beside it. Instagram's post numbers never include ads.
+      if (m.post_media_view === 0) m.post_media_view_ads = 0;
+      else if (m.post_media_view > 0) {
+        const split = await insights('fbpost_ads', p.id, ['post_media_view'], { period: 'lifetime', breakdown: 'is_from_ads' }, o.token);
+        const ads = postAdViews(split);
+        if (ads !== undefined) m.post_media_view_ads = Math.min(ads, m.post_media_view);
+        note(`facebook post, ad part ${ads === undefined ? `unknown (${split.length} metrics, keys ${Object.keys(split[0]?.values?.[0] ?? split[0] ?? {}).sort().join('+')})` : ads > m.post_media_view ? 'ABOVE the total' : ads > 0 ? 'inside the total' : 'zero'}`);
+      }
       m.shares = p.shares?.count ?? 0;
       m.comments = p.comments?.summary?.total_count ?? 0;
       m.reactions = p.reactions?.summary?.total_count ?? 0;
       return { platform: 'facebook', post_id: p.id, object_id: o.object_id, created_at: p.created_time, media_type: p.status_type ?? null,
-        permalink: p.permalink_url ?? null, caption: p.message ?? null, metrics: m, synced_at: new Date().toISOString() };
+        permalink: p.permalink_url ?? null, caption: p.message ?? null, ...(pictures && { picture: p.full_picture ?? null }), metrics: m, synced_at: new Date().toISOString() };
     });
     return rows.filter((r) => r.ok).map((r) => r.value);
   }
 
   async function igMedia(o, since, done = new Set()) {
-    const media = (await pagedGraph(`${o.object_id}/media`, {
-      fields: 'id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count',
+    const all = (await pagedGraph(`${o.object_id}/media`, {
+      fields: 'id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count,media_url,thumbnail_url',
       since, access_token: o.token,
-    })).filter((p) => !done.has(p.id));
+    }));
+    await savePictures(o, all.filter((p) => done.has(p.id)).map((p) => [p.id, p.timestamp, igPicture(p)]));
+    const media = all.filter((p) => !done.has(p.id));
+    await checkPictures('instagram', media.map(igPicture));
     const rows = await pool(media, 4, async (p) => {
       const reels = p.media_product_type === 'REELS';
       const m = lifetimeValues(await insights(`igmedia:${reels ? 'REELS' : p.media_type}`, p.id, [...IG_MEDIA, ...(reels ? IG_REELS_EXTRA : IG_FEED_EXTRA)], {}, o.token));
       m.likes ??= p.like_count ?? 0;
       m.comments ??= p.comments_count ?? 0;
       return { platform: 'instagram', post_id: p.id, object_id: o.object_id, created_at: p.timestamp,
-        media_type: reels ? 'REELS' : p.media_type, permalink: p.permalink ?? null, caption: p.caption ?? null,
+        media_type: reels ? 'REELS' : p.media_type, permalink: p.permalink ?? null, caption: p.caption ?? null, ...(pictures && { picture: igPicture(p) }),
         metrics: m, synced_at: new Date().toISOString() };
     });
     return rows.filter((r) => r.ok).map((r) => r.value);

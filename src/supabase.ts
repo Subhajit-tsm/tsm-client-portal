@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { readOnlyFetch } from './read-only'
 
 // Vite exposes VITE_* variables on import.meta.env. Typed loosely so this file
 // compiles without a vite-env.d.ts.
@@ -32,8 +33,20 @@ if (env.MODE === 'staging' && !supabaseConfigured) {
   throw new Error('Staging build is missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY (.env.staging). Not deploying demo data.')
 }
 
+// The separate test server: live data to look at, no way to change it (npm run deploy:preview).
+export const readOnlySite = env.MODE === 'preview'
+if (readOnlySite && !supabaseConfigured) throw new Error('Preview build is missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.')
+// Google sign-in is off in Supabase. Showing its button would lead to an error page.
+export const googleSignIn = env.VITE_GOOGLE_SIGNIN === 'true'
+// Read before createClient, which removes it from the address: this visit came from a "set a new password" link.
+export const fromResetLink = typeof location !== 'undefined' && /[#&?]type=recovery(&|$)/.test(location.hash + location.search)
+
+// An old or used link comes back with an error in the address instead of a sign-in.
+export const linkExpired = typeof location !== 'undefined' && /[#&?]error_code=otp_expired|[#&?]error=access_denied/.test(location.hash + location.search)
+
 export const supabase: SupabaseClient | null = supabaseConfigured
   ? createClient(url, anonKey, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+      ...(readOnlySite ? { global: { fetch: readOnlyFetch } } : {}),
     })
   : null

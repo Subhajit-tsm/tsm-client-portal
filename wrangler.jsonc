@@ -6,8 +6,8 @@
     "enabled": true
   },
   "assets": {
-    "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "directory": "./dist"
+    // No single-page fallback: every screen is at "/", and the fallback once got cached under a script's address during a deploy (blank page).
   },
   // The top level above is LIVE (npm run deploy:live, env file .env.production). Staging below is separate.
   // Separate test site: https://tsm-client-portal-staging.<account>.workers.dev
@@ -16,6 +16,10 @@
   "env": {
     "staging": {
       "name": "tsm-client-portal-staging"
+    },
+    // Separate read-only test server: npm run deploy:preview. src/read-only.ts blocks every write.
+    "preview": {
+      "name": "tsm-client-portal-preview"
     }
   }
 }

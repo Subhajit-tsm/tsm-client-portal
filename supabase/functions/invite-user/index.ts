@@ -137,8 +137,9 @@ async function handle(req: Request): Promise<Response> {
     if ((found ?? []).length !== clientIds.length) return json({ ok: false, message: 'Unknown client_id' }, 400);
     clientName = (found ?? []).map((c: { name: string | null }) => String(c.name ?? '')).join(', ');
 
+    // Emails are saved in lower case. Never use ilike here: '_' and '*' match other letters, so another person's login could be found.
     // The email already has a client login: add the listed clients to it instead of failing.
-    const { data: existingProfile } = await admin.from('profiles').select('id,role').ilike('email', email).maybeSingle();
+    const { data: existingProfile } = await admin.from('profiles').select('id,role').eq('email', email).maybeSingle();
     if (existingProfile) {
       if (existingProfile.role !== 'client') {
         return json({ ok: false, code: 'email_is_staff', message: 'This email belongs to an admin. Change their role from People first.' }, 409);

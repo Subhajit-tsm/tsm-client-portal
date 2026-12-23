@@ -1,9 +1,9 @@
 // trigger-api-sync: staff-only "force fetch" for the Meta API sync (test track).
-// Starts the GitHub Actions workflow meta-sync.yml on the dev branch. This is the only sync:
+// Starts the GitHub Actions workflow meta-sync.yml on the main branch, the same code the schedule runs. This is the only sync:
 // the old MCP agent and its trigger-sync function were removed in Dec 2026.
 // Secrets: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY (auto-injected),
 //          GITHUB_TOKEN (fine-grained, Actions: read and write on this repo only), GITHUB_REPO (owner/name),
-//          GITHUB_REF (optional, default dev).
+//          GITHUB_REF (optional, default main).
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders, json } from '../_shared/cors.ts';
@@ -13,7 +13,7 @@ const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const GH_TOKEN = Deno.env.get('GITHUB_TOKEN');
 const GH_REPO = Deno.env.get('GITHUB_REPO');
-const GH_REF = Deno.env.get('GITHUB_REF') ?? 'dev';
+const GH_REF = Deno.env.get('GITHUB_REF') ?? 'main';
 const COOLDOWN_MS = 5 * 60 * 1000;
 
 async function handle(req: Request): Promise<Response> {
@@ -53,14 +53,21 @@ async function handle(req: Request): Promise<Response> {
   const { data: recent } = await admin.from('api_sync_runs').select('started_at').gte('started_at', since).limit(1);
   if (recent && recent.length > 0) return json({ ok: false, message: 'An API sync started in the last 5 minutes. Try again shortly.' }, 429);
 
+  const headers = {
+    Authorization: `Bearer ${GH_TOKEN}`,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': 'tsm-portal-trigger-api-sync',
+  };
+  // A new request would cancel the one already waiting, so say that a run is busy instead. Organic runs are not in api_sync_runs.
+  const busy = await fetch(`https://api.github.com/repos/${GH_REPO}/actions/workflows/meta-sync.yml/runs?per_page=10`, { headers })
+    .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if ((busy?.workflow_runs ?? []).some((r: { status: string }) => r.status !== 'completed'))
+    return json({ ok: false, message: 'A sync is already running. The new numbers appear when it finishes.' }, 429);
+
   const res = await fetch(`https://api.github.com/repos/${GH_REPO}/actions/workflows/meta-sync.yml/dispatches`, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${GH_TOKEN}`,
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'tsm-portal-trigger-api-sync',
-    },
+    headers,
     body: JSON.stringify({ ref: GH_REF, inputs: { mode, dry_run: false, ...(range ? { range } : {}), ...(scope ? { scope } : {}) } }),
   });
   if (res.status !== 204) {

@@ -7,6 +7,7 @@ on:
   schedule:
     - cron: '30 18 * * *'   # 12:00 am IST
     - cron: '30 6 * * *'    # 12:00 pm IST
+    - cron: '15 10 * * *'   # 3:45 pm IST, organic only: Meta closes a Page day at about 1:30 pm IST, so yesterday is complete only now
   workflow_dispatch:
     inputs:
       mode:
@@ -24,6 +25,10 @@ on:
         type: choice
         options: [last_7, last_14, last_28, last_30, last_90, last_180, last_365, this_month, last_month, lifetime]
         default: last_7
+      reread:
+        description: Organic only. Read days that are already saved again (needed once after the Instagram date fix)
+        type: boolean
+        default: false
       dry_run:
         description: Read Meta only, write nothing
         type: boolean
@@ -33,7 +38,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: meta-sync
+  # Scheduled runs have their own queue, so a long manual history fetch can never cancel them.
+  group: meta-sync-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
@@ -52,7 +58,8 @@ jobs:
         env:
           MODE: ${{ github.event_name == 'schedule' && 'schedule' || inputs.mode }}
           RANGE: ${{ github.event_name == 'schedule' && '' || inputs.range }}
-          SCOPE: ${{ github.event_name == 'schedule' && 'both' || inputs.scope }}
+          SCOPE: ${{ github.event.schedule == '15 10 * * *' && 'organic' || github.event_name == 'schedule' && 'both' || inputs.scope }}
+          REREAD: ${{ inputs.reread && '1' || '' }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
           META_SYSTEM_TOKEN: ${{ secrets.META_SYSTEM_TOKEN }}
           META_BUSINESS_ID: ${{ secrets.META_BUSINESS_ID }}
