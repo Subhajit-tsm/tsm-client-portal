@@ -131,6 +131,9 @@ How the dashboard picks numbers (`src/data.ts`):
 
 ## Done
 
+- 23 Dec 2026 (branch `fix/form-leads-only`, NOT merged): Meta's `onsite_conversion.lead_grouped` holds instant form leads AND leads given in the Page chat; Ads Manager's "Leads (Form)" counts only the forms.
+  When every ad set of a campaign has `destination_type` ON_AD, the sync now takes off `onsite_conversion.lead` (`resultOf` in `sync/lib.mjs`). Meta sends no `results` field for these campaigns. `onsite_web_lead` is NOT a website lead by itself.
+  Checked read-only on 103 accounts, 90 days: 56 chat leads in 13 accounts. Saved days change only after a re-fetch. To see Meta's split: `action_breakdowns=action_type,action_destination` (it prints Page names: never in the public log).
 - 23 Dec 2026 (branch `feat/organic-improvements`, NOT merged, stacked on `feat/rollout-improvements`): Organic audit in `docs/ORGANIC-AUDIT-2026-12-23.md`.
   Meta's Page and Instagram views INCLUDE ADS (usually most of them). The sync now saves the ad part as `<metric>_ads` in `api_organic_daily`; the portal subtracts it only when it is known for every day in the range (`withoutAds`, `groupCover` in `src/social-rules.ts`), otherwise it says "Ads included".
   Never judge how much is saved from the first saved day: count rows (`countSavedDays`). Old backfill rows from Dec 2024 made every range look complete. Meta's day ends about 1:30 pm IST, so "yesterday" is final only after the 3:45 pm organic run.
