@@ -77,7 +77,7 @@ export async function listAccounts(api, onError = () => {}) {
 
 const between = (s, e) => `WHERE segments.date BETWEEN '${s}' AND '${e}'`;
 export const QUERIES = {
-  total: (s, e) => `SELECT metrics.cost_micros, metrics.impressions, metrics.conversions FROM customer ${between(s, e)}`,
+  total: (s, e) => `SELECT segments.date, metrics.cost_micros, metrics.impressions, metrics.conversions FROM customer ${between(s, e)}`,
   daily: (s, e) => `SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, segments.date,
     metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions, metrics.conversions_value FROM campaign ${between(s, e)}`,
   views: (s, e) => `SELECT campaign.id, segments.date, metrics.video_trueview_views FROM campaign ${between(s, e)}`,
@@ -89,3 +89,16 @@ export const QUERIES = {
 
 // Sum of one metric. Google sends whole numbers as text and leaves out zeros.
 export const sum = (rows, metric) => rows.reduce((t, r) => t + Number(r.metrics?.[metric] ?? 0), 0);
+
+// Google rows -> the rows google_write_window() takes. Money comes in millionths.
+const value = (r, k) => Number(r.metrics?.[k] ?? 0);
+export function toDaily(daily, views) {
+  const at = (r) => `${r.segments.date}|${r.campaign.id}`, seen = new Map(views.map((r) => [at(r), value(r, 'videoTrueviewViews')]));
+  return daily.map((r) => ({
+    date: r.segments.date, campaign_id: r.campaign.id, campaign_name: r.campaign.name ?? null, campaign_status: r.campaign.status ?? null,
+    channel_type: r.campaign.advertisingChannelType ?? null, spend: value(r, 'costMicros') / 1e6, impressions: value(r, 'impressions'),
+    clicks: value(r, 'clicks'), conversions: value(r, 'conversions'), conversions_value: value(r, 'conversionsValue'), video_views: seen.get(at(r)) ?? 0 }));
+}
+export const toConversions = (rows) => rows.filter((r) => value(r, 'conversions') || value(r, 'conversionsValue')).map((r) => ({
+  date: r.segments.date, campaign_id: r.campaign.id, action_id: r.segments.conversionAction.split('/').pop(), action_name: r.segments.conversionActionName ?? null,
+  category: r.segments.conversionActionCategory ?? null, conversions: value(r, 'conversions'), conversions_value: value(r, 'conversionsValue') }));

@@ -88,7 +88,9 @@ How the dashboard picks numbers (`src/data.ts`):
 
 0000. **Google Ads (branch `feat/google-ads`).** Phase 1: `sync/google-ads-check.mjs` (workflow `google-ads-check`) reads Google and saves nothing. Its log is public: codes and counts only.
    Needs only the secret `GOOGLE_ADS_SA_KEY`; the script finds the manager account itself. No developer token: Google ended them in September 2026, access belongs to the Cloud project.
-   Migration `0031_google_ads.sql` (tables `google_*`) APPLIED 23 Dec 2026 (Sam approved); the tables are empty. The service account is not yet a user in the Google Ads manager account (`NOT_ADS_USER`); only a Google Ads Admin can add it. Reach can never be added across days, so it is saved per fixed range. Next: the sync, then the portal page.
+   Migration `0031_google_ads.sql` (tables `google_*`) APPLIED 23 Dec 2026 (Sam approved); the tables are empty. The service account is not yet a user in the Google Ads manager account (`NOT_ADS_USER`); only a Google Ads Admin can add it. Reach can never be added across days, so it is saved per fixed range. Built 23 Dec 2026, tested only with invented data, NOT merged or deployed: `sync/google-ads-sync.mjs`, workflow `google-ads-sync` and the Google Ads page (`viewGoogle` in `src/app.ts`, rules in `src/google-rules.ts`).
+   Next, once a Google Ads Admin has added the service account: run `google-ads-check`, then `google-ads-sync` (the first run saves 37 months), compare spend with Google Ads, link accounts in Clients & access > Clients > Google Ads (super admin), then switch on the schedule in `google-ads-sync.yml`.
+   The Refresh button, the report email and `sync-watch` do not cover Google yet. The Google Analytics API is not needed for this.
 
 000. **Phase 1 fast sync + organic: MERGED to `main` 18 Dec 2026 (PR 9 into dev, PR 8 into main); the 12 am / 12 pm IST schedule is now active. Full handoff: `HANDOFF-2026-12-18-meta-api-sync.md`.** Sync fetches every ad account in the
    Business Manager except accounts of clients marked lost (Clients & access, super admin). The Fetch / Skip choice was removed 22 Dec 2026 on `dev`; column `sync_choice` is unused.

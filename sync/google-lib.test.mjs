@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createVerify, generateKeyPairSync } from 'node:crypto';
-import { errorCodes, listAccounts, parseKey, signedJwt, sum } from './google-lib.mjs';
+import { errorCodes, listAccounts, parseKey, signedJwt, sum, toConversions, toDaily } from './google-lib.mjs';
 
 test('the sign-in request is signed by the key and asks only for Google Ads', () => {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -38,4 +38,12 @@ test('accounts: managers left out, duplicates once, one refused manager does not
 
 test('sum reads text numbers and missing zeros', () => {
   assert.equal(sum([{ metrics: { costMicros: '1500000' } }, { metrics: {} }, {}], 'costMicros'), 1500000);
+});
+
+test('rows for the database: millionths to money, views joined, empty conversions left out', () => {
+  const at = { campaign: { id: '7', name: 'A', status: 'ENABLED', advertisingChannelType: 'VIDEO' }, segments: { date: '2026-12-01', conversionAction: 'customers/1/conversionActions/55', conversionActionName: 'Call', conversionActionCategory: 'PHONE_CALL_LEAD' } };
+  const [d] = toDaily([{ ...at, metrics: { costMicros: '12340000', impressions: '9', conversions: 1.5 } }], [{ ...at, metrics: { videoTrueviewViews: '4' } }]);
+  assert.deepEqual([d.spend, d.impressions, d.clicks, d.conversions, d.video_views, d.channel_type], [12.34, 9, 0, 1.5, 4, 'VIDEO']);
+  const c = toConversions([{ ...at, metrics: { conversions: 1.5 } }, { ...at, metrics: {} }]);
+  assert.deepEqual(c.map((x) => [x.action_id, x.action_name, x.category, x.conversions]), [['55', 'Call', 'PHONE_CALL_LEAD', 1.5]]);
 });

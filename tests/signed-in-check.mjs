@@ -32,6 +32,10 @@ for (const [i, ads] of [0, 900, undefined].entries()) OPOSTS.push({ platform: 'f
   metrics: { post_media_view: 1000, post_total_media_view_unique: 700, reactions: 30, comments: 4, shares: 2, ...(ads === undefined ? {} : { post_media_view_ads: ads }) } });
 const LINKS = { ok: 'https://scontent.cdninstagram.com/ok.jpg?oe=1', dead: 'https://scontent.cdninstagram.com/dead.jpg?oe=1' };
 for (let i = 0; i < 14; i++) OPOSTS.push({ platform: 'instagram', object_id: 'ig1', post_id: `p${i}`, caption: `Post number ${i}`, permalink: `https://www.instagram.com/p/code${i}/`, created_at: `${day(i + 2)}T06:00:00Z`, media_type: ['IMAGE', 'REELS', 'CAROUSEL_ALBUM'][i % 3], picture: i === 1 ? LINKS.dead : LINKS.ok, metrics: { views: 120345, reach: 98765, likes: 41, comments: 17, shares: 5, saved: 2, total_interactions: 65 } });
+// Google Ads: one account of Alpha with 40 campaigns (so 30 days need two reads), one of Echo, one not linked to anyone.
+const GOOGLE = [['g1', 'Alpha Google', 'c1'], ['g5', 'Echo Google', 'c5'], ['g9', 'Loose Google', null]], GROWS = [];
+for (let n = 1; n <= 40; n++) for (let c = 0; c < 40; c++) GROWS.push({ customer_id: 'g1', date: day(n), campaign_id: `k${c}`, campaign_name: `Search ${c}`, campaign_status: 'ENABLED', channel_type: 'SEARCH', spend: 10, impressions: 100, clicks: 5, conversions: c ? 0 : 0.5, conversions_value: 0, video_views: 0 });
+for (let n = 1; n <= 40; n++) GROWS.push({ ...GROWS[0], customer_id: 'g5', date: day(n), campaign_name: 'Echo search', spend: 7 });
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': '*' };
 const jwt = (u) => `e30.${Buffer.from(JSON.stringify({ sub: u, exp: (Date.now() / 1e3 + 36000) | 0, role: 'authenticated' })).toString('base64url')}.sig`;
 const user = (u) => ({ id: u, email: `${u}@test.example`, aud: 'authenticated', user_metadata: {}, app_metadata: {} });
@@ -79,6 +83,23 @@ function fakeServer(world) {
         for (const [n, y] of Object.entries(v)) if (y != null) { r[n] = (r[n] || 0) + y; r[`${n}_n`]++; }
       }
       return send([...g.values()]);
+    }
+    const gs = GOOGLE.filter((g) => !own || own.includes(g[2]));
+    if (t === 'google_ad_accounts') return send(gs.map(([customer_id, name]) => ({ customer_id, name, currency: 'INR', status: 'ENABLED' })));
+    if (t === 'google_links') {
+      if (q.method() === 'POST') { world.glink = JSON.parse(q.postData()); return send({}, {}, 201); }
+      return send(gs.filter((g) => g[2]).map(([customer_id, , client_id]) => ({ customer_id, client_id })));
+    }
+    if (t === 'google_sync_runs') return send(own ? [] : [{ customer_id: 'g1', finished_at: '2026-12-22T08:00:00Z', status: 'success' }]);
+    if (t === 'google_reach') return send([{ date_start: day(30), date_stop: day(1), unique_users: 4321, frequency: 2.5 }]);
+    if (t === 'google_daily' || t === 'google_conversions_daily') {
+      let x = GROWS.filter((y) => gs.some((g) => g[0] === y.customer_id)); const a = S.get('customer_id');
+      if (t !== 'google_daily') x = x.filter((y) => y.conversions).map((y) => ({ ...y, action_id: '1', action_name: 'Form', category: 'SUBMIT_LEAD_FORM' }));
+      if (a) x = x.filter((y) => a === `eq.${y.customer_id}`);
+      for (const d of S.getAll('date')) x = x.filter((y) => (d.startsWith('gte.') ? y.date >= d.slice(4) : y.date <= d.slice(4)));
+      if (S.get('order') === 'date.asc') x = [...x].reverse();
+      const o = +(S.get('offset') || 0), pg = x.slice(o, o + Math.min(1000, +(S.get('limit') || 1000)));
+      return send(pg, { 'content-range': `${o}-${o + pg.length}/${x.length}` });
     }
     if (t === 'api_organic_posts') {
       const cols = (S.get('select') || '').split(',');
@@ -210,6 +231,24 @@ const TESTS = {
   'posts still load before the picture column exists': async () => {
     const c = await visit({ oldTable: true }), p = await login(c, 'ann'); await go(p, '[data-go=social]'); assert.equal(await p.locator('.ptile').count(), 4);
     await go(p, '[data-socopen=ig1]'); assert.equal(await p.locator('.ptile').count(), 12); assert.equal(await p.locator('.ptile img').count(), 0);
+  },
+  'Google Ads: a client sees only their own account, with every row counted': async () => {
+    const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-go=google]'); const t = await text(p);
+    assert.match(t, /You spent ₹12,000 and got 15 conversions/); assert.match(t, /₹800/); assert.match(t, /4,321/); assert.match(t, /15\s*Lead forms/); // 40 campaigns x 30 days x Rs 10
+    assert.equal(await p.locator('.camp-tbl tbody tr').count(), 5); await go(p, '[data-more]'); assert.equal(await p.locator('.camp-tbl tbody tr').count(), 40);
+    assert.doesNotMatch(await text(p, 'body'), /Echo|Loose/); assert.deepEqual(p.errs, []);
+  },
+  'Google Ads: the client view hides other clients, and a client without an account has no page': async () => {
+    const p = await login(await visit(), 'boss'); await go(p, '[data-go=google]'); assert.equal(await p.locator('[data-gopen]').count(), 3); assert.match(await text(p), /₹12,210/);
+    await go(p, '[data-go=home]'); await go(p, '[data-open=c1]'); await go(p, '.head-actions [data-present]'); await go(p, '.present-bar [data-go=google]');
+    assert.match(await text(p), /₹12,000/); assert.doesNotMatch(await text(p, 'body'), /Echo|Loose|Updated/); assert.deepEqual(p.errs, []);
+    const q = await login(await visit(), 'idle'); assert.equal(await q.locator('[data-go=google]').count(), 0); assert.deepEqual(q.errs, []);
+  },
+  'Google Ads: a super admin links an account, and a failed read says so': async () => {
+    const w = {}, p = await login(await visit(w), 'boss'); await go(p, '[data-go=access]'); await go(p, '[data-tab=clients]'); await go(p, '[data-clikind=google]');
+    await p.locator('[data-glink=g9]').selectOption('c2'); await p.waitForTimeout(500); assert.equal(w.glink.customer_id, 'g9'); assert.equal(w.glink.client_id, 'c2');
+    w.fail = 'google_daily'; await go(p, '[data-go=google]'); await p.waitForSelector('main [data-gretry]', { timeout: 15000 }); w.fail = null;
+    await go(p, 'main [data-gretry]'); await p.waitForTimeout(600); assert.match(await text(p), /₹12,210/);
   },
   'signing out leaves nothing behind': async () => {
     const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-signout]'); await p.click('dialog button[value=yes]');

@@ -8,8 +8,10 @@ import {
   hasDailyData, getDataBounds, getRecentCampaignStatus, resultKind,
 } from './data';
 import { orgBuckets } from './org-buckets';
+import { listGoogle, getGoogle, setGoogleLink } from './data';
+import { addUpG, googleCampaigns, googleDays, googleKinds, plain, reachFor } from './google-rules';
 import { parseFunds } from './data';
-import type { Me, AdAccount, Client, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
+import type { Me, AdAccount, Client, GAccount, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
 
 import { emailScope, mainKind, monthRows, monthStart, monthToDate, summaryText, viewsOnly } from './report-rules';
 import { fromResetLink, googleSignIn, linkExpired } from './supabase';
@@ -47,11 +49,13 @@ const LIVE_PRESET = '28d';
 // state.daily / state.bounds are filled by loadDailyFlags() before the picker is drawn.
 const dailyMode = (): boolean => {
   if (isDemo()) return false;
+  if (state.view === 'google') return true;
   if (state.view === 'client') { const a = currentAccount(); return !!a && !!state.daily[a.id]; }
   return state.accounts.some((a: AdAccount) => state.daily[a.id]);
 };
 // Data span for the current view: the account's own span on a client page, else the union over daily accounts.
 function boundsForView(): { first: string; last: string } | null {
+  if (state.view === 'google') return state.gAccts?.first ? { first: state.gAccts.first, last: state.gAccts.last } : null;
   if (isDemo() || !dailyMode()) return null;
   const ids = state.view === 'client' ? [currentAccount()?.id].filter(Boolean) : state.accounts.filter((a: AdAccount) => state.daily[a.id]).map((a: AdAccount) => a.id);
   const spans = ids.map((id: string) => state.bounds[id]).filter((b: any) => b && b.first && b.last);
@@ -106,6 +110,7 @@ const money = (n: number | null, cur = 'INR', dec = 0) => (n == null || isNaN(n)
 const inr = (n: number | null, cur = 'INR') => money(n, cur, 0);
 const inr2 = (n: number | null, cur = 'INR') => money(n, cur, 2);
 const num = (n: number | null) => (n == null || isNaN(n) ? '—' : Math.round(n).toLocaleString('en-IN'));
+const cnt = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 1 }); // Google shares one conversion between ads, so 2.5 is a real count
 const pct = (n: number | null) => (n == null || isNaN(n) ? '—' : (n * 100).toFixed(2) + '%');
 // Indian units for large money values only (Cr, L); smaller values are written in full, so K never sits beside L or Cr.
 const compact = (n: number) => (n >= 1e7 ? (n / 1e7).toFixed(2) + ' Cr' : n >= 1e5 ? (n / 1e5).toFixed(2) + ' L' : Math.round(n).toLocaleString('en-IN'));
@@ -163,8 +168,9 @@ const state: any = {
   roleSettings: undefined as RoleSettings | null | undefined, // undefined = not loaded, null = migration 0011 not applied
   admKind: 'meta', admQ: '', admOnly: false, admOpen: '', // Admins tab: account type, search, only chosen, open admin
   apiQ: '', socQ: '', fetchRange: 'last_7',
+  gAccts: undefined as any, gSel: null as string | null, gData: {} as Record<string, any>, // Google Ads: accounts (undefined = loading, null = failed), the open one, rows by account and range
   orgTotals: {} as Record<string, any>,
-  cliKind: 'meta' as 'meta' | 'facebook' | 'instagram', orgLinks: undefined as Map<string, string> | undefined | null, orgLost: undefined as Set<string> | undefined | null,
+  cliKind: 'meta' as 'meta' | 'facebook' | 'instagram' | 'google', orgLinks: undefined as Map<string, string> | undefined | null, orgLost: undefined as Set<string> | undefined | null,
   apiAccts: undefined as any, // test site: undefined = loading, null = unavailable
   orgDays: {} as Record<string, any>, orgMetric: 'views' as PostKey, socMode: 'all' as 'all' | 'facebook' | 'instagram', socSel: null as string | null, orgPosts: {} as Record<string, any>,
   menu: null as 'bell' | 'mail' | null, more: false,
@@ -706,7 +712,7 @@ function sidebar() {
       <div class="subnav" id="subnav-proj" ${projOpen ? '' : 'hidden'}>
         <button class="nav-item press ${(apiOnly ? ['apimeta', 'client'] : ['meta', 'client']).includes(state.view) ? 'active' : ''}" data-go="${apiOnly ? 'apimeta' : 'meta'}" title="Meta Ads">${brand('meta')}<span class="lbl">Meta Ads</span><span class="count">${apiOnly ? (state.apiAccts?.accounts.filter((m: ApiAcct) => m.bm_status !== null).length ?? '') : clientList().length}</span></button>
         ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${FBIG_ICON}<span class="lbl">Social</span><span class="count">${state.apiAccts?.organic?.length ?? ''}</span></button>` : ''}
-        <span class="nav-item is-soon" title="Google Ads, coming soon">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
+        ${googleNav()}
         <span class="nav-item is-soon" title="SEO, coming soon">${brand('seo', true)}<span class="lbl">SEO</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
       </div>
       <div class="nav-label">Admin</div><div class="nav-sep"></div>
@@ -728,7 +734,7 @@ function sidebar() {
           ${accs.map((x) => `<button class="nav-item press" data-acct="${esc(x.id)}" title="${esc(x.is_group ? 'All accounts' : x.name)}" aria-current="${x.id === currentAccount()?.id && state.view === 'client'}"><span class="lbl">${esc(acctLabel(x))}</span></button>`).join('')}
         </div>`}
         ${apiOnly ? `<button class="nav-item press ${state.view === 'social' ? 'active' : ''}" data-go="social" title="Facebook and Instagram">${FBIG_ICON}<span class="lbl">Social</span></button>` : ''}
-        <span class="nav-item is-soon" title="Google Ads, coming soon">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
+        ${googleNav()}
         <span class="nav-item is-soon" title="SEO, coming soon">${brand('seo', true)}<span class="lbl">SEO</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>
       </div>
       <div class="nav-label">Account</div><div class="nav-sep"></div>
@@ -782,10 +788,10 @@ function topMenus() {
     + menu('bell', 'bell', look.length ? `Notifications, ${look.length} new` : 'Notifications', () => `<h3 tabindex="-1">Needs attention</h3>${lookButtons(look)}`, look.length > 0);
 }
 function topbar() {
-  const showDate = ['home', 'meta', 'apimeta', 'client', 'social'].includes(state.view);
+  const showDate = ['home', 'meta', 'apimeta', 'client', 'social', 'google'].includes(state.view);
   const R = rangeInfo();
   const dateBtn = `<div class="pop-anchor"><button class="tb-btn press" data-date="top" aria-haspopup="dialog" aria-expanded="${state.dateOpen === 'top'}" aria-controls="pop-top" aria-label="Dates: ${R.periodLabel}, ${R.label}">${ph('calendar-blank')}<span class="lbl">${R.label}</span><span class="lbl-s">${R.periodLabel.replace(/^Last (\d)/, '$1')}</span>${ph('caret-down')}</button>${datePop('top')}</div>`;
-  if (state.present) return `<header class="topbar present-bar"><img class="mob-logo" src="${logoSrc()}" alt="tsm."><div class="seg" role="group" aria-label="Page">${[['client', 'Ads'], ['social', 'Social']].map(([k, l]) => `<button class="press" data-go="${k}" aria-pressed="${state.view === k}">${l}</button>`).join('')}</div><div class="spacer"></div>${dateBtn}<button class="tb-btn press" data-present>${ph('x')}<span>Exit</span></button></header>`;
+  if (state.present) return `<header class="topbar present-bar"><img class="mob-logo" src="${logoSrc()}" alt="tsm."><div class="seg" role="group" aria-label="Page">${[['client', 'Ads'], ['social', 'Social'], ...(googleScope().length ? [['google', 'Google Ads']] : [])].map(([k, l]) => `<button class="press" data-go="${k}" aria-pressed="${state.view === k}">${l}</button>`).join('')}</div><div class="spacer"></div>${dateBtn}<button class="tb-btn press" data-present>${ph('x')}<span>Exit</span></button></header>`;
   const me = state.me || { full_name: '', email: '' };
   const who = isAdmin() ? (me.full_name || 'Admin') : (me.full_name || me.email);
   const sub = isAdmin() ? `${isSuper() ? 'Super admin' : 'Admin'} · TSM` : clientInfo(state.clientId).name;
@@ -1254,7 +1260,7 @@ function trendGeo(rows: any[]) {
 const trendVals = (data: any[], m: string) => data.map((x) => (m === 'spend' ? x.spend : m === 'cpl' ? x.cpr : x.results));
 const axisLabel = (v: number, m: string, cur: string) => (m === 'leads' ? (v >= 10000 ? compact(v) : num(v)) : cur === 'INR' ? '₹' + compact(v) : cur + ' ' + compact(v));
 // One point's value as the tooltip and the text table show it.
-const trendValue = (v: number, m: string, cur: string, n: any) => (m === 'leads' ? num(v) + ' ' + n.p : m === 'cpl' ? inr2(v, cur) : inr(v, cur));
+const trendValue = (v: number, m: string, cur: string, n: any) => (m === 'leads' ? (n.dec ? cnt(v) : num(v)) + ' ' + n.p : m === 'cpl' ? inr2(v, cur) : inr(v, cur));
 function trendSVG({ rows, weekly }: { rows: any[]; weekly: boolean }, cur: string, n: any) {
   const { H, L, R, T, B } = TG, { W, vals, top, pts } = trendGeo(rows);
   const m = state.metric, few = rows.length <= 7;
@@ -1282,15 +1288,16 @@ function trendSVG({ rows, weekly }: { rows: any[]; weekly: boolean }, cur: strin
    <line id="guide" class="trend-guide" x1="0" x2="0" y1="${T}" y2="${H - B}" opacity="0"/><circle id="gdot" class="trend-dot" r="5" opacity="0"/>
    <rect x="0" y="0" width="${W}" height="${H}" fill="transparent" id="hit"/></svg><div class="tip" aria-hidden="true"></div>${srTable}`;
 }
+function trendSource() {
+  if (state.view === 'google') return googleTrend();
+  const a = currentAccount(), d = a && dataFor(a.id);
+  return d?.cur ? { series: trendOf(daysFor(d.cur)), n: nounOf(d.cur), cur: a.currency || 'INR' } : null;
+}
 function bindTrend() {
   const wrap = document.querySelector('.trend') as HTMLElement | null;
-  const a = currentAccount();
-  const d = a && dataFor(a.id);
-  if (!wrap || !d || !d.cur) return;
-  const series = trendOf(daysFor(d.cur));
-  if (!series.rows.length) return;
-  const n = nounOf(d.cur || []);
-  const cur = a.currency || 'INR';
+  const src = trendSource();
+  if (!wrap || !src?.series.rows.length) return;
+  const { series, n, cur } = src;
   const draw = () => {
     const w = Math.round(wrap.clientWidth);
     if (!w) return;
@@ -1347,7 +1354,7 @@ function viewAccess() {
       <div class="access-chips" style="justify-content:flex-start">${accChips(p)}</div><div class="mrow">${actions(p)}</div></div>`).join('')}</div></section>`;
   const groupsHtml = `<section class="card" style="margin-bottom:12px"><div class="card-h"><div class="ttl"><div><h2>Groups</h2><p>Ad accounts that belong to one client company</p></div></div><button class="btn btn-ghost btn-sm press" data-modal="group">${ph('plus')} New group</button></div>
     <div class="rows">${listKnownGroups().map((g) => { const m = state.accounts.filter((a: AdAccount) => a.group_id === g.id); return `<div class="r" style="flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>${esc(g.name)}</b><span class="sub" style="display:block">${m.length ? m.map((a: AdAccount) => esc(a.client_name)).join(', ') : 'No accounts yet'}</span></div><span class="badge n">${m.length} ${m.length === 1 ? 'account' : 'accounts'}</span><button class="btn btn-ghost btn-sm press" data-modal="group:${esc(g.id)}">Edit</button></div>`; }).join('') || '<p class="empty-note">No groups yet.</p>'}</div></section>`;
-  const clientsTab = apiOnly && state.cliKind !== 'meta' ? orgAdminTab(clients) : (apiOnly ? cliKindSeg() : '') + (canGroups() ? groupsHtml : '') + `<section class="card"><div class="rows">${clients.map((c) => {
+  const clientsTab = apiOnly && state.cliKind === 'google' && sup ? googleAdminTab(clients) : apiOnly && ['facebook', 'instagram'].includes(state.cliKind) ? orgAdminTab(clients) : (apiOnly ? cliKindSeg() : '') + (canGroups() ? groupsHtml : '') + `<section class="card"><div class="rows">${clients.map((c) => {
     const accs = clientAccounts(c.id);
     const ppl = (people || []).filter((p) => p.client_id === c.id);
     return `<div class="r" style="flex-wrap:wrap">
@@ -1376,7 +1383,7 @@ function cliKindSeg() {
   loadOrgAdmin();
   const n = (p: string) => state.apiAccts?.organic?.filter((o: any) => o.platform === p).length;
   const b = (k: string, label: string, c?: number) => `<button class="press" data-clikind="${k}" aria-pressed="${state.cliKind === k}">${label}${c != null ? ` (${c})` : ''}</button>`;
-  return `<div class="seg" role="group" aria-label="Account type" style="margin-bottom:12px">${b('meta', 'Meta Ads', state.apiAccts?.accounts.filter((a: ApiAcct) => a.bm_status !== null).length)}${b('facebook', 'Facebook', n('facebook'))}${b('instagram', 'Instagram', n('instagram'))}</div>`;
+  return `<div class="seg" role="group" aria-label="Account type" style="margin-bottom:12px">${b('meta', 'Meta Ads', state.apiAccts?.accounts.filter((a: ApiAcct) => a.bm_status !== null).length)}${b('facebook', 'Facebook', n('facebook'))}${b('instagram', 'Instagram', n('instagram'))}${isSuper() ? b('google', 'Google Ads', state.gAccts?.accounts.length) : ''}</div>`;
 }
 const normName = (s: string) => String(s || '').toLowerCase().replace(/^@/, '').replace(/\b(ads?|ad account|account|pvt|ltd|llp|private|limited)\b/g, '').replace(/[^a-z0-9]/g, '');
 // Best guess for which client owns a Page: the client whose name equals or sits inside the Page name (or the other way round).
@@ -1395,6 +1402,16 @@ function loadOrgAdmin() {
   if (state.apiAccts === undefined) listApiAccounts().then((r) => { state.apiAccts = r; render(); refreshModal(); }).catch(() => { state.apiAccts = null; render(); });
   if (state.orgLinks === undefined) { state.orgLinks = null; listOrganicLinks().then((r) => { state.orgLinks = r; if (state.present && state.view === 'social') loadSocial(); render(); refreshModal(); }).catch(() => { if (state.present) state.orgLinksErr = true; state.orgLinks = new Map(); render(); }); }
   if (state.orgLost === undefined) { state.orgLost = null; listOrganicLost().then((r) => { state.orgLost = r; render(); }).catch(() => { state.orgLost = new Set(); render(); }); }
+}
+// Which client each Google Ads account belongs to. Only a super admin may link: the database checks it too.
+function googleAdminTab(clients: { id: string; name: string }[]) {
+  const G = state.gAccts;
+  if (G === undefined) return cliKindSeg() + loadingCard('Loading…');
+  if (G === null) return cliKindSeg() + notice("Couldn't load the Google Ads accounts.", 'data-gretry');
+  const linked = G.accounts.filter((a: GAccount) => a.client_id).length;
+  return `${cliKindSeg()}<section class="card"><p class="sub" style="margin:0 0 12px"><b>${G.accounts.length}</b> Google Ads ${pl(G.accounts.length, 'account', 'accounts')} · <b>${linked}</b> linked to a client. A client sees only the accounts linked to them.</p>
+  <div class="rows">${G.accounts.map((a: GAccount) => `<div class="r" style="flex-wrap:wrap"><div class="client-cell" style="flex:1;min-width:220px">${monoAv(a.name)}<div><b>${esc(a.name)}</b><span>${esc(a.id)} · ${esc(a.currency)}${a.status !== 'ENABLED' ? ` · ${esc(plain(a.status))}` : ''}</span></div></div>
+    <label class="acct-select"><span class="sr">Client for ${esc(a.name)}</span><select data-glink="${esc(a.id)}"><option value="">Not linked</option>${a.client_id && !clients.some((c) => c.id === a.client_id) ? `<option value="${esc(a.client_id)}" selected>${esc(clientInfo(a.client_id).name)} (old client)</option>` : ''}${clients.map((c) => `<option value="${esc(c.id)}" ${c.id === a.client_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></div>`).join('') || '<p class="empty-note">No Google Ads account has been read yet. They appear here after the first Google sync.</p>'}</div></section>`;
 }
 function orgAdminTab(clients: { id: string; name: string }[]) {
   const kind = state.cliKind as 'facebook' | 'instagram';
@@ -1701,6 +1718,95 @@ function viewSocial() {
   const charts = mode === 'all' ? `<section class="grid-2">${panelCard('eye', 'Where people see you', 'Views of your posts by platform', donut(byPlatform(views), 'Views by platform'))}${panelCard('people', 'Where your followers are', 'Followers by platform', donut(byPlatform((o) => o.followers), 'Followers by platform'))}</section>` : '';
   return `<div class="view tight">${head(label)}${kpis}${orgNote(pick(totals, of('facebook')), pick(totals, of('instagram')), R)}${orgHelp()}${charts}${best}${list}</div>`;
 }
+/* ---------- Google Ads ---------- */
+// Accounts on this page: in the client view only that client's, like the client's own login.
+const googleScope = (): GAccount[] => (state.gAccts?.accounts || []).filter((a: GAccount) => !state.present || a.client_id === state.clientId);
+const googleSel = (): GAccount | null => { const l = googleScope(); return l.find((a) => a.id === state.gSel) || (l.length === 1 ? l[0] : null); };
+const googleKey = (from: string, to: string) => `${googleSel()?.id ?? 'all'}|${from}|${to}`;
+// Clients without a Google account keep the "Soon" entry.
+function googleNav() {
+  const show = isAdmin() || state.gAccts === null || googleScope().length > 0;
+  return show ? `<button class="nav-item press ${state.view === 'google' ? 'active' : ''}" data-go="google" title="Google Ads">${brand('googleAds')}<span class="lbl">Google Ads</span>${isAdmin() ? `<span class="count">${state.gAccts?.accounts.length ?? ''}</span>` : ''}</button>`
+    : `<span class="nav-item is-soon" title="Google Ads, coming soon">${brand('googleAds')}<span class="lbl">Google Ads</span><span class="soon" aria-hidden="true">Soon</span><span class="sr">, coming soon</span></span>`;
+}
+let gLoading = false;
+function loadGoogle() {
+  if (state.gAccts === undefined && !gLoading) {
+    gLoading = true;
+    listGoogle().then((r) => { state.gAccts = r; }).catch(() => { state.gAccts = null; }).finally(() => { gLoading = false; if (state.view === 'google') loadGoogle(); render(); });
+  }
+  if (!state.gAccts || state.view !== 'google' || !googleScope().length) return;
+  const R = rangeInfo(), id = googleSel()?.id;
+  for (const [f, t] of [[R.fromS, R.toS], [R.pFromS, R.pToS]]) {
+    const k = googleKey(f, t);
+    if (k in state.gData) continue;
+    state.gData[k] = undefined;
+    getGoogle(f, t, id).then((r) => { state.gData[k] = r; }).catch(() => { state.gData[k] = null; }).finally(() => render());
+  }
+}
+const GOOGLE_NOUN = { s: 'conversion', p: 'conversions', P: 'Conversions', icon: 'c2l', dec: true };
+function googleTrend() {
+  const a = googleSel(), R = rangeInfo(), d = a && state.gData[googleKey(R.fromS, R.toS)];
+  return d ? { n: GOOGLE_NOUN, cur: a.currency, series: trendOf(googleDays(d.rows).map((x) => ({ d: parseISO(x.date), date: x.date, spend: x.spend, results: x.conversions, spendR: x.spend, cpr: x.conversions > 0 ? x.spend / x.conversions : null }))) } : null;
+}
+function viewGoogle() {
+  const G = state.gAccts, R = rangeInfo(), list = googleScope(), a = googleSel(), staff = isAdmin() && !state.present;
+  const owner = (x: GAccount) => (x.client_id ? clientInfo(x.client_id).name : 'Not linked to a client');
+  const title = a ? esc(staff ? a.name : isAdmin() ? clientInfo(a.client_id).name : a.name) : staff ? 'Google Ads' : 'Your Google Ads';
+  const head = `<div class="print-only print-head"><img src="${ASSET.tsmFullLight}" alt="tsm."><p>${esc(a ? owner(a) : staff ? 'TSM' : clientInfo(state.clientId).name)}<br>Google Ads report · ${esc(R.label)}</p></div>${demoPill()}<div class="head"><div>${a && list.length > 1 ? '<button class="link press no-print" data-gback>← All accounts</button>' : ''}<h1 id="pageTitle" class="h1" tabindex="-1">${title}</h1><p class="sub">${datesLine(R)}${a && staff ? ` · ${esc(owner(a))}` : ''}</p></div><div class="head-actions no-print"><button class="btn btn-ghost press wide-only" data-print>${ph('printer')} Print or PDF</button></div></div>`;
+  const page = (body: string, attrs = '') => `<div class="view tight" ${attrs}>${head}${body}</div>`;
+  const bad = () => page(notice("Couldn't load the Google Ads numbers. The connection may be slow.", 'data-gretry'));
+  const wait = () => page(`<p class="sr" role="status">Loading numbers</p>${skeletonPage()}`, 'data-loading aria-busy="true"');
+  if (G === undefined) return wait();
+  if (G === null) return bad();
+  if (!list.length) return page(`<section class="card"><p class="empty-note">${!staff ? 'No Google Ads account is linked yet. Your TSM account manager can link it.' : isSuper() ? 'No Google Ads account has been read yet. Google must first give our service account access; then the first sync fills this page.' : 'No Google Ads account is linked to your clients yet.'}</p></section>`);
+  const d = state.gData[googleKey(R.fromS, R.toS)], before = state.gData[googleKey(R.pFromS, R.pToS)];
+  if (d === null || before === null) return bad();
+  if (!d || !before) return wait();
+  const ids = new Set(list.map((x) => x.id)), rows = d.rows.filter((r: any) => ids.has(r.customer_id)), old = before.rows.filter((r: any) => ids.has(r.customer_id));
+  const t = addUpG(rows), was = addUpG(old), empty = !rows.length;
+  const card = (label: string, icon: string, tone: string, v: number, w: number, hint: string, o = {}) => kpi({ label, icon, tone, hint, value: empty ? '—' : cnt(v), delta: empty ? undefined : dlt(v, w), was: cnt(w), ...o });
+  if (!a) {
+    const spentOf = (x: GAccount, rs = rows) => addUpG(rs.filter((r: any) => r.customer_id === x.id));
+    const byCur = new Map<string, number>(); // rupees and dollars are never added together
+    for (const x of list) { const s = spentOf(x).spend; if (s > 0) byCur.set(x.currency, (byCur.get(x.currency) || 0) + s); }
+    const one = byCur.size === 1, max = Math.max(1, ...list.map((x) => spentOf(x).spend));
+    return page(`<section class="kpis four">${card('Conversions', 'c2l', '', t.conversions, was.conversions, 'What Google counted as results', { hero: 1 })}
+      ${kpi({ tone: 't1', label: 'Money spent on ads', icon: 'spend', hint: 'What Google charged', value: byCur.size ? [...byCur].map(([c, v]) => inr(v, c)).join('<br>') : '—', delta: one ? dlt(t.spend, was.spend) : undefined, was: one ? inr(was.spend, [...byCur.keys()][0]) : undefined, mode: 'neutral' })}
+      ${card('Clicks', 'chart', 't2', t.clicks, was.clicks, 'On your ads')}${card('Times shown', 'eye', 't3', t.impressions, was.impressions, 'Impressions')}</section>
+    ${panelCard('people', `Accounts (${list.length})`, 'Most money first. Open one to see its campaigns.', `<div class="plist">${[...list].sort((x, y) => spentOf(y).spend - spentOf(x).spend).map((x) => { const s = spentOf(x); return prow({ title: esc(x.name), sub: `${staff ? `${esc(owner(x))} · ` : ''}${inr(s.spend, x.currency)} spent · ${cnt(s.conversions)} ${pl(s.conversions, 'conversion', 'conversions')}`, bar: one ? (s.spend / max) * 100 : undefined, lead: monoAv(x.name), right: staff && x.ok === false ? '<span class="badge care">Last update failed</span>' : ph('caret-right'), attrs: `data-gopen="${esc(x.id)}"` }); }).join('')}</div>`)}`);
+  }
+  const cur = a.currency, cpr = (x: any) => (x.conversions > 0 ? x.spend / x.conversions : null), reach = reachFor(d.reach, R.fromS, R.toS), kinds = googleKinds(d.kinds);
+  const status = staff ? `<div class="status-line">${i3d(a.ok === false ? 'sync' : 'done', 28)}<span>${a.at ? `<b>${a.ok ? 'Updated' : 'The last update failed,'} ${fmtDT(a.at)}.</b>` : '<b>No update recorded yet</b> for this account.'}</span></div>` : '';
+  if (empty) return page(`${status}<section class="card"><p class="empty-note">No Google Ads activity in these dates.${G.last ? ' Pick other dates at the top.' : ''}</p></section>`);
+  const story = summaryText({ who: isAdmin() && !state.present ? 'This client' : 'You', spent: inr(t.spend, cur), got: t.conversions > 0 ? [`${cnt(t.conversions)} ${pl(t.conversions, 'conversion', 'conversions')}`] : [], main: t.conversions > 0 ? { plural: 'conversions', one: 'conversion', change: dlt(t.conversions, was.conversions), costChange: dlt(cpr(t), cpr(was)) } : null, vs: vsThe() });
+  const T = googleTrend()!, camps = googleCampaigns(rows), shown = state.more ? camps : camps.slice(0, 5), paid = camps.filter((x) => x.spend > 0);
+  const badge = (s: string | null) => ` <span class="badge ${s === 'ENABLED' ? 'good' : s === 'PAUSED' ? 'care' : 'n'}">${s === 'ENABLED' ? 'Active' : esc(plain(s))}</span>`;
+  const parts: [string, number, string][] = paid.slice(0, 3).map((x) => [x.campaign_name || x.campaign_id, x.spend, inr(x.spend, cur)]);
+  const rest = paid.slice(3).reduce((s, x) => s + x.spend, 0);
+  if (rest > 0) parts.push([`${paid.length - 3} other ${pl(paid.length - 3, 'campaign', 'campaigns')}`, rest, inr(rest, cur)]);
+  const each = (x: any) => (cpr(x) == null ? '—' : inr2(cpr(x), cur));
+  return page(`${status}<p class="summary">${esc(story)}</p><h2 class="sr">Key numbers</h2>
+  <section class="kpis four" aria-label="Key numbers">${card('Conversions', 'c2l', '', t.conversions, was.conversions, 'What Google counted as results', { hero: 1 })}
+    ${card('Money spent on ads', 'spend', 't1', t.spend, was.spend, 'What Google charged', { value: inr(t.spend, cur), was: inr(was.spend, cur), mode: 'neutral' })}
+    ${kpi({ tone: 't2', label: 'Cost per conversion', hint: 'Lower is better', icon: 'cpl', value: each(t), delta: dlt(cpr(t), cpr(was)), was: each(was), mode: 'down' })}
+    ${card('Clicks', 'chart', 't3', t.clicks, was.clicks, t.clicks ? `${inr2(t.spend / t.clicks, cur)} each` : 'On your ads')}</section>
+  <section class="kpis four" aria-label="Reach and views">${card('Times shown', 'eye', 't1', t.impressions, was.impressions, t.impressions ? `${pct(t.clicks / t.impressions)} were clicked` : 'Impressions')}
+    ${kpi({ tone: 't2', label: 'People reached', icon: 'reach', value: reach ? num(reach.unique_users) : '—', hint: reach ? (reach.frequency ? `Each saw an ad about ${cnt(Number(reach.frequency))} times` : 'Different people') : ['7d', '30d', 'tm', 'lm'].includes(state.preset) ? 'Google gave no reach for these dates' : 'Shown for last 7 or 30 days, this month and last month' })}
+    ${card('Video views', 'sparkles', 't3', t.video_views, was.video_views, 'On YouTube and partner sites')}
+    ${t.conversions_value > 0 ? card('Value of conversions', 'funds', 't1', t.conversions_value, was.conversions_value, `${cnt(t.conversions_value / t.spend)} times the money spent`, { value: inr(t.conversions_value, cur), was: inr(was.conversions_value, cur) }) : kpi({ tone: 't1', label: 'Value of conversions', icon: 'funds', value: '—', hint: 'No value is set in Google Ads' })}</section>
+  ${kinds.length ? `<section class="card types"><h2>Conversions by type</h2><div>${kinds.map((k) => `<div class="tline"><b>${cnt(k.conversions)}</b><span>${esc(k.label)}</span></div>`).join('')}</div></section>` : ''}
+  <section class="duo"><section class="card"><div class="card-h"><div class="ttl"><div><h2>${T.series.weekly ? 'Week by week' : 'Day by day'}<span class="print-in">: ${state.metric === 'spend' ? 'money spent' : state.metric === 'cpl' ? 'cost per conversion' : 'conversions'}</span></h2><p>${esc(R.label)}<span class="touch-only">. Tap the graph to read a day</span></p></div></div>
+    <div class="seg no-print" role="group" aria-label="What the graph shows">${[['leads', 'Conversions'], ['spend', 'Spent'], ['cpl', 'Cost each']].map(([k, l]) => `<button class="press" data-metric="${k}" aria-pressed="${state.metric === k}">${l}</button>`).join('')}</div></div>
+    ${T.series.rows.length ? `<div class="trend">${trendSVG(T.series, cur, T.n)}</div>` : '<p class="empty-note">No conversions on these days yet, so there is no cost to show.</p>'}</section>
+  <section class="card"><div class="card-h"><div class="ttl"><div><h2>Where the money went</h2><p>${inr(t.spend, cur)} by campaign</p></div></div></div>${donut(parts, 'Share of spend by campaign')}</section></section>
+  <section class="card"><div class="card-h"><div class="ttl">${i3d('folder', 32)}<div><h2>Your campaigns, one by one</h2><p>${camps.length} ${pl(camps.length, 'campaign', 'campaigns')}, most money first</p></div></div></div>
+    <div class="tbl-wrap camp-tbl"><table><thead><tr><th>Campaign</th><th>Spent</th><th>Conversions</th><th>Cost of each</th><th class="wide">Clicks</th><th class="wide">Times shown</th></tr></thead>
+    <tbody>${shown.map((x) => `<tr><td><b style="font-weight:500">${esc(x.campaign_name || x.campaign_id)}</b>${badge(x.campaign_status)}<span class="sub" style="display:block">${esc(plain(x.channel_type))}</span></td><td>${inr(x.spend, cur)}</td><td>${cnt(x.conversions)}</td><td>${each(x)}</td><td class="wide">${num(x.clicks)}</td><td class="wide">${num(x.impressions)}</td></tr>`).join('')}</tbody></table></div>
+    <div class="camp-cards">${shown.map((x) => `<div class="mcard"><div class="mh"><b>${esc(x.campaign_name || x.campaign_id)}</b>${badge(x.campaign_status)}</div><div class="mgrid three"><div><span>Spent</span><b>${inr(x.spend, cur)}</b></div><div><span>Conversions</span><b>${cnt(x.conversions)}</b></div><div><span>Cost of each</span><b>${each(x)}</b></div></div></div>`).join('')}</div>
+    ${camps.length > 5 ? `<button class="btn btn-ghost btn-sm press more-btn no-print" data-more aria-expanded="${state.more}">${state.more ? 'Show top 5' : `Show all ${camps.length} campaigns`}</button>` : ''}</section>
+  <button class="btn btn-ghost press phone-only no-print" data-print>${ph('printer')} Print or save as PDF</button>`);
+}
 function loadSocial() {
   const R = rangeInfo();
   if (state.apiAccts === undefined) listApiAccounts().then((r) => { state.apiAccts = r; if (state.view === 'social') loadSocial(); render(); }).catch(() => { state.apiAccts = null; render(); });
@@ -1968,18 +2074,18 @@ function restoreFocus(sel?: string) {
 // Browser Back/Forward: one history entry per screen (view + client + account).
 let navKey = '', restoring = false;
 function trackHistory() {
-  const k = `${state.view}|${state.clientId ?? ''}|${state.accountId ?? ''}|${state.view === 'social' ? state.socSel ?? '' : ''}|${state.present}`;
+  const k = `${state.view}|${state.clientId ?? ''}|${state.accountId ?? ''}|${state.view === 'social' ? state.socSel ?? '' : state.view === 'google' ? state.gSel ?? '' : ''}|${state.present}`;
   if (k === navKey) return;
-  const st = { v: state.view, c: state.clientId, a: state.accountId, s: state.socSel, p: state.present };
+  const st = { v: state.view, c: state.clientId, a: state.accountId, s: state.socSel, g: state.gSel, p: state.present };
   if (!restoring) { if (navKey) history.pushState(st, ''); else history.replaceState(st, ''); }
   navKey = k;
 }
 window.addEventListener('popstate', (e) => {
   const st = e.state;
   if (!st || state.screen !== 'app') return;
-  if (state.present && !st.p) { history.pushState({ v: state.view, c: state.clientId, a: state.accountId, s: state.socSel, p: true }, ''); return; } // only Exit leaves the client view
+  if (state.present && !st.p) { history.pushState({ v: state.view, c: state.clientId, a: state.accountId, s: state.socSel, g: state.gSel, p: true }, ''); return; } // only Exit leaves the client view
   restoring = true; state.view = st.v; state.clientId = st.c; state.accountId = st.a;
-  state.socSel = st.s ?? null; state.present = !!st.p && isAdmin();
+  state.socSel = st.s ?? null; state.gSel = st.g ?? null; state.present = !!st.p && isAdmin();
   render(); restoring = false; toTop(); afterNavigate();
 });
 // The element that has the focus, as a selector that finds the same element after the page is drawn again.
@@ -1990,17 +2096,17 @@ function focusKey(): string | undefined {
   const at = [...el.attributes].filter((x) => x.name.startsWith('data-')).map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join('');
   return at ? el.tagName.toLowerCase() + at : undefined;
 }
-const TITLES: Record<string, string> = { home: 'Home', meta: 'Meta Ads', apimeta: 'Meta Ads', client: 'Ads', social: 'Social', access: 'Clients & access', settings: 'Settings' };
+const TITLES: Record<string, string> = { home: 'Home', meta: 'Meta Ads', apimeta: 'Meta Ads', client: 'Ads', social: 'Social', google: 'Google Ads', access: 'Clients & access', settings: 'Settings' };
 function render(keepFocus?: string) {
   if (state.screen === 'boot') { root.innerHTML = splash(); return; }
   if (state.screen === 'setpw') { root.innerHTML = viewSetPw(); restoreFocus(keepFocus); return; }
   if (state.screen === 'login') { document.title = 'Sign in · TSM'; root.innerHTML = viewLogin(); bindParallax(); restoreFocus(keepFocus); return; }
-  if (!isAdmin() && !['client', 'settings', ...(apiOnly ? ['social'] : [])].includes(state.view)) state.view = 'client';
-  if (state.present && !['client', 'social'].includes(state.view)) state.present = false;
+  if (!isAdmin() && !['client', 'settings', ...(apiOnly ? ['social', 'google'] : [])].includes(state.view)) state.view = 'client';
+  if (state.present && !['client', 'social', 'google'].includes(state.view)) state.present = false;
   const samePage = navKey;
   trackHistory();
   document.title = `${TITLES[state.view] || 'Dashboard'} · TSM Client Portal`;
-  const views: Record<string, () => string> = { apimeta: viewApiMeta, social: viewSocial, home: viewHome, meta: viewMeta, access: viewAccess, settings: viewSettings, client: viewClient };
+  const views: Record<string, () => string> = { apimeta: viewApiMeta, social: viewSocial, google: viewGoogle, home: viewHome, meta: viewMeta, access: viewAccess, settings: viewSettings, client: viewClient };
   const v = state.bootError && state.view !== 'settings' ? bootErrorView : (views[state.view] || viewClient);
   const box = root.querySelector<HTMLElement>('[data-keepscroll]'), at = box?.scrollTop, boxId = box?.dataset.keepscroll;
   // Drawing again must not lose the reader's place: scroll position, focus, and dates typed into the open picker are put back.
@@ -2014,7 +2120,7 @@ function render(keepFocus?: string) {
     if (panel.querySelector('[data-loading]')) panel.style.minHeight = `${oldH}px`; // the page keeps its height while new dates load
     if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y);
   }
-  if (state.view === 'client') bindTrend();
+  if (['client', 'google'].includes(state.view)) bindTrend();
   if (state.view === 'social') bindOrg();
   restoreFocus(had);
 }
@@ -2128,6 +2234,7 @@ function applyRange(where: string) {
   state.dateOpen = null;
   document.body.classList.remove('sheet-open');
   if (state.view === 'social' && apiOnly) loadSocial();
+  if (state.view === 'google') loadGoogle();
   render();
   (document.querySelector(`[data-date="${where}"]`) as HTMLElement)?.focus({ preventScroll: true });
   say('Loading numbers');
@@ -2167,6 +2274,7 @@ function afterNavigate() {
   if (state.view === 'settings' && isAdmin()) ensureSync();
   if (state.view === 'apimeta' && isAdmin() && state.apiAccts === undefined) listApiAccounts().then((r) => { state.apiAccts = r; render(); }).catch(() => { state.apiAccts = null; render(); });
   if (state.view === 'social') loadSocial();
+  if (state.view === 'google') loadGoogle();
   ensureData();
 }
 async function ensurePeople(force = false) {
@@ -2192,7 +2300,8 @@ async function reloadNumbers() {
     const accounts = await listAccounts();
     if (accounts.length) { state.accounts = accounts; state.groupAccts = listGroupAccounts(accounts); }
   } catch { return; } // offline: keep what is on screen
-  rowCache.clear(); state.orgTotals = {}; state.orgPosts = {}; state.acctPosts = {}; state.orgDays = {}; state.recent = {}; state.monthsErr = {};
+  rowCache.clear(); state.orgTotals = {}; state.orgPosts = {}; state.acctPosts = {}; state.orgDays = {}; state.recent = {}; state.monthsErr = {}; state.gData = {}; state.gAccts = undefined;
+  loadGoogle();
   if (state.view === 'social') loadSocial();
   await ensureData(true);
 }
@@ -2364,6 +2473,7 @@ async function doStartSession(me: Me) {
   state.people = null;
   state.screen = 'app';
   render();
+  loadGoogle(); // the account list decides whether the menu shows Google Ads
   void ensureData(); // Social loads when it is opened: loading it here slowed the first page for everyone
 }
 function endSession(message = '') {
@@ -2389,7 +2499,7 @@ function endSession(message = '') {
   rowCache.clear();
   inflight.clear();
   // Nothing from this person may show to the next one who signs in here.
-  state.apiAccts = undefined; state.orgTotals = {}; state.orgPosts = {}; state.acctPosts = {}; state.orgDays = {}; state.orgLinks = undefined; state.orgLost = undefined; state.socSel = null;
+  state.apiAccts = undefined; state.orgTotals = {}; state.orgPosts = {}; state.acctPosts = {}; state.orgDays = {}; state.orgLinks = undefined; state.orgLost = undefined; state.socSel = null; state.gAccts = undefined; state.gSel = null; state.gData = {};
   render();
 }
 // getMe, but a signed-in user with no profile is signed out first, so a reload does not loop on the same error.
@@ -2580,7 +2690,10 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (d.side) { setSide(d.side === 'open'); return; }
-  if (d.go) { if (d.go === 'meta' && !isAdmin()) return; navigate(d.go); return; }
+  if (d.go) { if (d.go === 'meta' && !isAdmin()) return; if (d.go === 'google') state.gSel = null; navigate(d.go); return; }
+  if (d.gopen) { state.gSel = d.gopen; state.more = false; loadGoogle(); render(); toTop(); return; }
+  if (d.gback !== undefined) { state.gSel = null; loadGoogle(); render(); toTop(); return; }
+  if (d.gretry !== undefined) { state.gAccts = undefined; state.gData = {}; loadGoogle(); render(); return; }
   if (d.toggle === 'meta') { state.metaOpen = !state.metaOpen; render('[data-toggle="meta"]'); return; }
   if (d.toggle === 'proj') {
     if (rail() && isAdmin()) { navigate('meta'); return; }
@@ -2794,6 +2907,12 @@ document.addEventListener('change', async (e) => {
       .catch((e) => { toast(errMsg(e), 'error'); refreshModal(); });
     return;
   }
+  if (t.matches('[data-glink]')) {
+    const v = (t as HTMLSelectElement).value;
+    setGoogleLink((t as HTMLSelectElement).dataset.glink!, v || null).then(async () => { state.gAccts = await listGoogle(); toast(v ? 'Linked' : 'Link removed'); })
+      .catch((e) => toast(errMsg(e), 'error')).finally(() => render());
+    return;
+  }
   if (t.matches('[data-orglink]')) {
     const [pf, id] = (t as HTMLSelectElement).dataset.orglink!.split('|');
     const v = (t as HTMLSelectElement).value;
@@ -2904,13 +3023,14 @@ document.addEventListener('focusin', (e) => {
 // Printing shows every campaign and every account, in light colours, and names the file after the client.
 let printing: { more: boolean; title: string; theme: string; open: number[] } | null = null;
 window.addEventListener('beforeprint', () => {
-  if (printing || state.screen !== 'app' || !['client', 'social'].includes(state.view)) return;
+  if (printing || state.screen !== 'app' || !['client', 'social', 'google'].includes(state.view)) return;
   const all = () => [...document.querySelectorAll('main details')] as HTMLDetailsElement[];
   printing = { more: state.more, title: document.title, theme: document.documentElement.dataset.theme || 'light', open: all().flatMap((x, i) => (x.open ? [i] : [])) };
   state.more = true; applyTheme('light'); render();
   all().filter((x) => x.classList.contains('pays-d')).forEach((x) => { x.open = true; });
-  const who = isAdmin() && !(state.view === 'social' && !state.present) ? clientInfo(state.clientId).name : isAdmin() ? 'All pages' : clientInfo(state.clientId).name;
-  document.title = `${who} - ${state.view === 'social' ? 'Social' : 'Meta Ads'} report - ${rangeInfo().label}`;
+  const g = state.view === 'google' && isAdmin() ? googleSel() : null;
+  const who = g ? (g.client_id ? clientInfo(g.client_id).name : g.name) : isAdmin() && state.view !== 'client' && !state.present ? (state.view === 'google' ? 'All accounts' : 'All pages') : clientInfo(state.clientId).name;
+  document.title = `${who} - ${state.view === 'social' ? 'Social' : state.view === 'google' ? 'Google Ads' : 'Meta Ads'} report - ${rangeInfo().label}`;
 });
 window.addEventListener('afterprint', () => {
   if (!printing) return;
