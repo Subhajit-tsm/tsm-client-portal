@@ -180,6 +180,38 @@ export function daysToRead(start, stop, stored, redo = 7) {
   return out;
 }
 
+// The part of an Instagram total that came from ads: total_value split by media_product_type -> {metric: value}.
+// No entry when Meta gave a total but no split: unknown is not the same as 0.
+export function igAdValues(data) {
+  const out = {};
+  for (const m of data ?? []) {
+    const total = m.total_value?.value, results = m.total_value?.breakdowns?.flatMap((b) => b.results ?? []) ?? [];
+    if (results.length) out[m.name] = results.filter((r) => r.dimension_values?.includes('AD')).reduce((s, r) => s + (Number(r.value) || 0), 0);
+    else if (total === 0) out[m.name] = 0;
+  }
+  return out;
+}
+
+// The part of a Page's daily views that came from ads: page_media_view split by is_from_ads -> [{date, value}].
+// A day is marked with the day after, like every Page number. Meta leaves out a part that is zero, so a day with only the
+// other part has 0 ad views, and a day with no part at all is not reported here.
+export function pageAdDays(data) {
+  const days = new Map();
+  for (const m of data ?? []) for (const v of m.values ?? []) {
+    if (!v.end_time) continue;
+    const date = addDays(v.end_time.slice(0, 10), -1);
+    const parts = v.value && typeof v.value === 'object' ? Object.entries(v.value) : [[v.is_from_ads, v.value]];
+    for (const [from, value] of parts) {
+      if (from === undefined || typeof value !== 'number') continue;
+      days.set(date, (days.get(date) ?? 0) + (/^(1|true)$/i.test(String(from)) ? value : 0));
+    }
+  }
+  return [...days].map(([date, value]) => ({ date, value }));
+}
+
+// The still picture of an Instagram post. A video has a thumbnail; a carousel that starts with a video has no still picture.
+export const igPicture = (p) => p.thumbnail_url ?? (p.media_url && !/\.mp4(\?|$)/.test(p.media_url) ? p.media_url : null);
+
 // IG total_value metrics (one number for a since..until span) -> {metric: value}.
 export function totalValues(data) {
   const out = {};
