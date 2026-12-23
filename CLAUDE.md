@@ -141,7 +141,7 @@ How the dashboard picks numbers (`src/data.ts`):
 ## Done
 
 - 23 Dec 2026: Social shows only the NUMBER of comments on a post. Reading comments was built and removed the same day by owner decision (privacy): do not save or show what people wrote, or who wrote it.
-  Migration `0032_post_comments.sql` added the column, `0033_drop_post_comments.sql` drops it with everything saved (NOT APPLIED yet).
+  Migration `0032_post_comments.sql` added the column, `0033_drop_post_comments.sql` dropped it with everything saved (APPLIED 23 Dec 2026, Sam approved).
   `dev` was merged into `main` on 23 Dec 2026 (d8904d9), so the schedule now runs the new sync. The live site was not deployed.
 - 23 Dec 2026 (branch `feat/organic-posts-only`): Organic shows ONLY posts, by owner decision: Views, Reach and Interactions are the sum of the posts published in the chosen dates, without ads. This replaces the daily account numbers and the "Ads included" wording described below; the sync still saves those, the portal no longer reads them.
   Rules in `src/social-rules.ts` and migration `0030_post_totals.sql` (function `api_organic_post_totals`): keep both the same. Instagram post numbers never include ads (Meta docs). Facebook post views do: the sync saves the ad part as `metrics.post_media_view_ads`.
