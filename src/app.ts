@@ -1224,7 +1224,7 @@ function smooth(p: number[][]) {
   return d;
 }
 // Drawn at the card's real width in pixels, so text and line keep their size on any screen.
-const TG = { H: 200, L: 48, R: 14, T: 22, B: 26 };
+const TG = { H: 200, L: 56, R: 14, T: 22, B: 26 };
 let trendW = 640;
 const perMille = (t: any) => (t.impr > 0 ? t.spend / t.impr * 1000 : null);
 // What the client page counts: leads, chats and so on, or views when no campaign was bought for those.
