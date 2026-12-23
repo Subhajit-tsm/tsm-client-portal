@@ -1172,8 +1172,8 @@ function viewClient() {
   const data = daysFor(d.cur);
   const series = trendOf(data);
   const late = data.length && data[0].date > R.fromS ? `Data starts ${fmtD(data[0].d)}` : esc(R.label);
-  const onGraph = kindRows.filter((k: any) => k === main || (k.key !== 'result' && k.results > 0));
-  const graphSel = onGraph.length > 1 || (views && onGraph.length) ? `<label class="acct-select no-print"><span class="sr">Result on the graph</span><select data-graphkind>${views ? '<option value="">Times shown</option>' : ''}${onGraph.map((k: any) => `<option value="${k.key}" ${graphKindOf(kindRows)?.key === k.key ? 'selected' : ''}>${esc(cap(k.plural))}</option>`).join('')}</select>${ph('caret-down')}</label>` : '';
+  const onGraph = kindRows.filter((k: any) => k.key !== 'result' && k.results > 0);
+  const graphSel = onGraph.length > 1 || (views && onGraph.length) ? `<label class="acct-select no-print"><span class="sr">Result on the graph</span><select data-graphkind><option value="">All ads</option>${onGraph.map((k: any) => `<option value="${k.key}" ${state.graphKind === k.key ? 'selected' : ''}>${esc(cap(k.plural))}</option>`).join('')}</select>${ph('caret-down')}</label>` : '';
   const trend = `<section class="card"><div class="card-h"><div class="ttl"><div><h2>${series.weekly ? 'Week by week' : 'Day by day'}<span class="print-in">: ${esc(state.metric === 'spend' ? 'money spent' : state.metric === 'cpl' ? `cost per ${n.s}` : n.p)}</span></h2><p>${late}${series.weekly && graphKindOf(kindRows)?.nonAdditive ? '. Reach is added up day by day' : ''}<span class="touch-only">. Tap the graph to read a day</span></p></div></div>${graphSel}
       <div class="seg no-print" role="group" aria-label="What the graph shows">${[['leads', n.P], ['spend', 'Spent'], ['cpl', 'Cost per ' + n.s]].map(([k, l]) => `<button class="press" data-metric="${k}" aria-pressed="${state.metric === k}">${l}</button>`).join('')}</div></div>
       ${!isDemo() && !dailyMode() && data.length <= 1 ? '<p class="empty-note">The graph appears once daily data is synced</p>' : series.rows.length ? `<div class="trend">${trendSVG(series, cur, n)}</div>` : `<p class="empty-note">No ${esc(n.p)} on these days yet, so there is no cost to show.</p>`}</section>`;
@@ -1228,20 +1228,26 @@ const TG = { H: 200, L: 48, R: 14, T: 22, B: 26 };
 let trendW = 640;
 const perMille = (t: any) => (t.impr > 0 ? t.spend / t.impr * 1000 : null);
 // What the client page counts: leads, chats and so on, or views when no campaign was bought for those.
-const nounOf = (rows: DailyRow[]) => { const ks = kindsOf(rows), m = graphKindOf(ks); return !m && viewsOnly(ks) ? { s: '1,000 views', p: 'views', P: 'Views', icon: 'chart' } : nounFor(m ? [m] : []); };
-// The result on the graph: the one picked, else the main one.
+const nounOf = (rows: DailyRow[]) => { const ks = kindsOf(rows), m = graphKindOf(ks); return !m && viewsOnly(ks) ? { s: '1,000 views', p: 'views', P: 'Views', icon: 'chart' } : { ...nounFor(m ? [m] : []), ...(m?.nonAdditive ? { s: '1,000 views' } : {}) }; };
+// The result on the graph: the one picked in the menu, else the main one.
 const graphKindOf = (ks: any[]) => ks.find((k) => k.key === state.graphKind && k.results > 0) ?? mainKind(ks);
 function daysFor(rows: DailyRow[]) {
   const days = dayAgg(rows), ks = kindsOf(rows), m = graphKindOf(ks);
-  if (m) { // the same result as the first card unless another one is picked, with all money spent
-    const main = new Map<string, any>(); // summed here, because dayAgg leaves out visits, reach and views
+  if (m) {
+    const own = new Map<string, any>(); // summed here, because dayAgg leaves out visits, reach and views
     for (const r of rows) {
       if (resultKind(r.result_action).key !== m.key) continue;
-      const y = main.get(r.date) ?? { results: 0, spend: 0 };
-      y.results += Number(r.results) || 0; y.spend += Number(r.spend) || 0;
-      main.set(r.date, y);
+      const y = own.get(r.date) ?? { results: 0, spend: 0, impr: 0 };
+      y.results += Number(r.results) || 0; y.spend += Number(r.spend) || 0; y.impr += Number(r.impressions) || 0;
+      own.set(r.date, y);
     }
-    return days.map((x) => { const y: any = main.get(x.date); return { ...x, results: y?.results ?? 0, spendR: y?.spend ?? 0, cpr: y?.results > 0 ? y.spend / y.results : null }; });
+    const all = m.key !== state.graphKind || !m.results; // "All ads": the main result with all money spent, as on the cards
+    return days.map((x) => {
+      const y = own.get(x.date) ?? { results: 0, spend: 0, impr: 0 };
+      // One person reached costs a few paise, so reach shows the cost per 1,000 views, as everywhere else on the page.
+      const spendR = m.nonAdditive ? y.spend * 1000 : y.spend, per = m.nonAdditive ? y.impr : y.results;
+      return { ...x, spend: all ? x.spend : y.spend, results: y.results, spendR, per, cpr: per > 0 ? spendR / per : null };
+    });
   }
   return viewsOnly(ks) ? days.map((x) => ({ ...x, results: x.impr, spendR: x.spend * 1000, cpr: x.impr > 0 ? x.spend * 1000 / x.impr : null })) : days;
 }
@@ -1254,17 +1260,17 @@ function trendOf(data: any[]) {
     const m = new Map<number, any>();
     for (const x of data) {
       const k = Math.floor(daysBetween(x.d, last) / 7);
-      const w = m.get(k) || { d: addDays(last, -7 * k), spend: 0, results: 0, spendR: 0 };
-      w.spend += x.spend; w.results += x.results; w.spendR += x.spendR; m.set(k, w);
+      const w = m.get(k) || { d: addDays(last, -7 * k), spend: 0, results: 0, spendR: 0, per: 0 };
+      w.spend += x.spend; w.results += x.results; w.spendR += x.spendR; w.per += x.per ?? x.results; m.set(k, w);
     }
     const full = Math.floor((daysBetween(data[0].d, last) + 1) / 7);
-    rows = [...m.entries()].filter(([k]) => k < full).sort((a, b) => b[0] - a[0]).map(([, w]) => ({ ...w, cpr: w.results > 0 ? w.spendR / w.results : null }));
+    rows = [...m.entries()].filter(([k]) => k < full).sort((a, b) => b[0] - a[0]).map(([, w]) => ({ ...w, cpr: w.per > 0 ? w.spendR / w.per : null }));
   }
   return { weekly, rows: state.metric === 'cpl' ? rows.filter((x) => x.cpr != null) : rows };
 }
 // Round axis top: 1, 2, 2.5 or 5 times a power of ten, split in two.
 function niceTop(v: number, whole: boolean) {
-  const half = Math.max(v / 2, whole ? 1 : 0.5), p = 10 ** Math.floor(Math.log10(half));
+  const half = Math.max(v / 2, whole ? 1 : 0.01), p = 10 ** Math.floor(Math.log10(half));
   const unit = [1, 2, 2.5, 5, 10].map((k) => k * p).find((u) => u >= half && (!whole || Number.isInteger(u)))!;
   return unit * 2;
 }
@@ -1278,7 +1284,7 @@ function trendGeo(rows: any[]) {
   return { W, vals, top, pts };
 }
 const trendVals = (data: any[], m: string) => data.map((x) => (m === 'spend' ? x.spend : m === 'cpl' ? x.cpr : x.results));
-const axisLabel = (v: number, m: string, cur: string) => (m === 'leads' ? (v >= 10000 ? compact(v) : num(v)) : cur === 'INR' ? '₹' + compact(v) : cur + ' ' + compact(v));
+const axisLabel = (v: number, m: string, cur: string) => (m === 'leads' ? (v >= 10000 ? compact(v) : num(v)) : (cur === 'INR' ? '₹' : cur + ' ') + (v < 10 ? +v.toFixed(3) : compact(v)));
 // One point's value as the tooltip and the text table show it.
 const trendValue = (v: number, m: string, cur: string, n: any) => (m === 'leads' ? (n.dec ? cnt(v) : num(v)) + ' ' + n.p : m === 'cpl' ? inr2(v, cur) : inr(v, cur));
 function trendSVG({ rows, weekly }: { rows: any[]; weekly: boolean }, cur: string, n: any) {
@@ -2951,7 +2957,7 @@ document.addEventListener('change', async (e) => {
     return;
   }
   if (t.matches('[data-campgoal]')) { state.campGoal = (t as HTMLSelectElement).value; state.campFilter = 'all'; render('[data-campgoal]'); return; }
-  if (t.matches('[data-graphkind]')) { state.graphKind = (t as HTMLSelectElement).value; if (state.metric === 'spend') state.metric = 'leads'; render('[data-graphkind]'); return; }
+  if (t.matches('[data-graphkind]')) { state.graphKind = (t as HTMLSelectElement).value; render('[data-graphkind]'); return; }
   if (t.matches('[data-acctsel]')) {
     setAccount((t as HTMLSelectElement).value);
     if (state.present) try { sessionStorage.setItem('tsm.present', JSON.stringify([state.clientId, state.accountId])); } catch { /* private mode */ }

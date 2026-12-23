@@ -41,6 +41,13 @@ add('each kind of result stands on its own, and the list and the graph follow th
   assert.equal(await p.locator('[data-metric=leads]').innerText(), 'Profile visits');
   const days = (await p.locator('.trend .sr td:last-child').allTextContents()).map((x) => Number(x.replace(/\D/g, '')));
   assert.equal(days.reduce((a, b) => a + b, 0), Number(card.match(/([\d,]+)\s+profile visits/)[1].replace(/,/g, '')), 'the graph and the card differ');
+  await tap(p, '[data-metric=spend]');
+  const paid = (await p.locator('.trend .sr td:last-child').allTextContents()).reduce((a, x) => a + Number(x.replace(/\D/g, '')), 0);
+  const own = Number(card.match(/profile visits\s+₹([\d,]+) spent/)[1].replace(/,/g, ''));
+  assert.ok(Math.abs(paid - own) <= 31, `the graph shows ₹${paid}, the card ₹${own}`); // each day is rounded to a rupee
+  await p.locator('[data-graphkind]').selectOption('reach'); await tap(p, '[data-metric=cpl]');
+  const axis = await p.locator('.trend svg .axis[text-anchor=end]').allTextContents();
+  assert.equal(new Set(axis.slice(0, 3)).size, 3, `the scale repeats: ${axis}`);
   assert.match(await p.locator('main .kpi').first().innerText(), /Leads/, 'the first card changed with the graph');
 });
 add('Google Ads: the cards, graph and campaigns work', ['phone 390', 'iPad 768', 'laptop'], 'client', async (p) => {
