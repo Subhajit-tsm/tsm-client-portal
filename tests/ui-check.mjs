@@ -96,8 +96,9 @@ add('a tapped day stays readable on the graph', TOUCH, 'client', async (p) => {
   assert.ok(await p.locator('.trend .tip.show').isVisible());
 });
 add('a page keeps its place when something is pressed', ['phone 390', 'iPad 820', 'desktop'], 'client', async (p) => {
-  await p.evaluate(() => scrollTo(0, 500)); await tap(p, '[data-metric=spend]');
-  assert.ok(Math.abs(await p.evaluate(() => scrollY) - 500) < 260, 'the page jumped');
+  await p.evaluate(() => document.querySelector('[data-metric=spend]').scrollIntoView({ block: 'center' })); await p.waitForTimeout(200);
+  const before = await p.evaluate(() => scrollY); assert.ok(before > 0); await tap(p, '[data-metric=spend]');
+  const moved = Math.abs(await p.evaluate(() => scrollY) - before); assert.ok(moved < 5, `the page jumped ${moved}px`);
   assert.equal(await p.evaluate(() => document.activeElement?.dataset.metric), 'spend', 'focus was lost');
 });
 add('posts are boxes side by side, two on a phone, three on an iPad, four on a laptop', ALL, 'client', async (p, n) => {
