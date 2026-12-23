@@ -146,7 +146,8 @@ const TESTS = {
     assert.match(await text(p), /Camp a1/);
     const q = await c.newPage(); const s = session('ben');
     await q.goto(`https://app.test/#access_token=${s.access_token}&refresh_token=r&expires_in=36000&expires_at=${s.expires_at}&token_type=bearer&type=recovery`);
-    await q.waitForSelector('#np1'); await p.bringToFront(); await wake(p, 0);
+    await q.waitForSelector('#np1'); await p.bringToFront();
+    await wake(p, 0).catch((e) => { if (!/context was destroyed/.test(e.message)) throw e; }); // the page may already be reloading itself for the new login
     await p.waitForFunction(() => /User ben/.test(document.body.innerText) && document.querySelector('main .kpis'), null, { timeout: 15000 });
     assert.doesNotMatch(await text(p, 'body'), /Alpha|Beta|Camp a1|Camp b1/);
   },
