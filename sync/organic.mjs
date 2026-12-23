@@ -129,7 +129,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     for (let from = 0; ; from += 1000) {
       const { data, error } = await db.from('api_organic_posts').select(`post_id,created_at,metrics${comments ? ',comment_list' : ''}`).eq('platform', o.platform).eq('object_id', o.object_id).range(from, from + 999);
       if (error || !data?.length) break;
-      for (const r of data) if (r.created_at < cutoff && INSIGHT_KEYS.some((k) => r.metrics && k in r.metrics) && !('post_media_view' in r.metrics && !('post_media_view_ads' in r.metrics))) done.set(r.post_id, r.comment_list != null);
+      for (const r of data) if (r.created_at < cutoff && INSIGHT_KEYS.some((k) => r.metrics && k in r.metrics) && !('post_media_view' in r.metrics && !('post_media_view_ads' in r.metrics))) done.set(r.post_id, r.comment_list != null && !(r.comment_list.length === 0 && r.metrics.comments > 0)); // Meta sent nothing for a post that has comments: ask again
       if (data.length < 1000) break;
     }
     return done;
@@ -145,6 +145,11 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   // Comments need migration 0032.
   const comments = !db || !(await db.from('api_organic_posts').select('comment_list').limit(1)).error;
   const commentsMissed = new Map(); // Meta's message -> number of posts
+  const fbTalk = { posts: 0, empty: 0, tried: 0, helped: 0 }; // Facebook posts with comments, and how many came back without any
+  if (comments) { // names of permissions only, never the token or the app
+    const have = await graph('me/permissions').then((l) => new Set(l.filter((x) => x.status === 'granted').map((x) => x.permission)), () => null);
+    console.log(`organic: comment permissions: ${!have?.size ? 'Meta did not list them' : ['pages_read_engagement', 'pages_read_user_content', 'instagram_manage_comments'].map((x) => `${x} ${have.has(x) ? 'yes' : 'NO'}`).join(', ')}`);
+  }
   const results = await pool(todo, CONCURRENCY, async (o) => {
     const t0 = Date.now();
     const daily = [];
@@ -192,6 +197,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   if (noAccess) console.log(`organic: ${noAccess} account(s) without permission (shown as No access in the portal)`);
   if (postsDenied.length) console.log(`organic: posts skipped for ${postsDenied.length} account(s), token lacks pages_read_user_content: ${postsDenied.join(', ')}`);
   for (const [msg, n] of commentsMissed) console.log(`organic: comments not read for ${n} post(s): ${msg}`);
+  if (fbTalk.posts) console.log(`organic: Facebook comments: ${fbTalk.posts} post(s) have some, ${fbTalk.empty} came back empty; asked ${fbTalk.tried} of those another way, ${fbTalk.helped} then had comments`);
   if (bad.size) console.log(`organic metrics Meta rejected (retired or not valid here): ${[...bad].join(', ')}`);
   const sample = new Map(); // one message per scope is enough to see the reason
   for (const [k, msg] of firstError) { const sc = k.split(':').slice(0, -1).join(':'); if (!sample.has(sc)) sample.set(sc, `${k}: ${msg}`); }
@@ -316,12 +322,24 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   async function saveComments(o, posts) {
     const params = o.platform === 'facebook' ? { fields: 'message,created_time,from{name}', order: 'reverse_chronological', limit: '50' } : { fields: 'text,timestamp,username', limit: '50' };
     let denied = null;
+    const ask = async (p, params) => commentRows((await graphOne(`${p.post_id}/comments`, params, o.token).catch((e) => {
+      if (e.code === 10 || (e.code >= 200 && e.code < 300)) denied = e;
+      throw e;
+    })).data);
     const read = await pool(posts, 4, async (p) => {
       if (denied) throw denied;
-      const list = p.metrics.comments ? commentRows((await graphOne(`${p.post_id}/comments`, params, o.token).catch((e) => {
-        if (e.code === 10 || (e.code >= 200 && e.code < 300)) denied = e;
-        throw e;
-      })).data) : [];
+      let list = p.metrics.comments ? await ask(p, params) : [];
+      if (o.platform === 'facebook' && p.metrics.comments) {
+        fbTalk.posts++;
+        if (!list.length) {
+          fbTalk.empty++;
+          if (fbTalk.tried < 10 || fbTalk.helped) { // ten tries show whether the question or the access is the problem
+            fbTalk.tried++;
+            list = await ask(p, { fields: 'message,created_time', filter: 'stream', limit: '50' });
+            if (list.length) fbTalk.helped++;
+          }
+        }
+      }
       if (p.metrics.comments) note(`${o.platform} comments: ${list.length ? `read, ${list.some((c) => c.by) ? 'with' : 'without'} names, ${list.some((c) => c.text) ? 'with' : 'without'} text` : 'Meta sent an empty list'}`);
       return { platform: o.platform, post_id: p.post_id, object_id: o.object_id, created_at: p.created_at, comment_list: list };
     });
