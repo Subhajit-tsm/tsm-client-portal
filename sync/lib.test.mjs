@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { daysToRead, pickResult, resultOf, logId, windows, addDays, dayIn, toRow, rangeFor, pool, throttleDelay, chunks, spendIn, flattenDaily, totalValues, lifetimeValues, pageAdDays, postAdViews } from './lib.mjs';
+import { hasData, daysToRead, pickResult, resultOf, logId, windows, addDays, dayIn, toRow, rangeFor, pool, throttleDelay, chunks, spendIn, flattenDaily, totalValues, lifetimeValues, pageAdDays, postAdViews } from './lib.mjs';
 
 test('rangeFor matches the dashboard presets and never passes yesterday', () => {
   const y = '2026-12-16';
@@ -57,6 +57,16 @@ test('the default attribution window is read, wherever it stands', () => {
   const values = [{ value: '9', attribution_windows: ['1d_click'] }, { value: '4', attribution_windows: ['default'] }];
   assert.equal(resultOf({ results: [{ indicator: 'actions:lead', values }] }).leads, 4);
 });
+test('only a day with nothing in it is skipped; a late lead without spend stays', () => {
+  const none = { spend: '0', impressions: '0', clicks: '0', results: [{ indicator: 'reach' }], objective: 'OUTCOME_AWARENESS', reach: '0' };
+  assert.equal(hasData(none), false);
+  assert.equal(hasData({}), false);
+  assert.equal(hasData({ ...none, spend: '0.01' }), true);
+  assert.equal(hasData({ ...none, impressions: '3' }), true);
+  assert.equal(hasData({ ...none, actions: [{ action_type: 'lead', value: '1' }] }), true);
+  assert.equal(hasData({ spend: '0', results: [{ indicator: 'actions:lead', values: [{ value: '1' }] }] }), true);
+});
+
 test('logs show only the end of an id', () => assert.equal(logId('1234567890'), '…7890'));
 
 test('windows are contiguous, at most 31 days, and cover the range', () => {
