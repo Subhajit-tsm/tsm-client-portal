@@ -10,7 +10,7 @@
 // every response's usage headers set the pause before the next call, so we slow down before Meta blocks us.
 // Secrets (env only, never in git): META_SYSTEM_TOKEN, META_BUSINESS_ID, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 import { createClient } from '@supabase/supabase-js';
-import { addDays, chunks, dayIn, GOAL_FIELDS, logId, pickResult, pool, rangeFor, spendIn, throttleDelay, toRow, windows } from './lib.mjs';
+import { hasData, addDays, chunks, dayIn, GOAL_FIELDS, logId, pickResult, pool, rangeFor, spendIn, throttleDelay, toRow, windows } from './lib.mjs';
 import { syncOrganic } from './organic.mjs';
 
 const {
@@ -177,7 +177,7 @@ async function syncAccount(a) {
 
   const flags = [];
   let notes = '';
-  let start, stop = yesterday, written = 0, retyped = 0; // retyped: campaign days where Meta's result differs from the old guess
+  let start, stop = yesterday, written = 0, empty = 0, retyped = 0; // retyped: campaign days where Meta's result differs from the old guess
   let status = new Map(); // campaign id -> effective_status, read by write()
   try {
     if (MODE === 'backfill') {
@@ -244,7 +244,9 @@ async function syncAccount(a) {
     await write(s, e, rows, Number(total[0]?.spend ?? 0));
   }
 
-  async function write(s, e, raw, expected) {
+  async function write(s, e, all, expected) {
+    const raw = all.filter(hasData);
+    empty += all.length - raw.length;
     const rows = raw.map((r) => toRow(r, status, a.currency));
     raw.forEach((r, i) => { if (pickResult(r.actions).result_action !== rows[i].result_action) retyped++; });
     if (db) {
@@ -259,7 +261,7 @@ async function syncAccount(a) {
   }
   async function finish(statusText) {
     const secs = Math.round((Date.now() - t0) / 1000);
-    console.log(`ads ${logId(id)}: ${statusText}, ${written} rows, ${retyped} with a corrected result type, ${start ?? '-'}..${stop ?? '-'}, ${secs} s${flags.length ? ' [' + flags.join(',') + ']' : ''}`);
+    console.log(`ads ${logId(id)}: ${statusText}, ${written} rows, ${empty} empty days skipped, ${retyped} with a corrected result type, ${start ?? '-'}..${stop ?? '-'}, ${secs} s${flags.length ? ' [' + flags.join(',') + ']' : ''}`);
     if (!db) return;
     await db.from('api_sync_runs').update({
       status: statusText, flags: [...new Set(flags)], notes: notes || `${written} rows`, finished_at: new Date().toISOString(),

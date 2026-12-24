@@ -40,6 +40,11 @@ export function resultOf(r) {
   return pickResult(r.actions);
 }
 
+// Meta's long-range reports send a row for every campaign on every day, also when it did not run; saving those would fill the
+// database. A day without spend or views can still hold a late lead, so a row is empty only when nothing at all is in it.
+export const hasData = (r) => [r.spend, r.impressions, r.clicks, r.inline_link_clicks].some((v) => Number(v) > 0)
+  || (r.actions ?? []).length > 0 || resultOf(r).leads > 0;
+
 // Sync logs are public with the repo: name an account by the end of its id, never by the client's name.
 export const logId = (id) => `…${String(id ?? '').slice(-4)}`;
 
