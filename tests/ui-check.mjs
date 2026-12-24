@@ -58,10 +58,10 @@ add('each kind of result has its card, and the graph and the list follow the car
 add('Google Ads: the cards, graph and campaigns work', ['phone 390', 'iPad 768', 'laptop'], 'client', async (p) => {
   await p.evaluate(() => document.querySelector('[data-go=google]').click()); await p.waitForTimeout(400);
   assert.equal(await p.locator('main .kpi').count(), 8); assert.ok(await p.locator('.trend svg').isVisible());
-  assert.match(await p.locator('main').innerText(), /People reached[^]*19,200/);
+  assert.match(await p.locator('main').innerText(), /Click rate[^]*4\.00%/);
   await tap(p, '[data-metric=spend]'); assert.equal(await p.locator('[data-metric=spend]').getAttribute('aria-pressed'), 'true');
   await tap(p, '[data-date=top]'); await tap(p, '#pop-top [data-preset="7d"]'); await p.waitForTimeout(300);
-  assert.match(await p.locator('main').innerText(), /4,480/);
+  assert.match(await p.locator('main .sub').first().innerText(), /complete up to yesterday/); assert.equal(await p.locator('main .kpi').count(), 8);
 });
 add('Google Ads: staff open an account and go back', ['phone 390', 'laptop'], 'staff', async (p) => {
   await p.evaluate(() => document.querySelector('[data-go=google]').click()); await p.waitForTimeout(400);

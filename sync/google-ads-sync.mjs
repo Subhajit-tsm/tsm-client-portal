@@ -54,14 +54,6 @@ async function syncAccount(a) {
         if (error) { status = 'partial'; notes.push(`${s}..${e}: ${error.message}`); }
       }
     }
-    for (const preset of ['last_7', 'last_30', 'this_month', 'last_month']) { // reach cannot be added up, so it is asked for per range
-      const [s, e] = rangeFor(preset, yesterday);
-      try {
-        const m = (await get('reach', s, e))[0]?.metrics, users = Number(m?.uniqueUsers ?? 0);
-        if (db) must(await db.from('google_reach').upsert({ customer_id: a.id, preset, date_start: s, date_stop: e, unique_users: users || null,
-          frequency: users ? m.averageImpressionFrequencyPerUser ?? null : null, synced_at: new Date().toISOString() }));
-      } catch (err) { status = 'partial'; notes.push(`reach ${preset}: ${err.message}`); }
-    }
   } catch (e) { status = 'failed'; notes.push(e.message); }
   // Database messages can hold amounts, so the public log gets the status only; the reasons are in google_sync_runs.notes.
   console.log(`${logId(a.id)}: ${status}, ${count} rows, ${start}..${stop}${notes.length ? `, ${notes.length} problem(s)` : ''}`);

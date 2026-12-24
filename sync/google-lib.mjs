@@ -83,7 +83,7 @@ export const QUERIES = {
   views: (s, e) => `SELECT campaign.id, segments.date, metrics.video_trueview_views FROM campaign ${between(s, e)}`,
   conversions: (s, e) => `SELECT campaign.id, segments.date, segments.conversion_action, segments.conversion_action_name,
     segments.conversion_action_category, metrics.conversions, metrics.conversions_value FROM campaign ${between(s, e)}`,
-  reach: (s, e) => `SELECT metrics.unique_users, metrics.average_impression_frequency_per_user FROM customer ${between(s, e)}`,
+  // Google gives unique people per campaign only, never for a whole account, and people cannot be added up: the portal shows no reach.
   reachByCampaign: (s, e) => `SELECT campaign.id, campaign.advertising_channel_type, metrics.unique_users FROM campaign ${between(s, e)}`,
 };
 

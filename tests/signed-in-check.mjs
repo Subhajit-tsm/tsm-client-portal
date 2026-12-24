@@ -93,7 +93,6 @@ function fakeServer(world) {
       return send(gs.filter((g) => g[2]).map(([customer_id, , client_id]) => ({ customer_id, client_id })));
     }
     if (t === 'google_sync_runs') return send(own ? [] : [{ customer_id: 'g1', finished_at: '2026-12-22T08:00:00Z', status: 'success' }]);
-    if (t === 'google_reach') return send([{ date_start: day(30), date_stop: day(1), unique_users: 4321, frequency: 2.5 }]);
     if (t === 'google_daily' || t === 'google_conversions_daily') {
       let x = GROWS.filter((y) => gs.some((g) => g[0] === y.customer_id)); const a = S.get('customer_id');
       if (t !== 'google_daily') x = x.filter((y) => y.conversions).map((y) => ({ ...y, action_id: '1', action_name: 'Form', category: 'SUBMIT_LEAD_FORM' }));
@@ -255,7 +254,7 @@ const TESTS = {
   },
   'Google Ads: a client sees only their own account, with every row counted': async () => {
     const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-go=google]'); const t = await text(p);
-    assert.match(t, /You spent ₹12,000 and got 15 conversions/); assert.match(t, /₹800/); assert.match(t, /4,321/); assert.match(t, /15\s*Lead forms/); // 40 campaigns x 30 days x Rs 10
+    assert.match(t, /You spent ₹12,000 and got 15 conversions/); assert.match(t, /₹800/); assert.match(t, /Click rate[^]*5\.00%/); assert.match(t, /15\s*Lead forms/); // 40 campaigns x 30 days x Rs 10
     assert.equal(await p.locator('.camp-tbl tbody tr').count(), 5); await go(p, '[data-more]'); assert.equal(await p.locator('.camp-tbl tbody tr').count(), 40);
     assert.doesNotMatch(await text(p, 'body'), /Echo|Loose/); assert.deepEqual(p.errs, []);
   },

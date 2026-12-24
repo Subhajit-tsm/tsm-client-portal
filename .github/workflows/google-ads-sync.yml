@@ -5,6 +5,9 @@ on:
   # schedule:
   #   - cron: '45 18 * * *'   # 12:15 am IST
   #   - cron: '45 6 * * *'    # 12:15 pm IST
+  push:
+    branches: [fix/google-ads-reach]
+    paths: [.github/workflows/google-ads-sync.yml]
   workflow_dispatch:
     inputs:
       range:

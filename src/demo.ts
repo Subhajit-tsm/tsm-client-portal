@@ -1,5 +1,5 @@
 import type { AdAccount, Client, DailyRow, GAccount, Me, Person, SyncRun } from './types'
-import type { GConv, GReach, GRow } from './google-rules'
+import type { GConv, GRow } from './google-rules'
 
 // DEMO data for the portal. Every client, account, person and number here is synthetic.
 // Deterministic: no Math.random, so the same inputs always render the same numbers.
@@ -284,7 +284,7 @@ const GCAMPS: [string, string, string, number][] = [['DEMO · Search, plywood de
 export function googleAccounts(): GAccount[] {
   return isAdminView() ? GOOGLE : GOOGLE.filter((g) => g.client_id && listClients().some((c) => c.id === g.client_id))
 }
-export function googleRows(from: string, to: string, id?: string): { rows: GRow[]; kinds: GConv[]; reach: GReach[] } {
+export function googleRows(from: string, to: string, id?: string): { rows: GRow[]; kinds: GConv[] } {
   const rows: GRow[] = [], kinds: GConv[] = []
   for (const a of googleAccounts().filter((g) => (!id || g.id === id) && g.at)) GCAMPS.forEach(([name, channel, status, base], c) => {
     for (let d = DEMO_DAYS - 1; d >= 0; d--) {
@@ -296,6 +296,5 @@ export function googleRows(from: string, to: string, id?: string): { rows: GRow[
       if (conversions) kinds.push({ action_id: String(c), action_name: 'DEMO', category: c ? 'PHONE_CALL_LEAD' : 'SUBMIT_LEAD_FORM', conversions, conversions_value: conversions * 1000 })
     }
   })
-  const days = (Date.parse(to) - Date.parse(from)) / 864e5 + 1
-  return { rows, kinds, reach: to === DEMO_END && (days === 7 || days === 30) ? [{ date_start: from, date_stop: to, unique_users: days * 640, frequency: 2.4 }] : [] }
+  return { rows, kinds }
 }

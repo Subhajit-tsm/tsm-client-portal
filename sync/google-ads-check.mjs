@@ -54,7 +54,6 @@ async function main() {
       return `${new Set(rows.map((r) => r.segments.conversionAction)).size} types`;
     });
     await check(at('video views'), async () => (sum(await get('views'), 'videoTrueviewViews') ? 'has views' : 'no views'));
-    await check(at('reach'), async () => (sum(await get('reach'), 'uniqueUsers') ? 'returned' : 'empty'));
     await check(at('reach by campaign'), async () => {
       const rows = await get('reachByCampaign');
       for (const r of rows) {

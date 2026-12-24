@@ -3,7 +3,7 @@ import { supabase, supabaseConfigured } from './supabase'
 import * as demo from './demo'
 import { fillKinds } from './fill-kinds'
 import { POST_KEYS, postNumbers, type Platform, type PostSum } from './social-rules'
-import type { GConv, GReach, GRow } from './google-rules'
+import type { GConv, GRow } from './google-rules'
 import { topIds, type Audience, type RangePost } from './ring-rules.ts'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -1428,8 +1428,8 @@ export async function listGoogle(): Promise<{ accounts: GAccount[]; first: strin
     return { id: x.customer_id, name: x.name || x.customer_id, currency: x.currency || 'INR', status: x.status ?? '', client_id: owner.get(x.customer_id) ?? null, at: run?.finished_at ?? null, ok: run ? run.status === 'success' : null }
   }) }
 }
-// Daily rows for a range: every account, or one account with its conversion types and reach as well.
-export async function getGoogle(from: string, to: string, id?: string): Promise<{ rows: GRow[]; kinds: GConv[]; reach: GReach[] }> {
+// Daily rows for a range: every account, or one account with its conversion types as well.
+export async function getGoogle(from: string, to: string, id?: string): Promise<{ rows: GRow[]; kinds: GConv[] }> {
   if (isDemo()) return demo.googleRows(from, to, id)
   const all = async (table: string, cols: string, order: string[]): Promise<Record<string, any>[]> => {
     const out: Record<string, any>[] = []
@@ -1445,13 +1445,11 @@ export async function getGoogle(from: string, to: string, id?: string): Promise<
     }
   }
   const key = ['customer_id', 'date', 'campaign_id']
-  const [rows, kinds, reach] = await Promise.all([
+  const [rows, kinds] = await Promise.all([
     all('google_daily', 'customer_id,date,campaign_id,campaign_name,campaign_status,channel_type,spend,impressions,clicks,conversions,conversions_value,video_views', key),
     id ? all('google_conversions_daily', 'action_id,action_name,category,conversions,conversions_value', [...key, 'action_id']) : [],
-    id ? db().from('google_reach').select('date_start,date_stop,unique_users,frequency').eq('customer_id', id) : { data: [], error: null },
   ])
-  if (reach.error) fail('Could not load reach', reach.error)
-  return { rows: rows as GRow[], kinds: kinds as GConv[], reach: (reach.data ?? []) as GReach[] }
+  return { rows: rows as GRow[], kinds: kinds as GConv[] }
 }
 export async function setGoogleLink(id: string, clientId: string | null): Promise<void> {
   if (isDemo()) throw demo.readOnlyError('Linking an account')

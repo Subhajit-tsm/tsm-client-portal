@@ -10,7 +10,7 @@ import {
 import { FIELD, biggest, canFilter, fieldsFor, filtered, followerParts, moves, percents, postParts, type Filters, type Metric } from './ring-rules.ts';
 import { drawRings, type Ring } from './ring-pie';
 import { googleOn, listGoogle, getGoogle, setGoogleLink } from './data';
-import { addUpG, googleCampaigns, googleDays, googleKinds, plain, reachFor } from './google-rules';
+import { addUpG, googleCampaigns, googleDays, googleKinds, plain } from './google-rules';
 import { parseFunds } from './data';
 import type { Me, AdAccount, Client, GAccount, DailyRow, SyncRun, Person, Role, RoleSettings } from './types';
 
@@ -1858,7 +1858,7 @@ function viewGoogle() {
       ${card('Clicks', 'chart', 't2', t.clicks, was.clicks, 'On your ads')}${card('Times shown', 'eye', 't3', t.impressions, was.impressions, 'Impressions')}</section>
     ${panelCard('people', `Accounts (${list.length})`, 'Most money first. Open one to see its campaigns.', `<div class="plist">${[...list].sort((x, y) => spentOf(y).spend - spentOf(x).spend).map((x) => { const s = spentOf(x); return prow({ title: esc(x.name), sub: `${staff ? `${esc(owner(x))} · ` : ''}${inr(s.spend, x.currency)} spent · ${cnt(s.conversions)} ${pl(s.conversions, 'conversion', 'conversions')}`, bar: one ? (s.spend / max) * 100 : undefined, lead: monoAv(x.name), right: staff && x.ok === false ? '<span class="badge care">Last update failed</span>' : ph('caret-right'), attrs: `data-gopen="${esc(x.id)}"` }); }).join('')}</div>`)}`);
   }
-  const cur = a.currency, cpr = (x: any) => (x.conversions > 0 ? x.spend / x.conversions : null), reach = reachFor(d.reach, R.fromS, R.toS), kinds = googleKinds(d.kinds);
+  const cur = a.currency, cpr = (x: any) => (x.conversions > 0 ? x.spend / x.conversions : null); const kinds = googleKinds(d.kinds);
   const status = staff ? `<div class="status-line">${i3d(a.ok === false ? 'sync' : 'done', 28)}<span>${a.at ? `<b>${a.ok ? 'Updated' : 'The last update failed,'} ${fmtDT(a.at)}.</b>` : '<b>No update recorded yet</b> for this account.'}</span></div>` : '';
   if (empty) return page(`${status}<section class="card"><p class="empty-note">No Google Ads activity in these dates.${G.last ? ' Pick other dates at the top.' : ''}</p></section>`);
   const story = summaryText({ who: isAdmin() && !state.present ? 'This client' : 'You', spent: inr(t.spend, cur), got: t.conversions > 0 ? [`${cnt(t.conversions)} ${pl(t.conversions, 'conversion', 'conversions')}`] : [], main: t.conversions > 0 ? { plural: 'conversions', one: 'conversion', change: dlt(t.conversions, was.conversions), costChange: dlt(cpr(t), cpr(was)) } : null, vs: vsThe() });
@@ -1867,14 +1867,14 @@ function viewGoogle() {
   const parts: [string, number, string][] = paid.slice(0, 3).map((x) => [x.campaign_name || x.campaign_id, x.spend, inr(x.spend, cur)]);
   const rest = paid.slice(3).reduce((s, x) => s + x.spend, 0);
   if (rest > 0) parts.push([`${paid.length - 3} other ${pl(paid.length - 3, 'campaign', 'campaigns')}`, rest, inr(rest, cur)]);
-  const each = (x: any) => (cpr(x) == null ? '—' : inr2(cpr(x), cur));
+  const rate = (x: any) => (x.impressions > 0 ? x.clicks / x.impressions : null), each = (x: any) => (cpr(x) == null ? '—' : inr2(cpr(x), cur));
   return page(`${status}<p class="summary">${esc(story)}</p><h2 class="sr">Key numbers</h2>
   <section class="kpis four" aria-label="Key numbers">${card('Conversions', 'c2l', '', t.conversions, was.conversions, 'What Google counted as results', { hero: 1 })}
     ${card('Money spent on ads', 'spend', 't1', t.spend, was.spend, 'What Google charged', { value: inr(t.spend, cur), was: inr(was.spend, cur), mode: 'neutral' })}
     ${kpi({ tone: 't2', label: 'Cost per conversion', hint: 'Lower is better', icon: 'cpl', value: each(t), delta: dlt(cpr(t), cpr(was)), was: each(was), mode: 'down' })}
     ${card('Clicks', 'chart', 't3', t.clicks, was.clicks, t.clicks ? `${inr2(t.spend / t.clicks, cur)} each` : 'On your ads')}</section>
-  <section class="kpis four" aria-label="Reach and views">${card('Times shown', 'eye', 't1', t.impressions, was.impressions, t.impressions ? `${pct(t.clicks / t.impressions)} were clicked` : 'Impressions')}
-    ${kpi({ tone: 't2', label: 'People reached', icon: 'reach', value: reach ? num(reach.unique_users) : '—', hint: reach ? (reach.frequency ? `Each saw an ad about ${cnt(Number(reach.frequency))} times` : 'Different people') : ['7d', '30d', 'tm', 'lm'].includes(state.preset) ? 'Google gave no reach for these dates' : 'Shown for last 7 or 30 days, this month and last month' })}
+  <section class="kpis four" aria-label="Views and value">${card('Times shown', 'eye', 't1', t.impressions, was.impressions, 'Impressions')}
+    ${kpi({ tone: 't2', label: 'Click rate', icon: 'ctr', hint: 'Clicks out of every 100 times shown', value: pct(rate(t)), delta: dlt(rate(t), rate(was)), was: pct(rate(was)) })}
     ${card('Video views', 'sparkles', 't3', t.video_views, was.video_views, 'On YouTube and partner sites')}
     ${t.conversions_value > 0 ? card('Value of conversions', 'funds', 't1', t.conversions_value, was.conversions_value, `${cnt(t.conversions_value / t.spend)} times the money spent`, { value: inr(t.conversions_value, cur), was: inr(was.conversions_value, cur) }) : kpi({ tone: 't1', label: 'Value of conversions', icon: 'funds', value: '—', hint: 'No value is set in Google Ads' })}</section>
   ${kinds.length ? `<section class="card types"><h2>Conversions by type</h2><div>${kinds.map((k) => `<div class="tline"><b>${cnt(k.conversions)}</b><span>${esc(k.label)}</span></div>`).join('')}</div></section>` : ''}

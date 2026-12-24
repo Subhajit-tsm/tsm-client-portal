@@ -2,7 +2,6 @@
 export interface GSum { spend: number; impressions: number; clicks: number; conversions: number; conversions_value: number; video_views: number }
 export interface GRow extends GSum { customer_id: string; date: string; campaign_id: string; campaign_name: string | null; campaign_status: string | null; channel_type: string | null }
 export interface GConv { action_id: string; action_name: string | null; category: string | null; conversions: number; conversions_value: number }
-export interface GReach { date_start: string; date_stop: string; unique_users: number | null; frequency: number | null }
 
 const KEYS = ['spend', 'impressions', 'clicks', 'conversions', 'conversions_value', 'video_views'] as const
 const none = (): GSum => ({ spend: 0, impressions: 0, clicks: 0, conversions: 0, conversions_value: 0, video_views: 0 })
@@ -40,6 +39,3 @@ export function googleKinds(rows: GConv[]): { label: string; conversions: number
   }
   return [...m.values()].filter((k) => k.conversions > 0).sort((a, b) => b.conversions - a.conversions)
 }
-
-// Reach counts people, so it exists only for the exact dates Google was asked about.
-export const reachFor = (list: GReach[], from: string, to: string): GReach | null => list.find((r) => r.date_start === from && r.date_stop === to && r.unique_users != null) ?? null
