@@ -1,8 +1,6 @@
 // What the Social page counts, in one place: the posts published in the chosen dates, added up, without ads.
 // Instagram's post numbers never include ads. Facebook's do when a post was boosted: the sync saves the ad part of its views as
 // post_media_view_ads. Meta gives no ad part for reach, likes, comments and shares, so a boosted post shows none of those.
-import type { OrgDay } from './org-buckets'
-
 export type Platform = 'facebook' | 'instagram'
 export type PostKey = 'views' | 'reach' | 'interactions'
 export const POST_KEYS: PostKey[] = ['views', 'reach', 'interactions']
@@ -34,9 +32,6 @@ export function addUp(rows: PostSum[]): PostTotal {
 // The same number for the period before, only when every post of both periods is counted.
 export const beforeOf = (now: PostTotal, was: PostTotal | null | undefined, k: PostKey): number | undefined =>
   (was && was.posts > 0 && now.posts > 0 && was[`${k}_n`] === was.posts && now[`${k}_n`] === now.posts ? was[k] ?? undefined : undefined)
-// Day lines as rows for the graph. A day without posts has no row, so it stays an empty slot.
-export const postDays = (rows: PostSum[]): OrgDay[] => rows.flatMap((r) => (['posts', ...POST_KEYS] as const)
-  .flatMap((metric) => (r.day && r[metric] != null ? [{ date: r.day, metric, value: r[metric]! }] : [])))
 // The smallest range of the sync that reaches back to a date, for reading its posts again.
 export const syncRange = (from: string, today: string): string => {
   const days = (Date.parse(today) - Date.parse(from)) / 864e5

@@ -127,6 +127,22 @@ add('social numbers are the posts added up, with no ad numbers', ['phone 390', '
   assert.deepEqual(cards, posts); assert.equal(blank, 2, 'the boosted post shows its reach or interactions');
   assert.doesNotMatch(await p.locator('main').innerText(), /ads (added|included)|views from ads|video views/i);
 });
+add('the ring pie: fields are picked, pressed and compared, and the page does not grow', ALL, 'client', async (p, n) => {
+  await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(400);
+  await p.evaluate(() => document.querySelector('[data-socopen=demo-ig]').click()); await p.waitForTimeout(400);
+  const tall = () => p.evaluate(() => Math.round(document.querySelector('.rp-card').offsetHeight));
+  const fits = async (what) => { const w = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]); assert.ok(w[0] <= w[1], `${what} is ${w[0]} wide on ${w[1]}`); };
+  const three = await tall(); assert.equal(await p.locator('#ringSvg g').count(), 3);
+  await tap(p, '[data-ringpick]'); await fits('the picker'); assert.equal(await p.locator('.rp-tile').count(), 4);
+  await tap(p, '[data-ringadd=time]'); assert.ok(await p.locator('.rpick').isVisible(), 'the picker closed by itself');
+  await tap(p, '.rp-foot [data-ringpick]'); assert.equal(await p.locator('#ringSvg g').count(), 4); await fits('four rings');
+  if (SIZES[n][0] >= 1280) assert.equal(await tall(), three, 'four rings are taller than three');
+  const cut = await p.evaluate(() => [...document.querySelectorAll('.rp-r b')].filter((e) => e.scrollWidth > e.clientWidth + 1).length); assert.equal(cut, 0);
+  await tap(p, '.rp-r[data-v=Reels]'); assert.match(await p.locator('.story h2').innerText(), /match what you picked/); await tap(p, '[data-ringclear]');
+  await tap(p, '[data-ringcmp]'); assert.equal(await p.locator('[data-ringcmp]').getAttribute('aria-pressed'), 'true'); await fits('compare');
+  await p.evaluate(() => document.querySelector('[data-orgmetric=followers]').click()); await p.waitForTimeout(300);
+  assert.match(await p.locator('.rp-legs').innerText(), /25–34[^]*Women/); await fits('followers');
+});
 add('Back returns from one social page to the list', ['phone 390', 'desktop'], 'client', async (p) => {
   await p.evaluate(() => document.querySelector('[data-go=social]').click()); await p.waitForTimeout(400);
   await p.evaluate(() => document.querySelector('[data-socopen]').click()); await p.waitForTimeout(300);

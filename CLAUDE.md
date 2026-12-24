@@ -34,7 +34,7 @@ client. Phase 1 covers Meta Ads only. See `README.md`, `PLAN.md` and `DEPLOY.md`
 - Owner-only SQL override (SQL editor only): `begin; set local tsm.client_admin = 'on'; ... ; commit;`
 
 - **Database changes:** write them as a new numbered file in `supabase/migrations/`
-  (the next one is `0035_...sql`). Show the SQL and get a yes before applying it to the live project.
+  (the next one is `0036_...sql`). Show the SQL and get a yes before applying it to the live project.
 - **Read-only checks:** SELECT queries through the Supabase MCP are fine without asking.
 - **Secrets:** only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` go in `.env.local`.
   Never put the service-role key or the Anthropic API key in the front end or in git.
@@ -101,6 +101,10 @@ client. Phase 1 covers Meta Ads only. See `README.md`, `PLAN.md` and `DEPLOY.md`
 
 ## Done
 
+- 24 Dec 2026 (on `dev` and the test site): an account's Social page has one ring pie instead of the bar graph, by owner decision (no bar or line graphs there). The four cards choose what it shows; each field picked is one ring (`src/ring-rules.ts` counts, `src/ring-pie.ts` draws), up to four, and pressing a part filters the cards and the posts.
+  Every ring about posts must add up to the card: it counts the same posts with `postNumbers`. Never offer a field Meta does not give, and never estimate two follower fields together. Job, industry and seniority do not exist for Facebook or Instagram.
+  Migration `0035_organic_audience.sql` (followers by age, gender, city, country) is NOT APPLIED: until it is, the sync skips that part and the Followers card opens for staff only. Facebook reaction types (`metrics.react_*`) fill with the next sync that runs this code.
+  Not built, because Meta gives them only for the whole account and with ads mixed in: followers or new people (Instagram), joined or left, profile buttons, story taps. Check them with a dry run first.
 - 24 Dec 2026: LIVE deployed by hand from `main` d8904d9 (version 6f6af649). Merging into `main` never deploys: nothing connects GitHub to Cloudflare. To go back: `npx wrangler rollback e403791a-9cc0-4a92-876e-b7f7a27066be --name tsm-client-portal`.
   `invite-user` version 24 deployed the same day (exact email match). Deploy `trigger-api-sync` only after `dev` is in `main`, because it moves Refresh from `dev` to `main`.
 - 23 Dec 2026 (branch `feat/results-by-goal`, stacked on `fix/form-leads-only`, NOT merged): the client page shows each result type on its own in three stages (`stagesOf` in `src/report-rules.ts`), as cards (radio buttons, `state.goal`): the card picked drives both the graph and the campaign list. The owner disliked browser dropdowns and half-empty boxes there.

@@ -4,6 +4,7 @@ import * as demo from './demo'
 import { fillKinds } from './fill-kinds'
 import { POST_KEYS, postNumbers, type Platform, type PostSum } from './social-rules'
 import type { GConv, GReach, GRow } from './google-rules'
+import { topIds, type Audience, type RangePost } from './ring-rules.ts'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const ACCOUNT_ID = /^act_\d+$/
@@ -1289,11 +1290,45 @@ export async function listAccountPosts(platform: string, objectId: string, from:
   if (error) fail('Could not load the posts', error)
   return { rows: (data ?? []) as unknown as AcctPost[], total: count ?? 0 }
 }
+// The same boxes for chosen posts, 12 at a time: used when the reader looks at one group of the ring pie.
+export async function listPostsByIds(platform: string, ids: string[]): Promise<AcctPost[]> {
+  if (isDemo()) return demoPosts(platform, '0000', '9999').filter((p) => ids.includes(p.post_id))
+  const { data, error } = await withPicture((pic) => db().from('api_organic_posts').select(`platform,post_id,caption,permalink,created_at,media_type,metrics${pic}`)
+    .eq('platform', platform).in('post_id', ids).order('created_at', { ascending: false }).order('post_id'))
+  if (error) fail('Could not load the posts', error)
+  return (data ?? []) as unknown as AcctPost[]
+}
+// Every post of one account published in [from, to], oldest first, for the ring pie. Captions are read only for the posts it names.
+export async function listRangePosts(platform: Platform, objectId: string, from: string, to: string): Promise<RangePost[]> {
+  if (isDemo()) return demoPosts(platform, from, to).reverse()
+  const page = (o: number) => db().from('api_organic_posts').select('post_id,created_at,media_type,metrics', { count: 'exact' })
+    .eq('platform', platform).eq('object_id', objectId).gte('created_at', `${from}T00:00:00+05:30`).lte('created_at', `${to}T23:59:59+05:30`)
+    .order('created_at').order('post_id').range(o, o + 999)
+  const first = await page(0)
+  const more = await Promise.all(Array.from({ length: Math.max(0, Math.ceil((first.count ?? 0) / 1000) - 1) }, (_, i) => page((i + 1) * 1000)))
+  const bad = [first, ...more].find((r) => r.error)
+  if (bad?.error) fail('Could not load the posts', bad.error)
+  const rows = [first, ...more].flatMap((r) => r.data ?? []) as unknown as RangePost[]
+  const named = [...new Set(POST_KEYS.flatMap((k) => topIds(platform, k, rows)))]
+  if (named.length) {
+    const { data } = await db().from('api_organic_posts').select('post_id,caption').eq('platform', platform).in('post_id', named)
+    const text = new Map(((data ?? []) as { post_id: string; caption: string | null }[]).map((r) => [r.post_id, r.caption]))
+    for (const r of rows) if (text.has(r.post_id)) r.caption = text.get(r.post_id)
+  }
+  return rows
+}
+// Who follows one account (migration 0035). null = the table is not there yet, or it could not be read.
+export async function getAudience(platform: string, objectId: string): Promise<Audience | null> {
+  if (isDemo()) return platform === 'instagram' ? { age: { '18-24': 1180, '25-34': 2240, '35-44': 1160, '45-54': 540, '55-64': 210, '65+': 90 }, gender: { F: 3020, M: 2310, U: 90 }, city: { 'Demo City A': 1900, 'Demo City B': 820, 'Demo City C': 610, 'Demo City D': 330, 'Demo City E': 140 }, country: { IN: 4980, AE: 260, GB: 90 } }
+    : { city: { 'Demo City A': 900, 'Demo City B': 410 }, country: { IN: 2480, AE: 40 } }
+  const { data, error } = await db().from('api_organic_audience').select('field,parts').eq('platform', platform).eq('object_id', objectId)
+  return error ? null : Object.fromEntries(((data ?? []) as { field: string; parts: Record<string, number> }[]).map((r) => [r.field, r.parts]))
+}
 // Made-up organic data for ?demo=1. One Facebook post was boosted, so its blanks can be seen.
 const demoPosts = (platform: string, from: string, to: string): AcctPost[] => Array.from({ length: 27 }, (_, i) => {
   const reel = i % 3 === 0, n = 40 + i * 7
   return { platform, post_id: `d${i}`, caption: `DEMO post ${i + 1}`, permalink: null, created_at: `${new Date(Date.now() + 330 * 6e4 - (i + 1) * 864e5).toISOString().slice(0, 10)}T06:00:00Z`, media_type: reel ? 'REELS' : i % 3 === 1 ? 'CAROUSEL_ALBUM' : 'IMAGE',
-    metrics: platform === 'facebook' ? { post_media_view: n * 12, post_media_view_ads: i === 4 ? n * 9 : 0, post_total_media_view_unique: n * 9, reactions: n, comments: i, shares: 2 } : { views: n * 12, reach: n * 9, likes: n, comments: i, shares: 3, saved: 1, total_interactions: n + i + 4 } }
+    metrics: platform === 'facebook' ? { post_media_view: n * 12, post_media_view_ads: i === 4 ? n * 9 : 0, post_total_media_view_unique: n * 9, reactions: n, comments: i, shares: 2, react_like: n - 6, react_love: 5, react_wow: 1 } : { views: n * 12, reach: n * 9, likes: n, comments: i, shares: 3, saved: 1, total_interactions: n + i + 4 } }
 }).filter((p) => p.created_at.slice(0, 10) >= from && p.created_at.slice(0, 10) <= to)
 const demoAd = (id: string, name: string, bm_status: number, funding_text: string | null): ApiAcct => ({ id, name, bm_status, currency: 'INR', client_id: `demo-client-${name.slice(-2, -1).toLowerCase()}`, portal: true, balance: 1200, amount_spent: 54000, spend_cap: null, funding_text })
 const DEMO_ADS = [demoAd('act_900000001', 'DEMO Account A1', 1, 'Available balance (₹4,200.00 INR)'), demoAd('act_900000003', 'DEMO Account B1', 1, 'Visa ending 0000'), demoAd('act_900000004', 'DEMO Account C1', 3, 'Visa ending 0000'), demoAd('act_900000005', 'DEMO Account D1', 2, null)]

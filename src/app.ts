@@ -4,10 +4,11 @@
 import {
   isDemo, getMe, NoProfileError, signInWithPassword, signInWithGoogle, signOut, sendPasswordReset, onAuthChange, takeSignOutReason,
   listClients, setRole, setNewPassword, deleteLogin, assignClients, resetPassword, setMineMode, listAccounts, listGroupAccounts, listAdminActions, removeClientAccess, addToPortal, isLost, lostEnabled, loadLost, setClientsLost, listKnownGroups, setClientGroup, grantClients, getDaily, listSyncRuns, triggerRefresh, listPeople, inviteUser, revokeUser, getRoleSettings, setRoleSettings, setAdminLimit, assignClient, assignOrganic, goneClients,
-  apiOnly, listPostTotals, latestSync, getDailyAll, listTopPosts, listAccountPosts, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, triggerApiSync,
+  apiOnly, listRangePosts, listPostsByIds, getAudience, listPostTotals, latestSync, getDailyAll, listTopPosts, listAccountPosts, listApiAccounts, type ApiAcct, deleteGroup, listOrganicLinks, listOrganicLost, setOrganicLinks, setOrganicLost, listApiSyncToday, triggerApiSync,
   hasDailyData, getDataBounds, getRecentCampaignStatus, resultKind,
 } from './data';
-import { orgBuckets } from './org-buckets';
+import { FIELD, biggest, canFilter, fieldsFor, filtered, followerParts, moves, percents, postParts, type Filters, type Metric } from './ring-rules.ts';
+import { drawRings, type Ring } from './ring-pie';
 import { googleOn, listGoogle, getGoogle, setGoogleLink } from './data';
 import { addUpG, googleCampaigns, googleDays, googleKinds, plain, reachFor } from './google-rules';
 import { parseFunds } from './data';
@@ -17,7 +18,7 @@ import { emailScope, mainKind, monthRows, monthStart, monthToDate, stagesOf, sum
 import { fromResetLink, googleSignIn, linkExpired } from './supabase';
 import { paySummary } from './balance';
 import { mountPictures, pictureSrc, previewSrc } from './post-preview';
-import { addUp, beforeOf, postDays, postNumbers, syncRange, type PostKey, type PostTotal } from './social-rules';
+import { addUp, beforeOf, postNumbers, syncRange, type PostKey, type PostTotal } from './social-rules';
 
 /* ---------- assets & icons ---------- */
 // Every icon in src/icons by file name, bundled with the app so none of them waits for another website.
@@ -173,11 +174,13 @@ const state: any = {
   orgTotals: {} as Record<string, any>,
   cliKind: 'meta' as 'meta' | 'facebook' | 'instagram' | 'google', orgLinks: undefined as Map<string, string> | undefined | null, orgLost: undefined as Set<string> | undefined | null,
   apiAccts: undefined as any, // test site: undefined = loading, null = unavailable
-  orgDays: {} as Record<string, any>, orgMetric: 'views' as PostKey, socMode: 'all' as 'all' | 'facebook' | 'instagram', socSel: null as string | null, orgPosts: {} as Record<string, any>,
+  orgDays: {} as Record<string, any>, orgMetric: 'views' as Metric, socMode: 'all' as 'all' | 'facebook' | 'instagram', socSel: null as string | null, orgPosts: {} as Record<string, any>,
   menu: null as 'bell' | 'mail' | null, more: false,
   present: false, // staff look at one client's page exactly as the client sees it: no menu, no other client's name
   monthsErr: {} as Record<string, boolean>, orgLinksErr: false, updating: false, pwCancel: false,
   apiPay: 'all', apiStatus: 'all', // dropdown filters on the Meta Ads list: payment type and Business Manager status
+  // The ring pie of one account: its posts by account and range, who follows it, the rings picked (four places, so a ring keeps its colour), and what the reader pressed.
+  orgRange: {} as Record<string, any>, orgAud: {} as Record<string, any>, ringSel: {} as Record<string, (string | null)[]>, ringFlt: { key: '', f: {} as Filters }, ringCmp: false, ringPick: false, ringNew: false,
   socShow: 50, acctPosts: {} as Record<string, any>, // Organic: accounts listed so far, and one account's posts by account and range
   apiFilter: 'all', apiFrom: '', apiTo: '',
   apiBusy: false,
@@ -618,10 +621,11 @@ function deltaHTML(d: number | null, mode = 'up', was?: string) {
   const chip = flat ? 'About the same' : `${ph(up ? 'arrow-up-right' : 'arrow-down-right')} ${Math.abs(d * 100).toFixed(Math.abs(d) < 0.1 ? 1 : 0)}%<span class="sr"> ${up ? 'higher' : 'lower'}</span>`;
   return `<span class="delta" title="Compared with ${esc(vsLine())}"><span class="tone ${tone}">${chip}</span>${was ? `was ${was}<span class="sr"> in ${esc(vsLine())}</span>` : `vs ${vsLine()}`}</span>`;
 }
-function kpi({ label, hint, formula, icon, value, delta, was, mode = 'up', hero, tone = '', extra = '' }: any) {
+function kpi({ label, hint, formula, icon, value, delta, was, mode = 'up', hero, tone = '', extra = '', attrs = '' }: any) {
+  const tag = attrs ? 'button' : 'article'; // attrs: a card that can be pressed
   // Formula: a hover tooltip on desktop, and a 44px disclosure on phone (where it is shown visibly).
-  return `<article class="kpi ${hero ? 'hero' : tone}"><div class="kpi-top">${i3d(icon, 40)}<div class="kpi-label"><span>${esc(label)}</span>${hint ? `<small ${formula ? `title="${esc(formula)}"` : ''}>${esc(hint)}</small>` : ''}${formula ? `<details class="kpi-how"><summary>How it's worked out</summary><p>${esc(formula)}</p></details>` : ''}</div></div>
- <div class="kpi-val ${value === '—' ? 'none' : ''} ${String(value).includes('<') ? '' : String(value).length > 12 ? 'xlong' : String(value).length > 9 ? 'long' : ''}">${value}</div>${delta === undefined ? '' : deltaHTML(delta, mode, was)}${extra}</article>`;
+  return `<${tag} class="kpi ${hero ? 'hero' : tone}" ${attrs}><div class="kpi-top">${i3d(icon, 40)}<div class="kpi-label"><span>${esc(label)}</span>${hint ? `<small ${formula ? `title="${esc(formula)}"` : ''}>${esc(hint)}</small>` : ''}${formula ? `<details class="kpi-how"><summary>How it's worked out</summary><p>${esc(formula)}</p></details>` : ''}</div></div>
+ <div class="kpi-val ${value === '—' ? 'none' : ''} ${String(value).includes('<') ? '' : String(value).length > 12 ? 'xlong' : String(value).length > 9 ? 'long' : ''}">${value}</div>${delta === undefined ? '' : deltaHTML(delta, mode, was)}${extra}</${tag}>`;
 }
 // How an account that Meta charges to a card (postpaid) is named on the client's page.
 const CARD_TERM = 'Deferred Settlement';
@@ -1593,13 +1597,14 @@ function viewApiMeta() {
 
 // Test site only: one Projects entry for Facebook and Instagram (organic data from the API sync).
 const PF_NAME: Record<string, string> = { facebook: 'Facebook', instagram: 'Instagram' };
-const orgHelp = () => `<details class="how no-print"><summary>What do these numbers mean? ${ph('caret-down')}</summary><div class="gloss">${[['people', 'Followers', 'People who chose to see your posts.'], ['eye', 'Views', 'Times your posts were seen. One person can add many.'], ['reach', 'Reach', 'People who saw a post. Someone who saw three posts counts three times in the total.'], ['heart', 'Interactions', 'Likes, comments, shares and saves.']].map(([ic, l, x]) => `<div>${i3d(ic, 32)}<span><b>${l}</b>${x}</span></div>`).join('')}</div><p class="note">Everything here comes from the posts published in the chosen dates, added together. Ads and stories are not counted. A post keeps collecting views after it is published, so new posts can still grow.</p></details>`;
-const postsKey = (o: any, R: any) => `${o.platform}:${o.object_id}|${R.fromS}|${R.toS}`;
+const orgHelp = (more = '') => `<details class="how no-print"><summary>What do these numbers mean? ${ph('caret-down')}</summary><div class="gloss">${[['people', 'Followers', 'People who chose to see your posts.'], ['eye', 'Views', 'Times your posts were seen. One person can add many.'], ['reach', 'Reach', 'People who saw a post. Someone who saw three posts counts three times in the total.'], ['heart', 'Interactions', 'Likes, comments, shares and saves.']].map(([ic, l, x]) => `<div>${i3d(ic, 32)}<span><b>${l}</b>${x}</span></div>`).join('')}${more}</div><p class="note">Everything here comes from the posts published in the chosen dates, added together. Ads and stories are not counted. A post keeps collecting views after it is published, so new posts can still grow.</p></details>`;
+const postsKey = (o: any, R: any) => `${orgDayKey(o, R.fromS, R.toS)}|${JSON.stringify(ringPosts(o, R))}`;
 function loadAcctPosts(o: any, more = false) {
   const R = rangeInfo(), k = postsKey(o, R), had = state.acctPosts[k];
   if (had?.busy || (had && !more)) return;
   state.acctPosts[k] = { rows: had?.rows || [], total: had?.total ?? null, busy: true };
-  listAccountPosts(o.platform, o.object_id, R.fromS, R.toS, had?.rows.length || 0)
+  const ids = ringPosts(o, R), n = had?.rows.length || 0;
+  (ids ? listPostsByIds(o.platform, ids.slice(n, n + 12)).then((rows) => ({ rows, total: ids.length })) : listAccountPosts(o.platform, o.object_id, R.fromS, R.toS, n))
     .then((r) => { state.acctPosts[k] = { rows: [...(had?.rows || []), ...r.rows], total: r.total }; })
     .catch(() => { state.acctPosts[k] = { rows: had?.rows || [], total: had?.total ?? null, failed: true }; })
     .finally(() => render());
@@ -1624,13 +1629,10 @@ function acctPostsCard(o: any, R: any) {
     : !d.rows.length ? (d.failed ? retry : '<p class="muted">No posts were published in these dates. Pick a longer date range at the top.</p>')
       : `<div class="pgrid">${d.rows.map((p: any) => postTile(p)).join('')}</div>${
         d.failed ? retry : d.total > d.rows.length ? `<button class="btn press more-btn no-print" data-postsmore ${d.busy ? 'disabled' : ''}>${d.busy ? 'Loading…' : `Show more (${num(d.total - d.rows.length)} left)`}</button>` : ''}`;
-  return panelCard('post', 'Posts', `${d?.total != null ? `${num(d.total)} ${pl(d.total, 'post', 'posts')} published in this range, newest first` : 'Published in this range, newest first'}`, body);
+  return panelCard('post', 'Posts', `${ringPosts(o, R) ? `${num(ringPosts(o, R)!.length)} ${pl(ringPosts(o, R)!.length, 'post matches', 'posts match')} what you picked in the rings, newest first` : d?.total != null ? `${num(d.total)} ${pl(d.total, 'post', 'posts')} published in this range, newest first` : 'Published in this range, newest first'}`, body);
 }
-// The account graph: one bar per day, week or month, holding the posts published then. The cards, the graph and the posts below add up to the same numbers.
-const ORG_SERIES: [PostKey, string][] = [['views', 'Views'], ['reach', 'Reach'], ['interactions', 'Interactions']];
 const orgDayKey = (o: any, from: string, to: string) => `${o.platform}:${o.object_id}|${from}|${to}`;
 const moreLess = (a: number, b: number) => (a === b ? 'the same as' : `${num(Math.abs(a - b))} ${a > b ? 'more' : 'fewer'} than`);
-const orgBars = (rows: any[], R: any) => orgBuckets(postDays(rows), R.toS, R.fromS);
 // Says which posts are missing from a total, and why. fb and ig: the totals of each platform.
 function orgNote(fb: PostTotal, ig: PostTotal, R: any) {
   const wait = fb.unchecked, boosted = fb.posts - fb.unchecked - fb.interactions_n, blank = ig.posts - ig.views_n, staff = isAdmin() && !state.present;
@@ -1642,51 +1644,97 @@ function orgNote(fb: PostTotal, ig: PostTotal, R: any) {
   return say.length ? `<p class="note">${say.join(' ')}</p>` : '';
 }
 // The three cards after Followers. was: the same posts total for the period before. none: Meta does not share this account's posts.
-function postCards(t: PostTotal, was: PostTotal | null, none = false) {
+// open: the account whose rings are below, so each card chooses what they show.
+function postCards(t: PostTotal, was: PostTotal | null, none = false, open: any = null) {
+  const R = rangeInfo(), only = open && ringPosts(open, R), press = open && !none && t.posts;
   return ([['t1', 'Views', 'eye', 'views'], ['t2', 'Reach', 'reach', 'reach'], ['t3', 'Interactions', 'heart', 'interactions']] as [string, string, string, PostKey][]).map(([tone, label, icon, k]) => {
-    const n = t[`${k}_n`], b = beforeOf(t, was, k), posts = pl(t.posts, 'post', 'posts');
-    return kpi({ tone, label, icon, value: none || t[k] == null ? '—' : num(t[k]), delta: b ? dlt(t[k], b) : undefined, was: b === undefined ? undefined : num(b),
+    const n = t[`${k}_n`], b = beforeOf(t, was, k), posts = pl(t.posts, 'post', 'posts'), on = press && ringMetric(open) === k, attrs = press ? ringCard(k, on) : '';
+    if (only && t[k]) { const ids = new Set(only), v = rangePosts(open, R).reduce((s: number, p: any) => s + (ids.has(p.post_id) ? postNumbers(open.platform, p.metrics)[k] ?? 0 : 0), 0); return kpi({ tone, label, icon, hero: on, attrs, value: num(v), hint: `${Math.round((v / t[k]!) * 100)}% of ${num(t[k])}` }); }
+    return kpi({ tone, label, icon, hero: on, attrs, value: none || t[k] == null ? '—' : num(t[k]), delta: b ? dlt(t[k], b) : undefined, was: b === undefined ? undefined : num(b),
       hint: none ? 'Meta does not share these posts' : !t.posts ? 'No posts in these dates' : n < t.posts ? `From ${num(n)} of ${num(t.posts)} ${posts}` : k === 'reach' ? `Added up over ${num(t.posts)} ${posts}` : `From ${num(t.posts)} ${posts}` });
   }).join('');
 }
-function orgChart(rows: any[], R: any) {
-  const m = state.orgMetric, name = ORG_SERIES.find(([k]) => k === m)![1];
-  const { bars, unit } = orgBars(rows, R);
-  const vals = bars.map((b) => b.v[m]), known = vals.filter((v) => v != null) as number[], last = bars.length - 1;
-  if (!known.length) return `<p class="muted">${rows.length ? `${name} cannot be shown for these posts.` : 'No posts were published in these dates. Pick a longer date range at the top.'}</p>`;
-  const max = Math.max(1, ...known), best = vals.indexOf(Math.max(...known));
-  const when = (b: any) => (unit === 'day' ? fmtD(parseISO(b.from)) : `${fmtD(parseISO(b.from))} – ${fmtD(parseISO(b.to))}`);
-  return `<div class="ob-read" aria-live="polite"></div>
-    <div class="ob-top"><span>${num(max)}</span></div>
-    <div class="obars" tabindex="0" role="group" aria-label="${name} of the posts published per ${unit}. Use the left and right arrow keys to read each ${unit}.">${vals.map((v, i) => `<i class="${v == null ? 'none' : i === last && bars[i].short ? 'open' : i === best ? 'best' : ''}" style="height:${v == null ? 0 : v === 0 ? 1 : Math.max(2, (v / max) * 100)}%"></i>`).join('')}</div>
-    <p class="print-in">${name} of the posts published per ${unit}</p><div class="ob-ax"><span>${fmtDY(parseISO(bars[0].from))}</span><span>Best ${unit}: ${when(bars[best])}, ${num(max)}</span><span>${fmtDY(parseISO(bars[last].to))}</span></div>
-    <p class="muted">Each bar adds up the posts published that ${unit}.${bars[last].short ? ` The last ${unit} is not over yet.` : ''}</p>`;
+/* ---------- the ring pie of one account: one ring per field the reader picks ---------- */
+const METRIC: Record<Metric, string> = { followers: 'Followers', views: 'Views', reach: 'Reach', interactions: 'Interactions' };
+const METRIC_WORD: Record<Metric, [string, string]> = { followers: ['follower', 'followers'], views: ['view', 'views'], reach: ['person reached', 'people reached'], interactions: ['interaction', 'interactions'] };
+const RING_FIRST: Record<Metric, string[]> = { followers: ['age', 'gender', 'city'], views: ['type', 'day', 'time'], reach: ['type', 'day', 'time'], interactions: ['did', 'type', 'time'] };
+const RING_ASK: Record<Metric, string> = { followers: 'What do you want to know about your followers?', views: 'What do you want to know about your views?', reach: 'What do you want to know about your reach?', interactions: 'What do you want to know about your interactions?' };
+const RINGS = 4, FADE = [0, 26, 44, 59, 71, 81, 88]; // how much lighter each next slice of a ring is
+const openOrg = () => state.apiAccts?.organic?.find((x: any) => x.object_id === state.socSel);
+const rangePosts = (o: any, R: any) => state.orgRange[orgDayKey(o, R.fromS, R.toS)];
+const audOf = (o: any) => state.orgAud[`${o.platform}:${o.object_id}`];
+// Followers opens when Meta gave something to show. Staff can always open it, to read why it is empty.
+const canOpenFollowers = (o: any) => (isAdmin() && !state.present) || fieldsFor(o.platform, 'followers', [], audOf(o)).length > 0;
+const ringMetric = (o: any): Metric => (state.orgMetric === 'followers' && !canOpenFollowers(o) ? 'views' : state.orgMetric);
+const ringCard = (k: Metric, on: boolean) => `data-orgmetric="${k}" aria-pressed="${on}"`;
+// What the reader pressed holds for one account and one date range.
+const ringFilters = (o: any, R: any): Filters => (state.ringFlt.key === orgDayKey(o, R.fromS, R.toS) ? state.ringFlt.f : {});
+// The posts of the pressed groups, newest first. null = nothing pressed that chooses posts. "Likes" is a part of every post, so it chooses none.
+function ringPosts(o: any, R: any): string[] | null {
+  const m = ringMetric(o), posts = rangePosts(o, R), { did: _, ...f } = ringFilters(o, R);
+  return m === 'followers' || !posts || !Object.values(f).some((v) => v?.length) ? null : filtered(o.platform, m, posts, f).ids.reverse();
 }
-// Moving over the bars changes only the text line and one class, so the page is not drawn again.
+// Until the reader picks: three fields that have something to compare. One kind of post only would be a full circle.
+function ringSlots(o: any, m: Metric, fields: string[]): (string | null)[] {
+  const picked = state.ringSel[`${o.platform}:${m}`];
+  if (picked) return picked;
+  const posts = rangePosts(o, rangeInfo()) || [], told = [...RING_FIRST[m], 'top'].filter((f) => fields.includes(f) && (m === 'followers' || postParts(o.platform, m, posts, f).length > 1)).slice(0, 3);
+  return Array.from({ length: RINGS }, (_, i) => (told.length ? told : fields.slice(0, 1))[i] ?? null);
+}
+const ringColor = (h: number, p: any) => (p.rest ? 'var(--h-rest)' : `color-mix(in oklab,var(--h${h + 1}) ${100 - FADE[Math.min(p.rank, 6)]}%,var(--h-mix))`);
+let ringNow: Ring[] = [], ringText = new Map<string, [string, string]>(), ringHome = '';
+function ringPanel(o: any, R: any, t: PostTotal): { tools: string; line: string; body: string; mean: string } {
+  const m = ringMetric(o), fol = m === 'followers', posts = rangePosts(o, R), aud = audOf(o), flt = ringFilters(o, R);
+  const none = (x: string) => ({ tools: '', line: '', mean: '', body: `<div class="rp-wait"><p class="muted" role="status">${x}</p></div>` });
+  ringNow = [];
+  if (fol ? aud === undefined : posts === undefined) return none('Loading…');
+  if (!fol && posts === null) return { ...none(''), body: notice("Couldn't load the social numbers. The connection may be slow.", 'data-socretry') };
+  const fields = fieldsFor(o.platform, m, posts || [], aud);
+  if (!fields.length) return none('Who follows this account has not been read from Meta yet. It fills by itself after a data update. Meta gives it only from 100 followers.');
+  if (!fol && !t[m]) return none(t[m] == null ? `${METRIC[m]} cannot be shown for these posts.` : `These posts have no ${METRIC_WORD[m][1]} yet.`);
+  const partsOf = (f: string, list = posts, use = flt) => (fol ? followerParts(f, aud, o.followers) : postParts(o.platform, m, list, f, use));
+  const slots = ringSlots(o, m, fields), vis = slots.flatMap((f, h) => (f && fields.includes(f) ? [{ f, h, parts: partsOf(f) }] : [])), few = vis.length < 3;
+  // Compare: the same pressed groups in the period before. Top posts are other posts then, so they have no "before".
+  const before = state.ringCmp && !fol ? state.orgRange[orgDayKey(o, R.pFromS, R.pToS)] : null, { top: _, ...sameFlt } = flt;
+  const all = fol ? o.followers ?? 0 : filtered(o.platform, m, posts, flt).n, on = Object.entries(flt).filter(([, v]) => v?.length);
+  ringText = new Map(); ringHome = `<b>${num(all)}</b><span>${METRIC_WORD[m][1]}</span>`;
+  const legs = vis.map(({ f, h, parts }) => {
+    const pc = percents(parts), sum = parts.reduce((s, p) => s + p.n, 0), picked = flt[f] || [], can = canFilter(f), mv = before && f !== 'top' ? moves(parts, partsOf(f, before, sameFlt)) : [];
+    ringNow.push({ id: `${o.platform}:${o.object_id}|${f}`, field: f, press: can, slices: parts.map((p, i) => ({ v: p.v, title: `${p.label}: ${num(p.n)}, ${pc[i]}%`, share: sum ? p.n / sum : 0, pc: pc[i], color: ringColor(h, p), strong: !p.rest && p.rank < 2, dim: picked.length > 0 && !picked.includes(p.v) })) });
+    return `<div class="rp-leg" style="--h:var(--h${h + 1})"><h3><span>${FIELD[f].name}</span><button class="rp-x press no-print" data-ringx="${f}" aria-label="Remove ${FIELD[f].name}">${ph('x')}</button></h3>${parts.map((p, i) => {
+      ringText.set(`${f}|${p.v}`, [num(p.n), p.label]);
+      const d = mv[i], tag = can ? 'button' : 'div';
+      return `<${tag} class="rp-r ${picked.length && !picked.includes(p.v) ? 'dim' : ''}" data-ringv="${esc(`${f}|${p.v}`)}" title="${esc(p.label)}: ${num(p.n)}" ${can ? `data-ringf="${f}" data-v="${esc(p.v)}" aria-pressed="${picked.includes(p.v)}"` : ''}><i style="background:${ringColor(h, p)}"></i><span>${esc(p.label)}</span>${few ? `<small>${num(p.n)}</small>` : ''}<b>${pc[i]}%</b>${d === undefined ? '' : `<em>${d ? `${d > 0 ? '▲' : '▼'}${Math.abs(d)}<span class="sr"> points ${d > 0 ? 'more' : 'less'} than before</span>` : '='}</em>`}</${tag}>`;
+    }).join('')}</div>`;
+  }).join('');
+  const label = (f: string, v: string) => partsOf(f).find((p) => p.v === v)?.label ?? v, tops = vis.filter((x) => x.f !== 'top').map((x) => biggest(x.parts)).filter(Boolean);
+  const line = on.length ? `${on.flatMap(([f, v]) => v!.map((x) => `<button class="rp-chip press" data-ringf="${f}" data-v="${esc(x)}" aria-label="Stop looking only at ${esc(label(f, x))}">${esc(label(f, x))} ${ph('x')}</button>`)).join('')}<button class="link press" data-ringclear>Show all</button>`
+    : `<span class="muted">${tops.length ? `Biggest: ${esc(list3(tops))}.` : vis.length ? '' : 'Pick a field to see the pie.'}</span>`;
+  const full = vis.length >= RINGS, names = vis.map((x) => FIELD[x.f].name);
+  const cone = (parts: any[], h: number) => { const s = parts.reduce((a, p) => a + p.n, 0) || 1; let at = 0; return `conic-gradient(${parts.map((p) => { const a = at; at += (p.n / s) * 100; return `${ringColor(h, p)} ${a}% ${at}%`; }).join(',')})`; };
+  const tools = `<div class="rp-tools no-print"><button class="btn-sel press rp-btn" data-ringpick aria-expanded="${state.ringPick}"><span class="rp-dots" aria-hidden="true">${vis.map((x) => `<i style="background:var(--h${x.h + 1})"></i>`).join('')}</span><b>${names.length ? `${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}` : 'Choose fields'}</b>${ph('caret-down')}</button></div>
+    ${state.ringPick ? `<div class="rpick no-print ${state.ringNew ? 'new' : ''}" role="group" aria-label="${RING_ASK[m]}"><h3>${RING_ASK[m]}</h3><p class="muted">Each field becomes a ring in the pie. Pick up to ${RINGS}.</p><div class="rp-tiles">${fields.map((f, i) => { const at = vis.find((x) => x.f === f), parts = at?.parts ?? partsOf(f); return `<button class="rp-tile press" data-ringadd="${f}" aria-pressed="${!!at}" style="--i:${i}" ${full && !at ? 'disabled' : ''}><i style="background:${cone(parts, at?.h ?? 0)}"></i><span><b>${FIELD[f].name}</b><small>${esc(biggest(parts)) || 'Nothing here'}</small></span><span class="rp-tick" aria-hidden="true">${ph('check')}</span></button>`; }).join('')}</div>
+      <div class="rp-foot"><p class="muted">${fol ? (o.platform === 'facebook' ? 'Facebook does not give age and gender of followers any more.' : '') : 'Meta does not say who saw a post, so age and place are only under Followers.'}</p><button class="btn btn-dark btn-sm press" data-ringpick>Done</button></div></div>` : ''}`;
+  const cmpNote = !state.ringCmp || fol ? 'Press a part to look at only that group. You can press more than one.' : before === undefined ? 'Loading the dates before…' : before === null ? 'Could not load the dates before.' : !before.length ? 'No posts in the dates before to compare with.' : `▲ and ▼: points more or less than ${esc(vsLine().replace(/^previous/, 'the previous'))}.`;
+  return { tools, line, mean: vis.map((x) => `<div><i class="rp-dot" style="background:var(--h${x.h + 1})"></i><span><b>${FIELD[x.f].name}</b>${FIELD[x.f].mean(m)}</span></div>`).join(''),
+    body: `<div class="rp"><div class="rp-pie"><svg id="ringSvg" viewBox="0 0 308 308" aria-hidden="true"></svg><div class="rp-mid" id="ringMid">${ringHome}</div></div><div class="rp-legs n${vis.length}">${legs}</div></div>
+      <div class="rp-end"><p class="muted">${fol ? 'Your followers as Meta counts them today, not in the chosen dates.' : cmpNote}</p>${fol ? '' : `<button class="btn-sel press no-print" data-ringcmp aria-pressed="${state.ringCmp}">${ph('arrows-left-right')} Compare with before</button>`}</div>` };
+}
+const list3 = (a: string[]) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
+// After the page is drawn: the pie, and the middle of it, which names the part under the pointer without drawing the page again.
 function bindOrg() {
   mountPictures();
-  const box = document.querySelector<HTMLElement>('.obars'), read = document.querySelector<HTMLElement>('.ob-read');
-  const o = state.apiAccts?.organic?.find((x: any) => x.object_id === state.socSel);
-  const R = rangeInfo(), rows = o && state.orgDays[orgDayKey(o, R.fromS, R.toS)];
-  if (!box || !read || !rows) return;
-  const { bars, unit } = orgBars(rows, R), m = state.orgMetric, last = bars.length - 1, all = addUp(rows);
-  let at = -1;
-  const show = (i: number) => {
-    at = i;
-    [...box.children].forEach((c, k) => c.classList.toggle('sel', k === i));
-    const b = bars[i], v: any = b ? b.v : all, posts = v.posts ?? 0;
-    const when = !b ? `Total, ${esc(R.label)}` : unit === 'day' ? fmtDY(parseISO(b.from)) : `${fmtD(parseISO(b.from))} – ${fmtDY(parseISO(b.to))}`;
-    read.innerHTML = `<span class="when">${when}<small>${posts ? `${num(posts)} ${pl(posts, 'post', 'posts')} published` : 'No posts published'}</small></span>${ORG_SERIES.map(([k, l]) => `<span class="${k === m ? 'on' : ''}"><small>${l}</small><b>${v[k] != null ? num(v[k]) : posts ? '—' : '0'}</b></span>`).join('')}`;
+  state.ringNew = false;
+  const svg = document.getElementById('ringSvg') as SVGSVGElement | null, box = svg?.closest<HTMLElement>('.rp'), mid = document.getElementById('ringMid');
+  if (!svg || !box || !mid) return;
+  drawRings(svg, ringNow);
+  const show = (e: Event) => {
+    const k = (e.target as Element).closest<HTMLElement>('[data-ringv]')?.dataset.ringv, x = k ? ringText.get(k) : undefined;
+    mid.innerHTML = x ? `<b>${x[0]}</b><span>${esc(x[1])}</span>` : ringHome;
+    box.querySelectorAll<HTMLElement>('[data-ringv]').forEach((el) => el.classList.toggle('hot', !!x && el.dataset.ringv === k));
   };
-  const pick = (e: PointerEvent) => { const r = box.getBoundingClientRect(); show(Math.max(0, Math.min(last, Math.floor(((e.clientX - r.left) / r.width) * bars.length)))); };
-  box.onpointermove = pick; box.onpointerdown = pick;
-  box.onpointerleave = (e) => { if (e.pointerType === 'mouse') show(-1); };
-  box.onkeydown = (e) => {
-    const n = e.key === 'ArrowRight' ? at + 1 : e.key === 'ArrowLeft' ? (at < 0 ? bars.length : at) - 1 : null;
-    if (e.key === 'Escape') show(-1);
-    if (n != null) { e.preventDefault(); show(Math.max(0, Math.min(last, n))); }
-  };
-  show(-1);
+  box.onpointerover = show; box.onpointerleave = () => show({ target: box } as unknown as Event);
+  box.onfocusin = show;
 }
 const socPlatforms = (): ('facebook' | 'instagram')[] => (state.socMode === 'all' ? ['facebook', 'instagram'] : [state.socMode]);
 // In the client view staff see only the pages linked to that client, exactly like the client's own login.
@@ -1714,7 +1762,7 @@ function viewSocial() {
   const views = (o: any) => T(o).views;
   const sum = (f: (o: any) => number | null, list = rows) => list.reduce((s: number, o: any) => s + (f(o) || 0), 0);
   const access = (o: any) => (o.last_error ? `<span class="badge care" title="${esc(o.last_error)}">No access</span>` : '<span class="badge good">OK</span>');
-  const fans = (v: number | null, hint: string) => kpi({ tone: 'hero', hero: true, label: 'Followers', icon: 'people', hint, value: v == null ? '—' : num(v) });
+  const fans = (v: number | null, hint: string, more = {}) => kpi({ tone: 't3', hero: true, ...more, label: 'Followers', icon: 'people', hint, value: v == null ? '—' : num(v) });
   const none = addUp([]);
   const sel = state.socSel ? rows.find((o: any) => o.object_id === state.socSel) : null;
   if (sel) {
@@ -1722,14 +1770,17 @@ function viewSocial() {
     const top = head(esc(sel.name || 'Unnamed'), `<button class="link press no-print" data-socback>← All accounts</button>`);
     if (days === undefined) return `<div class="view tight" data-loading aria-busy="true">${top}<p class="sr" role="status">Loading numbers</p>${skeletonPage()}</div>`;
     if (days === null) return `<div class="view tight">${top}${notice("Couldn't load the social numbers. The connection may be slow.", 'data-socretry')}</div>`;
-    const t = addUp(days), was = before ? addUp(before) : null, b = beforeOf(t, was, 'views'), hidden = !!sel.last_error && !t.posts;
-    const say = hidden ? 'Meta does not share the posts of this account' : !t.posts ? 'No posts were published in these dates' : t.views == null ? `${num(t.posts)} ${pl(t.posts, 'post', 'posts')} published`
-      : `<em>${num(t.views)}</em> ${pl(t.views, 'view', 'views')} from ${num(t.posts)} ${pl(t.posts, 'post', 'posts')}${b === undefined ? '' : `, ${moreLess(t.views, b)} ${esc(vsLine().replace(/^previous/, 'the previous'))}`}`;
-    const story = `<section class="card story"><div class="card-h"><h2>${say}</h2>${t.posts ? `<div class="seg no-print" role="group" aria-label="What the graph shows">${ORG_SERIES.map(([k, l]) => `<button class="press" data-orgmetric="${k}" aria-pressed="${state.orgMetric === k}">${l}</button>`).join('')}</div>` : ''}</div>
-      ${hidden ? '' : orgChart(days, R)}${sel.platform === 'facebook' ? orgNote(t, none, R) : orgNote(none, t, R)}${orgHelp()}</section>`;
+    const t = addUp(days), was = before ? addUp(before) : null, m = ringMetric(sel), fol = m === 'followers', b = fol ? undefined : beforeOf(t, was, m), hidden = !!sel.last_error && !t.posts;
+    const flt = ringFilters(sel, R), pressed = !fol && !!rangePosts(sel, R) && Object.values(flt).some((v) => v?.length), left = pressed ? filtered(sel.platform, m, rangePosts(sel, R), flt).n : 0, word = (n: number) => pl(n, ...METRIC_WORD[m]);
+    const say = fol ? `<em>${num(sel.followers)}</em> ${word(sel.followers)}` : hidden ? 'Meta does not share the posts of this account' : !t.posts ? 'No posts were published in these dates' : pressed ? `<em>${num(left)}</em> ${word(left)} ${left === 1 ? 'matches' : 'match'} what you picked` : t[m] == null ? `${num(t.posts)} ${pl(t.posts, 'post', 'posts')} published`
+      : `<em>${num(t[m])}</em> ${word(t[m]!)} from ${num(t[`${m}_n`])} ${pl(t[`${m}_n`], 'post', 'posts')}${b === undefined ? '' : `, ${moreLess(t[m]!, b)} ${esc(vsLine().replace(/^previous/, 'the previous'))}`}`;
+    // Hidden or empty accounts have no pie of their posts. The rings, the cards and the posts below always count the same posts.
+    const g = !fol && (hidden || !t.posts) ? { tools: '', line: '', mean: '', body: hidden ? '' : '<p class="muted">Pick a longer date range at the top.</p>' } : ringPanel(sel, R, t);
+    const story = `<section class="card story rp-card"><div class="card-h"><div><h2>${say}</h2>${g.line ? `<div class="rp-line">${g.line}</div>` : ''}</div>${g.tools}</div>
+      ${g.body}${fol ? '' : sel.platform === 'facebook' ? orgNote(t, none, R) : orgNote(none, t, R)}${orgHelp(g.mean)}</section>`;
     return `<div class="view tight">${top}
     ${isAdmin() && !state.present && sel.last_error ? `<p class="note">Meta did not give full access to this account, so some numbers can be missing. ${esc(sel.last_error)}</p>` : ''}
-    <section class="kpis four">${fans(sel.followers, PF_NAME[sel.platform])}${postCards(t, was, hidden)}</section>
+    <section class="kpis four">${fans(sel.followers, PF_NAME[sel.platform], { hero: fol, attrs: canOpenFollowers(sel) ? ringCard('followers', fol) : '' })}${postCards(t, was, hidden, sel)}</section>
     ${story}${acctPostsCard(sel, R)}</div>`;
   }
   const of = (p: string) => rows.filter((o: any) => o.platform === p);
@@ -1855,6 +1906,14 @@ function loadSocial() {
   const open = state.socSel && state.apiAccts?.organic?.find((o: any) => o.object_id === state.socSel);
   if (open) {
     loadAcctPosts(open);
+    const ak = `${open.platform}:${open.object_id}`;
+    if (!(ak in state.orgAud)) { state.orgAud[ak] = undefined; getAudience(open.platform, open.object_id).then((r) => { state.orgAud[ak] = r; render(); }).catch(() => { state.orgAud[ak] = null; render(); }); }
+    for (const [f, t] of [[R.fromS, R.toS], ...(state.ringCmp ? [[R.pFromS, R.pToS]] : [])]) {
+      const rk = orgDayKey(open, f, t);
+      if (rk in state.orgRange) continue;
+      state.orgRange[rk] = undefined;
+      listRangePosts(open.platform, open.object_id, f, t).then((r) => { state.orgRange[rk] = r; render(); }).catch(() => { state.orgRange[rk] = null; render(); });
+    }
     for (const [f, t] of [[R.fromS, R.toS], [R.pFromS, R.pToS]]) {
       const dk = orgDayKey(open, f, t);
       if (dk in state.orgDays) continue;
@@ -2332,7 +2391,7 @@ async function reloadNumbers() {
     const accounts = await listAccounts();
     if (accounts.length) { state.accounts = accounts; state.groupAccts = listGroupAccounts(accounts); }
   } catch { return; } // offline: keep what is on screen
-  rowCache.clear(); state.orgTotals = {}; state.orgPosts = {}; state.acctPosts = {}; state.orgDays = {}; state.recent = {}; state.monthsErr = {}; state.gData = {}; state.gAccts = undefined;
+  rowCache.clear(); state.orgTotals = {}; state.orgPosts = {}; state.acctPosts = {}; state.orgDays = {}; state.orgRange = {}; state.orgAud = {}; state.recent = {}; state.monthsErr = {}; state.gData = {}; state.gAccts = undefined;
   loadGoogle();
   if (state.view === 'social') loadSocial();
   await ensureData(true);
@@ -2531,7 +2590,7 @@ function endSession(message = '') {
   rowCache.clear();
   inflight.clear();
   // Nothing from this person may show to the next one who signs in here.
-  state.apiAccts = undefined; state.orgTotals = {}; state.orgPosts = {}; state.acctPosts = {}; state.orgDays = {}; state.orgLinks = undefined; state.orgLost = undefined; state.socSel = null; state.gAccts = undefined; state.gSel = null; state.gData = {};
+  state.apiAccts = undefined; state.orgTotals = {}; state.orgPosts = {}; state.acctPosts = {}; state.orgDays = {}; state.orgRange = {}; state.orgAud = {}; state.ringFlt = { key: '', f: {} }; state.orgLinks = undefined; state.orgLost = undefined; state.socSel = null; state.gAccts = undefined; state.gSel = null; state.gData = {};
   render();
 }
 // getMe, but a signed-in user with no profile is signed out first, so a reload does not loop on the same error.
@@ -2582,9 +2641,10 @@ async function handleForgot() {
 document.addEventListener('click', async (e) => {
   const target = e.target as HTMLElement;
   if (target === scrim) { closeModal(); return; }
-  const b = target.closest('button,[data-open],[data-openapi],[data-socopen],[data-side]') as HTMLElement | null;
+  const b = target.closest('button,[data-open],[data-openapi],[data-socopen],[data-side],[data-ringf]') as HTMLElement | null;
   if (state.dateOpen && !target.closest('.pop-anchor .pop,[data-date]')) closeDate(false);
   if (state.menu && !target.closest('.menu-pop,[data-menu]')) { state.menu = null; document.querySelector('.menu-pop')?.remove(); document.querySelector('[data-menu][aria-expanded="true"]')?.setAttribute('aria-expanded', 'false'); }
+  if (state.ringPick && !target.closest('.rpick,[data-ringpick]')) { state.ringPick = false; document.querySelector('.rpick')?.remove(); document.querySelector('[data-ringpick]')?.setAttribute('aria-expanded', 'false'); }
   if (!b) return;
   const d = b.dataset;
   if (d.more !== undefined) { state.more = !state.more; render('[data-more]'); return; }
@@ -2599,7 +2659,7 @@ document.addEventListener('click', async (e) => {
   if (d.print !== undefined) { window.print(); return; }
   if (d.changepw !== undefined) { state.pwCancel = true; state.authError = ''; state.screen = 'setpw'; render('#np1'); return; }
   if (d.pwcancel !== undefined) { state.pwCancel = false; state.authError = ''; state.screen = 'app'; render('[data-changepw]'); return; }
-  if (d.socretry !== undefined) { if (state.orgLinksErr) { state.orgLinksErr = false; state.orgLinks = undefined; loadOrgAdmin(); } for (const k of Object.keys(state.orgTotals)) if (state.orgTotals[k] === null) delete state.orgTotals[k]; for (const k of Object.keys(state.orgDays)) if (state.orgDays[k] === null) delete state.orgDays[k]; if (state.apiAccts === null) state.apiAccts = undefined; if (state.view === 'social') loadSocial(); render(); if (state.view !== 'social') afterNavigate(); return; }
+  if (d.socretry !== undefined) { if (state.orgLinksErr) { state.orgLinksErr = false; state.orgLinks = undefined; loadOrgAdmin(); } for (const k of Object.keys(state.orgTotals)) if (state.orgTotals[k] === null) delete state.orgTotals[k]; for (const k of Object.keys(state.orgDays)) if (state.orgDays[k] === null) delete state.orgDays[k]; for (const k of Object.keys(state.orgRange)) if (state.orgRange[k] === null) delete state.orgRange[k]; if (state.apiAccts === null) state.apiAccts = undefined; if (state.view === 'social') loadSocial(); render(); if (state.view !== 'social') afterNavigate(); return; }
   if (d.signout !== undefined) { if (!(await ask({ title: 'Sign out on this device?', yes: 'Sign out', text: 'You will need your email and password to come back.' }))) return; signOut().then(() => endSession()).catch((err) => toast(errMsg(err) || 'Could not sign out. Try again.', 'error')); return; }
   if (d.retryBoot !== undefined) { if (state.me && !state.bootRetrying) { sessionFor = null; sessionP = null; state.bootRetrying = true; render(); startSession(state.me).finally(() => { state.bootRetrying = false; render(); }); } return; }
   if (d.google !== undefined) { handleGoogle(); return; }
@@ -2820,7 +2880,23 @@ document.addEventListener('click', async (e) => {
     render(back ? `[data-date="${back}"]` : undefined); return;
   }
   if (d.socmode) { state.socMode = d.socmode as any; state.socSel = null; state.socShow = 50; loadSocial(); render(); return; }
-  if (d.orgmetric) { state.orgMetric = d.orgmetric as PostKey; render(`[data-orgmetric="${d.orgmetric}"]`); return; }
+  // Another card: a pressed day or kind of post stays, a pressed post or "Likes" belongs to the old card only.
+  if (d.orgmetric) { if (state.orgMetric !== d.orgmetric) { const { top: _, did: __, ...f } = state.ringFlt.f; state.ringFlt = { ...state.ringFlt, f }; } state.orgMetric = d.orgmetric as Metric; loadSocial(); render(`[data-orgmetric="${d.orgmetric}"]`); return; }
+  if (d.ringpick !== undefined) { state.ringPick = state.ringNew = !state.ringPick; render(state.ringPick ? '.rp-tile' : '[data-ringpick]'); return; }
+  if (d.ringcmp !== undefined) { state.ringCmp = !state.ringCmp; loadSocial(); render('[data-ringcmp]'); return; }
+  if (d.ringclear !== undefined) { state.ringFlt = { key: '', f: {} }; loadSocial(); render('[data-ringpick]'); return; }
+  if (d.ringadd || d.ringx || d.ringf) {
+    const o = openOrg(), R = rangeInfo(), key = o && orgDayKey(o, R.fromS, R.toS), f = d.ringadd || d.ringx || d.ringf!;
+    if (!o) return;
+    const now = ringFilters(o, R), drop = () => { state.ringFlt = { key, f: { ...now, [f]: [] } }; };
+    if (d.ringf) { const l = now[f] || [], v = d.v!; state.ringFlt = { key, f: { ...now, [f]: l.includes(v) ? l.filter((x) => x !== v) : [...l, v] } }; }
+    else {
+      const m = ringMetric(o), fields = fieldsFor(o.platform, m, rangePosts(o, R) || [], audOf(o)), s = [...ringSlots(o, m, fields)], at = s.indexOf(f);
+      if (at >= 0) { s[at] = null; drop(); } else { const free = s.findIndex((x) => !x || !fields.includes(x)); if (free < 0) return; s[free] = f; }
+      state.ringSel[`${o.platform}:${m}`] = s;
+    }
+    loadSocial(); render(d.ringx || b.closest('.rp-line') ? '[data-ringpick]' : undefined); return;
+  }
   if (d.orgfetch !== undefined) {
     state.apiBusy = true; render();
     triggerApiSync('manual', d.orgfetch, 'organic').then((r) => toast(r.message, r.ok ? 'ok' : 'error')).catch(() => toast('Could not start the fetch', 'error')).finally(() => { state.apiBusy = false; render(); });
@@ -3085,6 +3161,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (state.modal) { closeModal(); return; }
     if (state.dateOpen) { closeDate(); return; }
+    if (state.ringPick) { state.ringPick = false; render('[data-ringpick]'); return; }
     if (state.menu) { const k = state.menu; state.menu = null; render(`[data-menu="${k}"]`); return; }
     if (state.sideOpen) setSide(false);
   }
