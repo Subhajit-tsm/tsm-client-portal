@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { addUp, beforeOf, postDays, postNumbers, syncRange } from './social-rules.ts'
+import { addUp, beforeOf, postNumbers, syncRange } from './social-rules.ts'
 
 const fb = { post_media_view: 50, post_total_media_view_unique: 40, reactions: 5, comments: 2, shares: 1 }
 const line = (o) => ({ object_id: 'a', day: null, posts: 1, unchecked: 0, views: 10, reach: 8, interactions: 2, views_n: 1, reach_n: 1, interactions_n: 1, ...o })
@@ -30,8 +30,6 @@ test('two periods are compared only when every post of both is counted', () => {
   assert.equal(beforeOf(full, addUp([]), 'views'), undefined)
   assert.equal(beforeOf(full, null, 'views'), undefined)
 })
-test('graph rows leave out what is unknown', () =>
-  assert.deepEqual(postDays([line({ day: '2026-12-01', reach: null })]).map((r) => [r.metric, r.value]), [['posts', 1], ['views', 10], ['interactions', 2]]))
 test('the sync range reaches back far enough', () => {
   assert.equal(syncRange('2026-12-16', '2026-12-23'), 'last_30')
   assert.equal(syncRange('2026-11-22', '2026-12-23'), 'last_90')

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hasData, daysToRead, pickResult, resultOf, logId, windows, addDays, dayIn, toRow, rangeFor, pool, throttleDelay, chunks, spendIn, flattenDaily, totalValues, lifetimeValues, pageAdDays, postAdViews } from './lib.mjs';
+import { hasData, daysToRead, pickResult, resultOf, logId, windows, addDays, dayIn, toRow, rangeFor, pool, throttleDelay, chunks, spendIn, flattenDaily, totalValues, lifetimeValues, pageAdDays, postAdViews, audienceParts, reactionParts } from './lib.mjs';
 
 test('rangeFor matches the dashboard presets and never passes yesterday', () => {
   const y = '2026-12-16';
@@ -147,4 +147,16 @@ test('the ad part of a Facebook post: counted when Meta gives the split, unknown
   assert.equal(postAdViews([{ values: [{ value: 100 }] }]), undefined);
   assert.equal(postAdViews([]), undefined);
   assert.deepEqual(pageAdDays([{ values: [{ end_time: '2026-12-02T08:00:00+0000', value: 5, is_from_ads: '1' }, { end_time: '2026-12-02T08:00:00+0000', value: 3, is_from_ads: '0' }] }]), [{ date: '2026-12-01', value: 5 }]);
+});
+
+test('followers by group are read from both kinds of answers, and nothing is not an empty group', () => {
+  const ig = [{ name: 'follower_demographics', total_value: { breakdowns: [{ dimension_keys: ['age'], results: [{ dimension_values: ['25-34'], value: 12 }, { dimension_values: ['18-24'], value: 0 }] }] } }];
+  assert.deepEqual(audienceParts(ig), { '25-34': 12 });
+  assert.deepEqual(audienceParts([{ name: 'page_follows_city', values: [{ value: { Pune: 1 } }, { value: { Pune: 4, Nagpur: 9 } }] }]), { Pune: 4, Nagpur: 9 });
+  assert.equal(audienceParts([]), null); assert.equal(audienceParts([{ total_value: { breakdowns: [{ dimension_keys: ['age'] }] } }]), null);
+});
+
+test('reactions keep their type, and a post without them adds nothing', () => {
+  assert.deepEqual(reactionParts([{ name: 'post_reactions_by_type_total', values: [{ value: { like: 5, sorry: 1 } }] }]), { react_like: 5, react_sorry: 1 });
+  assert.deepEqual(reactionParts([{ name: 'post_clicks', values: [{ value: 3 }] }]), {});
 });

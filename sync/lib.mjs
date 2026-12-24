@@ -243,3 +243,21 @@ export function lifetimeValues(data) {
   }
   return out;
 }
+
+// Followers split by one thing (age, gender, city, country) -> {"25-34": 1200}. Instagram sends a breakdown, a Page one list of names.
+// null when Meta gave nothing, for example below 100 followers.
+export function audienceParts(data) {
+  const out = {};
+  for (const m of data ?? []) {
+    for (const r of m.total_value?.breakdowns?.flatMap((b) => b.results ?? []) ?? []) if (r.dimension_values?.[0] && Number(r.value) > 0) out[r.dimension_values[0]] = Number(r.value);
+    const list = m.values?.at(-1)?.value; // the newest day
+    if (list && typeof list === 'object') for (const [k, v] of Object.entries(list)) if (Number(v) > 0) out[k] = Number(v);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// A Facebook post's reactions by type -> {react_like: 5, react_love: 2}. Meta names them like, love, haha, wow, sorry, anger.
+export function reactionParts(data) {
+  const v = (data ?? []).find((m) => m.name === 'post_reactions_by_type_total')?.values?.[0]?.value;
+  return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, n]) => typeof n === 'number').map(([k, n]) => [`react_${k.toLowerCase()}`, n])) : {};
+}

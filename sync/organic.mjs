@@ -3,7 +3,7 @@
 // business account. Everything is fetched except accounts marked lost (directly or through a lost client).
 // Meta keeps renaming and retiring organic metrics, so metrics are asked for in one call and, if Meta rejects
 // the list, one at a time: a retired metric is skipped and logged instead of failing the whole account.
-import { addDays, dayIn, daysToRead, flattenDaily, igAdValues, igPicture, lifetimeValues, pageAdDays, pool, postAdViews, rangeFor, totalValues, windows, logId } from './lib.mjs';
+import { addDays, audienceParts, dayIn, daysToRead, flattenDaily, igAdValues, igPicture, lifetimeValues, pageAdDays, pool, postAdViews, rangeFor, reactionParts, totalValues, windows, logId } from './lib.mjs';
 
 const PAGE_DAILY = [
   'page_follows', 'page_daily_follows_unique', 'page_daily_unfollows_unique',
@@ -142,6 +142,8 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
   const note = (k) => { if (DRY_RUN) seen.set(k, (seen.get(k) ?? 0) + 1); };
   // Post pictures need migration 0029. Before it, posts are saved without them.
   const pictures = !db || !(await db.from('api_organic_posts').select('picture').limit(1)).error;
+  // Who follows an account needs migration 0035. Before it, this part is left out.
+  const audience = !db || !(await db.from('api_organic_audience').select('field').limit(1)).error;
   const results = await pool(todo, CONCURRENCY, async (o) => {
     const t0 = Date.now();
     const daily = [];
@@ -172,6 +174,7 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
         if (error) throw error;
       }
     }
+    if (audience) await saveAudience(o);
     console.log(`${o.platform} ${logId(o.object_id)}: ${daily.length} daily values, ${posts.length} posts, ${Math.round((Date.now() - t0) / 1000)} s`);
   });
   // No permission on one account (Meta 10 / 200-299) is that account's state, not a failed run.
@@ -276,6 +279,27 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     return out;
   }
 
+  // Who follows the account today, once a day. Extra information: when Meta refuses it, the rest of the account is still saved.
+  async function saveAudience(o) {
+    if (db) {
+      const { data } = await db.from('api_organic_audience').select('synced_at').eq('platform', o.platform).eq('object_id', o.object_id).order('synced_at', { ascending: false }).limit(1);
+      if (data?.length && Date.now() - Date.parse(data[0].synced_at) < 20 * 36e5) return;
+    }
+    const rows = [];
+    for (const field of o.platform === 'instagram' ? ['age', 'gender', 'city', 'country'] : ['city', 'country']) {
+      try {
+        const parts = audienceParts(o.platform === 'instagram'
+          ? await insights('ig_people', o.object_id, ['follower_demographics'], { period: 'lifetime', metric_type: 'total_value', timeframe: 'this_month', breakdown: field }, o.token, false)
+          : await insights('page_people', o.object_id, [`page_follows_${field}`], { period: 'day' }, o.token, false));
+        note(`${o.platform} followers by ${field}: ${parts ? 'given' : 'nothing'}`);
+        if (parts) rows.push({ platform: o.platform, object_id: o.object_id, field, parts, synced_at: new Date().toISOString() });
+      } catch (e) { note(`${o.platform} followers by ${field}: refused with code ${e.code ?? 'none'}`); }
+    }
+    if (!db || !rows.length) return;
+    const { error } = await db.from('api_organic_audience').upsert(rows, { onConflict: 'platform,object_id,field' });
+    if (error) console.error(`${o.platform} ${logId(o.object_id)}: followers not saved: ${error.message}`);
+  }
+
   // Meta sometimes answers "reduce the amount of data" for a big account: retry with smaller pages.
   async function pagedGraph(path, params) {
     const tooBig = (e) => e.code === 1 && /reduce the amount/i.test(e.message);
@@ -322,7 +346,8 @@ export async function syncOrganic({ db, graph, graphOne, BM, MODE, DRY_RUN, CONC
     const posts = all.filter((p) => !done.has(p.id));
     await checkPictures('facebook', posts.map((p) => p.full_picture));
     const rows = await pool(posts, 4, async (p) => {
-      const m = lifetimeValues(await insights('fbpost', p.id, FB_POST, { period: 'lifetime' }, o.token));
+      const raw = await insights('fbpost', p.id, FB_POST, { period: 'lifetime' }, o.token);
+      const m = { ...lifetimeValues(raw), ...reactionParts(raw) };
       // Facebook counts boosts in a post's views. The ad part is saved beside it. Instagram's post numbers never include ads.
       if (m.post_media_view === 0) m.post_media_view_ads = 0;
       else if (m.post_media_view > 0) {

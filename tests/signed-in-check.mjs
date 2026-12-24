@@ -103,6 +103,7 @@ function fakeServer(world) {
       const o = +(S.get('offset') || 0), pg = x.slice(o, o + Math.min(1000, +(S.get('limit') || 1000)));
       return send(pg, { 'content-range': `${o}-${o + pg.length}/${x.length}` });
     }
+    if (t === 'api_organic_audience') return send(world.audience && pages.some((o) => S.get('object_id') === `eq.${o[1]}`) ? [{ field: 'gender', parts: { F: 600, M: 360 } }] : []);
     if (t === 'api_organic_posts') {
       const cols = (S.get('select') || '').split(',');
       if (world.oldTable && cols.includes('picture')) return send({ code: '42703', message: 'column api_organic_posts.picture does not exist' }, {}, 400);
@@ -199,15 +200,33 @@ const TESTS = {
   'a stopped ad account is announced once the database can say so': async () => {
     const c = await visit({ migrated: true }), p = await login(c, 'ben'); assert.match(await text(p, '.status-line'), /Echo.*waiting for a payment/s);
   },
-  'organic numbers are the posts added up, and card, headline, graph, list and boxes agree': async () => {
+  'organic numbers are the posts added up, and card, headline, rings, list and boxes agree': async () => {
     const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-go=social]');
     const all = await text(p, '.kpis .kpi:nth-child(2)'); assert.match(all, /16,85,930/); assert.match(all, /From 16 of 17 posts/);
     assert.match(await text(p, '[data-socopen=ig1]'), /16,84,830 views from 14 posts/); assert.match(await text(p, '[data-socopen=fb1]'), /1,100 views from 3 posts/);
     assert.doesNotMatch(await text(p), /ads (added|included)|views from ads|video views/i);
     await go(p, '[data-socopen=ig1]'); assert.match(await text(p, '.story h2'), /^16,84,830 views from 14 posts/);
     for (const [n, v] of [[2, /16,84,830/], [3, /13,82,710/], [4, /910/]]) assert.match(await text(p, `.kpis .kpi:nth-child(${n})`), v);
-    assert.match(await text(p, '.ob-read'), /16,84,830/); assert.equal(await p.locator('.obars i').count(), 30); assert.equal(await p.locator('.obars i.none').count(), 16);
-    await go(p, '[data-orgmetric=reach]'); assert.match(await text(p, '.ob-ax'), /98,765/); assert.deepEqual(p.errs, []);
+    // Every ring adds up to the card: the numbers behind the parts are in their titles.
+    const rings = () => p.evaluate(() => [...document.querySelectorAll('.rp-leg')].map((l) => [...l.querySelectorAll('.rp-r')].reduce((a, e) => a + Number(e.title.split(': ').pop().replace(/,/g, '')), 0)));
+    await p.mouse.move(2, 2); await p.waitForTimeout(100); // off the pie: its middle names the part under the pointer
+    assert.match(await text(p, '#ringMid'), /16,84,830/); assert.deepEqual(await rings(), [1684830, 1684830, 1684830]);
+    await go(p, '[data-orgmetric=reach]'); assert.deepEqual(await rings(), [1382710, 1382710, 1382710]); assert.deepEqual(p.errs, []);
+  },
+  'pressing a part of the pie changes the headline, the cards and the posts together': async () => {
+    const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-go=social]'); await go(p, '[data-socopen=ig1]');
+    await go(p, '.rp-r[data-v=Reels]'); // 5 of the 14 posts
+    assert.match(await text(p, '.story h2'), /^6,01,725 views match/); assert.match(await text(p, '.kpis .kpi:nth-child(3)'), /4,93,825/); assert.equal(await p.locator('.ptile').count(), 5);
+    await go(p, '[data-ringclear]'); assert.equal(await p.locator('.ptile').count(), 12);
+    // "Likes" is a part of every post: the headline changes, the posts stay.
+    await go(p, '[data-orgmetric=interactions]'); await go(p, '.rp-r[data-v=Likes]'); assert.match(await text(p, '.story h2'), /^574 interactions match/); assert.equal(await p.locator('.ptile').count(), 12);
+    assert.deepEqual(p.errs, []);
+  },
+  'followers open for a client only when Meta gave something to show': async () => {
+    const p = await login(await visit(), 'ann'); await go(p, '[data-go=social]'); await go(p, '[data-socopen=ig1]'); assert.equal(await p.locator('[data-orgmetric=followers]').count(), 0);
+    const b = await login(await visit(), 'boss'); await go(b, '[data-go=social]'); await go(b, '[data-socopen=ig1]'); await go(b, '[data-orgmetric=followers]'); assert.match(await text(b, '.story'), /has not been read from Meta yet/);
+    const q = await login(await visit({ audience: true }), 'ann'); await go(q, '[data-go=social]'); await go(q, '[data-socopen=ig1]'); await go(q, '[data-orgmetric=followers]');
+    assert.match(await text(q, '.rp-legs'), /Women[^]*50%[^]*Men[^]*30%[^]*Not known[^]*20%/); assert.equal(await q.locator('[data-ringf]').count(), 0); assert.deepEqual([...p.errs, ...b.errs, ...q.errs], []);
   },
   'a boosted Facebook post shows its views without the ad, and an unchecked one nothing': async () => {
     const c = await visit(), p = await login(c, 'ann'); await go(p, '[data-go=social]'); await go(p, '[data-socopen=fb1]');
