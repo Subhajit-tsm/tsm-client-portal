@@ -102,7 +102,7 @@ client. Phase 1 covers Meta Ads only. See `README.md`, `PLAN.md` and `DEPLOY.md`
 ## Done
 
 - 24 Dec 2026: LIVE deployed by hand from `main` d8904d9 (version 6f6af649). Merging into `main` never deploys: nothing connects GitHub to Cloudflare. To go back: `npx wrangler rollback e403791a-9cc0-4a92-876e-b7f7a27066be --name tsm-client-portal`.
-  Functions were not deployed: `invite-user` (exact email match) is waiting for the owner's yes. Deploy `trigger-api-sync` only after `dev` is in `main`, because it moves Refresh from `dev` to `main`.
+  `invite-user` version 24 deployed the same day (exact email match). Deploy `trigger-api-sync` only after `dev` is in `main`, because it moves Refresh from `dev` to `main`.
 - 23 Dec 2026 (branch `feat/results-by-goal`, stacked on `fix/form-leads-only`, NOT merged): the client page shows each result type on its own in three stages (`stagesOf` in `src/report-rules.ts`), as cards (radio buttons, `state.goal`): the card picked drives both the graph and the campaign list. The owner disliked browser dropdowns and half-empty boxes there.
   Each campaign counts only for its own goal, as in Ads Manager's Results column. Never add types together and never say that the same person moved from one stage to the next.
   Meta's `page_visit_view` means Facebook Page visits (checked: goal PROFILE_AND_PAGE_ENGAGEMENT), not website visits. Website visits are `omni_landing_page_view` only.
