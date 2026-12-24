@@ -22,8 +22,9 @@ if (db) {
   // A client marked lost is not fetched, as on Meta.
   const gone = new Set(must(await db.from('client_status').select('client_id').eq('status', 'lost')).map((r) => r.client_id));
   for (const l of must(await db.from('google_links').select('customer_id, client_id'))) if (gone.has(l.client_id)) lost.add(l.customer_id);
+  // Partial counts as saved: a month where Google's own totals disagree stays that way, and must not refetch all history every run.
   await Promise.all(accounts.map(async (a) => {
-    if (must(await db.from('google_sync_runs').select('id').eq('customer_id', a.id).eq('status', 'success').limit(1)).length) saved.add(a.id);
+    if (must(await db.from('google_sync_runs').select('id').eq('customer_id', a.id).in('status', ['success', 'partial']).limit(1)).length) saved.add(a.id);
   }));
 }
 const todo = accounts.filter((a) => a.status === 'ENABLED' && !lost.has(a.id)); // Google answers only for open accounts

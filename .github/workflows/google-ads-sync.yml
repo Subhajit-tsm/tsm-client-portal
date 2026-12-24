@@ -1,7 +1,7 @@
 # Google Ads -> Supabase. Secrets: GOOGLE_ADS_SA_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
 name: google-ads-sync
 on:
-  # Turn this on once the google-ads-check workflow passes. Until Google gives access, every run would fail.
+  # Google gave access on 24 Dec 2026. GitHub runs a schedule only from the main branch, so turn this on when this file goes there.
   # schedule:
   #   - cron: '45 18 * * *'   # 12:15 am IST
   #   - cron: '45 6 * * *'    # 12:15 pm IST
