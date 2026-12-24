@@ -193,7 +193,7 @@ async function syncAccount(a) {
     } else {
       start = addDays(yesterday, -(Number(RECENT_DAYS) - 1));
     }
-    if (Number(a.amount_spent) === 0) { notes = 'never spent'; return await finish('success'); }
+    // amount_spent is no reason to skip an account: it can be 0 for an account that did spend.
     if (a.account_status !== 1) flags.push(`account_status_${a.account_status}`);
 
     status = new Map((await graph(`act_${id}/campaigns`, { fields: 'id,effective_status' }))
